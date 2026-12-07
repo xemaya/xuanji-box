@@ -120,6 +120,12 @@ export class Hud {
     this.captionTimer = window.setTimeout(() => this.caption.classList.remove('show'), dur * 1000);
   }
 
+  /** 立刻收掉当前字幕 */
+  hush(): void {
+    window.clearTimeout(this.captionTimer);
+    this.caption.classList.remove('show');
+  }
+
   // ---------- 机位 ----------
   setView(label: string | undefined, canBack: boolean): void {
     this.backBtn.classList.toggle('hidden', !canBack);
@@ -224,8 +230,8 @@ export class Hud {
     await sleep(ms);
   }
 
-  /** 终幕：逐行浮现，最后给一个留下的按钮 */
-  async ending(lines: string[]): Promise<void> {
+  /** 终幕：逐行浮现，最后给一个留下的按钮；有下一关时再给一个去下一关的按钮 */
+  async ending(lines: string[], o: { title?: string; stay?: string; next?: string } = {}): Promise<'stay' | 'next'> {
     const box = el('div', 'ending');
     this.root.append(box);
     for (const ln of lines) {
@@ -236,28 +242,64 @@ export class Hud {
       await sleep(2600);
     }
     await sleep(800);
-    const fin = el('h1', '', '璇 玑 匣');
+    const fin = el('h1', '', o.title ?? '璇 玑 匣');
     box.append(fin);
     await sleep(60);
     fin.classList.add('show');
     await sleep(1800);
-    const stay = el('button', 'title-btn', '留 在 星 空 下');
-    box.append(stay);
+    const row = el('div', 'ending-row');
+    box.append(row);
+    const stay = el('button', 'title-btn', o.stay ?? '留 在 星 空 下');
+    row.append(stay);
+    const next = o.next ? el('button', 'title-btn', o.next) : null;
+    if (next) row.append(next);
     await sleep(60);
-    stay.classList.add('show');
-    await new Promise<void>((r) => (stay.onclick = () => r()));
+    row.classList.add('show');
+    const pick = await new Promise<'stay' | 'next'>((r) => {
+      stay.onclick = () => r('stay');
+      if (next) next.onclick = () => r('next');
+    });
     box.classList.add('gone');
     window.setTimeout(() => box.remove(), 1500);
+    return pick;
   }
 
-  /** 通关后的常驻状态：只留一个重开按钮 */
-  setEnded(): void {
+  /** 通关后的常驻状态：只留重开按钮；有下一关时多一个入口 */
+  setEnded(next?: { label: string; go: () => void }): void {
     this.chrome.classList.add('gone');
     if (document.querySelector('.again')) return;
-    const b = el('button', 'btn again', '↺ 再启一匣');
+    const bar = el('div', 'again');
+    const b = el('button', 'btn', '↺ 再启一匣');
     b.onclick = () => this.onRestart?.();
-    this.root.append(b);
+    bar.append(b);
+    if (next) {
+      const n = el('button', 'btn next', next.label);
+      n.onclick = () => next.go();
+      bar.append(n);
+    }
+    this.root.append(bar);
     const tip = el('div', 'again-tip', '拖动环视 · 滚轮远近');
     this.root.append(tip);
+  }
+
+  /** 撤掉通关后的常驻按钮（进下一关时） */
+  clearEnded(): void {
+    document.querySelector('.again')?.remove();
+    document.querySelector('.again-tip')?.remove();
+    document.querySelector('.ending')?.remove();
+    this.chrome.classList.remove('gone');
+  }
+
+  // ---------- 窥管 ----------
+  private sightEl: HTMLElement | null = null;
+  /** 窥管视角的圆形视野与准星。lit 让准星亮一下（对准了什么的时候） */
+  setSight(on: boolean, lit = false): void {
+    if (!this.sightEl) {
+      this.sightEl = el('div', 'sight', '<i class="ring"></i><i class="cross"></i>');
+      this.root.prepend(this.sightEl);
+    }
+    this.sightEl.classList.toggle('on', on);
+    this.sightEl.classList.toggle('lit', lit);
+    document.body.classList.toggle('sighting', on);
   }
 }

@@ -100,6 +100,11 @@ export class Input {
   } | null = null;
   overlayCamera: THREE.Camera | null = null;
   onBackground: (() => void) | null = null;
+  /**
+   * 整屏拖拽被别人接管（窥管视角）：设了它，拖动不再环视也不再拾取，位移全交给它。
+   * end 在松手时调用。
+   */
+  grab: { move(dx: number, dy: number): void; end?(click: boolean): void } | null = null;
 
   constructor(
     private stage: Stage,
@@ -170,10 +175,11 @@ export class Input {
       let visible = true;
       for (let p: THREE.Object3D | null = hit.object; p; p = p.parent) if (!p.visible) visible = false;
       if (!visible) continue;
-      while (o && !o.userData.ia) o = o.parent;
-      if (!o) continue;
-      const ia = o.userData.ia as Interactable;
-      if (this.viewActive(ia)) return { ia, hit, obj: o };
+      // 可操作物可以套着可操作物（匣顶小仪里的三环）：里层不响应时，轮到外层
+      for (; o; o = o.parent) {
+        const ia = o.userData.ia as Interactable | undefined;
+        if (ia && this.viewActive(ia)) return { ia, hit, obj: o };
+      }
     }
     return null;
   }
@@ -217,7 +223,7 @@ export class Input {
       this.overlayHandler.down(this.setRay(e, this.overlayCamera).clone(), e.clientX, e.clientY);
       return;
     }
-    if (this.rig.busy) return;
+    if (this.rig.busy || this.grab) return;
     this.setRay(e, this.stage.camera);
     const p = this.pick();
     if (p) {
@@ -262,6 +268,8 @@ export class Input {
       d.ctx.totalDx = e.clientX - d.x;
       d.ctx.totalDy = e.clientY - d.y;
       if (d.moved) d.ia.onDrag?.(d.ctx);
+    } else if (this.grab) {
+      this.grab.move(dx, dy);
     } else {
       this.rig.orbit(dx, dy);
     }
@@ -284,6 +292,10 @@ export class Input {
       if (click) d.ia.onClick?.(d.ctx);
       return;
     }
+    if (this.grab) {
+      this.grab.end?.(click);
+      return;
+    }
     if (click && !this.rig.busy) {
       this.setRay(e, this.stage.camera);
       const z = this.pickZone();
@@ -294,8 +306,8 @@ export class Input {
 
   private hover(e: PointerEvent): void {
     const el = this.stage.canvas;
-    if (this.overlayHandler || this.rig.busy) {
-      el.style.cursor = '';
+    if (this.overlayHandler || this.rig.busy || this.grab) {
+      el.style.cursor = this.grab ? 'grab' : '';
       return;
     }
     this.setRay(e, this.stage.camera);

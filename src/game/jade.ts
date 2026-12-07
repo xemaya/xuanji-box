@@ -226,3 +226,77 @@ export function jadeTextures(N = 1024): JadeTex {
   cache = { map, normal };
   return cache;
 }
+
+/**
+ * 玉衡（窥管）的贴图：碧玉，比玉璧深一些；两端各三道弦纹，中段是一节节的竹节纹。
+ * 画布横向绕管一周（首尾相接），纵向沿着管长。
+ */
+export function tubeJadeTextures(): { map: THREE.CanvasTexture; normal: THREE.CanvasTexture } {
+  const W = 256;
+  const H = 1024;
+  const height = new Float32Array(W * H);
+  const groove = (v: number, at: number, w: number) => Math.exp(-(((v - at) / w) ** 2));
+  for (let y = 0; y < H; y++) {
+    const v = y / H;
+    let g = 0;
+    for (const e of [0.085, 0.1, 0.115]) g += groove(v, e, 0.0032) + groove(v, 1 - e, 0.0032);
+    // 竹节：七节，节上一道浅棱
+    for (let k = 1; k < 7; k++) g -= groove(v, 0.14 + (k * 0.72) / 7, 0.006) * 0.45;
+    for (let x = 0; x < W; x++) height[y * W + x] = -g;
+  }
+  const mk = () => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    return c;
+  };
+  const cm = mk();
+  const gm = cm.getContext('2d')!;
+  const im = gm.createImageData(W, H);
+  const cn = mk();
+  const gn = cn.getContext('2d')!;
+  const inn = gn.createImageData(W, H);
+  const deep = [10, 62, 40];
+  const mid = [30, 108, 72];
+  const pale = [92, 168, 124];
+  const vein = [176, 226, 196];
+  for (let y = 0; y < H; y++) {
+    const v = y / H;
+    for (let x = 0; x < W; x++) {
+      const a = (x / W) * Math.PI * 2;
+      // 绕一周首尾相接：横坐标换成圆上的点
+      const px = Math.cos(a) * 1.4;
+      const py = Math.sin(a) * 1.4;
+      const n1 = fbm(px + v * 9.0 + 31, py + v * 2.0 + 7, 5);
+      const n2 = fbm(px * 2.4 + v * 22 + 3, py * 2.4 - v * 5 + 51, 4);
+      const t = sstep(0.3, 0.72, n1);
+      const col = [0, 0, 0];
+      for (let k = 0; k < 3; k++) col[k] = deep[k] + (mid[k] - deep[k]) * t + (pale[k] - mid[k]) * sstep(0.55, 0.85, n1) * 0.9;
+      // 絮：细而淡的白筋
+      const w = sstep(0.045, 0.0, Math.abs(n2 - 0.5)) * sstep(0.35, 0.7, n1) * 0.55;
+      for (let k = 0; k < 3; k++) col[k] += (vein[k] - col[k]) * w;
+      const hh = height[y * W + x];
+      const ao = 1 + hh * 0.42;
+      const i = (y * W + x) * 4;
+      im.data[i] = col[0] * ao;
+      im.data[i + 1] = col[1] * ao;
+      im.data[i + 2] = col[2] * ao;
+      im.data[i + 3] = 255;
+      const hy = (height[Math.min(H - 1, y + 1) * W + x] - height[Math.max(0, y - 1) * W + x]) * 2.2;
+      const nl = Math.hypot(hy, 1);
+      inn.data[i] = 128;
+      inn.data[i + 1] = 128 + (-hy / nl) * 127;
+      inn.data[i + 2] = 128 + (1 / nl) * 127;
+      inn.data[i + 3] = 255;
+    }
+  }
+  gm.putImageData(im, 0, 0);
+  gn.putImageData(inn, 0, 0);
+  const map = new THREE.CanvasTexture(cm);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  const normal = new THREE.CanvasTexture(cn);
+  normal.wrapS = THREE.RepeatWrapping;
+  return { map, normal };
+}

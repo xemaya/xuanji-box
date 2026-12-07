@@ -680,7 +680,7 @@ body.lens-on .paper .hid {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  padding-bottom: 9vh;
+  padding-bottom: 7vh;
   gap: 4px;
   background: linear-gradient(transparent 28%, rgba(2, 3, 6, 0.6) 55%, rgba(2, 3, 6, 0.86));
   transition: opacity 1.4s;
@@ -699,7 +699,7 @@ body.lens-on .paper .hid {
   margin: 0;
   font-size: clamp(20px, 2.6vw, 28px);
   letter-spacing: 0.24em;
-  line-height: 1.9;
+  line-height: 1.75;
   color: #e9eef6;
   text-shadow: 0 0 18px rgba(120, 190, 255, 0.55);
   opacity: 0;
@@ -721,8 +721,13 @@ body.lens-on .paper .hid {
   transition: opacity 2.4s;
 }
 
-.ending .title-btn {
+.ending-row {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  justify-content: center;
   opacity: 0;
+  transition: opacity 1.6s;
 }
 
 .ending .show {
@@ -734,6 +739,76 @@ body.lens-on .paper .hid {
   position: absolute;
   left: 22px;
   top: 20px;
+  display: flex;
+  gap: 12px;
+}
+
+.again .next {
+  color: #f0cf88;
+  border-color: rgba(240, 207, 136, 0.6);
+  box-shadow: 0 0 18px rgba(255, 190, 90, 0.18);
+}
+
+/* ---------- 窥管 ---------- */
+.sight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none !important;
+  opacity: 0;
+  transition: opacity 0.25s;
+  --r: 45vmin;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent calc(var(--r) - 5vmin), rgba(0, 0, 0, 0.5) calc(var(--r) - 1.2vmin), #000 var(--r));
+}
+
+.sight.on {
+  opacity: 1;
+}
+
+.sight i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+
+.sight .ring {
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
+  border-radius: 50%;
+  border: 2px solid rgba(214, 170, 92, 0.5);
+  box-shadow:
+    0 0 0 6px rgba(20, 14, 8, 0.9),
+    0 0 0 8px rgba(214, 170, 92, 0.22),
+    inset 0 0 60px rgba(0, 0, 0, 0.75);
+}
+
+.sight .cross {
+  width: 9vmin;
+  height: 9vmin;
+  margin: -4.5vmin 0 0 -4.5vmin;
+  border-radius: 50%;
+  border: 1px solid rgba(240, 207, 136, 0.42);
+  background:
+    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 50% 0 / 1px 28% no-repeat,
+    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 50% 100% / 1px 28% no-repeat,
+    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 0 50% / 28% 1px no-repeat,
+    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 100% 50% / 28% 1px no-repeat;
+  transition:
+    border-color 0.3s,
+    box-shadow 0.3s,
+    transform 0.3s;
+}
+
+.sight.lit .cross {
+  border-color: rgba(150, 235, 255, 0.95);
+  box-shadow: 0 0 22px rgba(120, 220, 255, 0.6);
+  transform: scale(0.82);
+}
+
+body.sighting .inv {
+  opacity: 0;
+  pointer-events: none !important;
 }
 
 .again-tip {

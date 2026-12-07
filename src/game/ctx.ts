@@ -104,4 +104,8 @@ export interface Ctx {
   restoring: boolean;
   /** 透光镜当前是否举着 */
   lensOn: boolean;
+  /** 第一关留给第二关的把手：匣顶升起的小仪 */
+  l1?: { arm: THREE.Object3D; dormant(taken: boolean): void };
+  /** 进第二关（由第二关自己挂上来） */
+  startL2?: () => void;
 }

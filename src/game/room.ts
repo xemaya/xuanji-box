@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import type { Ctx } from './ctx';
 import { ITEMS } from './items';
 import { box, canvasTex, FONT_KAI, lathe, shadowed } from './mats';
-import { buildSky } from './sky';
+import { buildSky, type Sky } from './sky';
 
 export interface Room {
   setNight(k: number): void;
+  sky: Sky;
+  /** 案上的小物件（第二关要往里添东西） */
+  props: THREE.Group;
 }
 
 function flameTexture(): THREE.Texture {
@@ -270,6 +273,8 @@ export function buildRoom(ctx: Ctx): Room {
   let nightDim = 1;
   const base = { key: key.intensity, moon: moon.intensity, fill: fill.intensity, hemi: hemi.intensity, env: scene.environmentIntensity };
   return {
+    sky,
+    props,
     setNight(k: number) {
       nightDim = 1 - 0.55 * k;
       key.intensity = base.key * (1 - 0.86 * k);

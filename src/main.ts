@@ -13,6 +13,7 @@ import { buildFront } from './game/puzzles/front';
 import { buildLeft } from './game/puzzles/left';
 import { buildRight } from './game/puzzles/right';
 import { buildTop } from './game/puzzles/top';
+import { buildLevel2, hints2 } from './game/level2/level2';
 import { buildRoom } from './game/room';
 import { Hud } from './ui/hud';
 
@@ -95,6 +96,7 @@ async function boot(): Promise<void> {
   buildRight(ctx);
   buildBack(ctx);
   buildTop(ctx, room);
+  buildLevel2(ctx, room);
   if (ctx.seals.count() === 4) ctx.seals.onAll?.(true);
   ctx.restoring = false;
 
@@ -104,7 +106,7 @@ async function boot(): Promise<void> {
   });
   hud.onBack = () => rig.back();
   hud.onItem = (id) => ctx.inv.click(id);
-  hud.onHint = () => hints(ctx);
+  hud.onHint = () => (state.has('l2_start') ? hints2(ctx) : hints(ctx));
   hud.onMute = (m) => sfx.setMuted(m);
   hud.onRestart = () => {
     State.clear();
@@ -143,8 +145,10 @@ async function boot(): Promise<void> {
 
   // ---- 开场 ----
   rig.add({ id: 'intro', parent: null, target: new THREE.Vector3(0, 1.6, 0), yaw: -0.9, pitch: 0.16, dist: 15.5, yawRange: Infinity, pitchMin: 0.1, pitchMax: 1.2, distMin: 8, distMax: 16 });
-  const ended = state.has('finale');
-  if (!ended) rig.snap(hasSave ? 'overview' : 'intro');
+  // 第一关通关后停在星空下；进了第二关就又是一局在玩的游戏，直到第二关也通关
+  const l2 = state.has('l2_start');
+  const ended = (state.has('finale') && !l2) || state.has('l2_finale');
+  if (!ended) rig.snap(hasSave ? (l2 ? 'armil' : 'overview') : 'intro');
   let onTitle = true;
   stage.onUpdate((dt, t) => {
     if (onTitle) rig.orbit(-dt * 7, 0);
@@ -203,7 +207,7 @@ async function boot(): Promise<void> {
   }
   hud.setChrome(true);
   if (debug) {
-    rig.snap('overview');
+    rig.snap(l2 ? 'armil' : 'overview');
     input.locked = false;
   } else if (!hasSave) {
     hud.say('师父走后的第七日，这只匣子送到了你的案头。', 5);
@@ -212,7 +216,7 @@ async function boot(): Promise<void> {
     hud.say('拖动环视，滚轮远近；单击匣面凑近细看。案头还压着一封信。', 8);
   } else {
     input.locked = false;
-    hud.say('匣子还在案上，等着你。', 3);
+    hud.say(l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
   }
 }
 

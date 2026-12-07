@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
-import { box, disc, gearGeometry, lathe, shadowed, type Mats } from './mats';
+import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
 
 export interface ItemDef {
   id: string;
@@ -220,6 +220,137 @@ export function buildLens(m: Mats): THREE.Object3D {
   return shadowed(g);
 }
 
+// ---------- 第二关的物件 ----------
+
+/** 璇玑：匣顶升起的那座小仪——三重铜环，环心一枚玉璧 */
+export function buildXuanji(m: Mats): THREE.Object3D {
+  const g = new THREE.Group();
+  const ring = (r: number, w: number, mat: THREE.Material, rx: number, ry: number) => {
+    const s = new THREE.Shape();
+    s.absarc(0, 0, r + w / 2, 0, Math.PI * 2, false);
+    const h = new THREE.Path();
+    h.absarc(0, 0, r - w / 2, 0, Math.PI * 2, true);
+    s.holes.push(h);
+    const geo = new THREE.ExtrudeGeometry(s, { depth: 0.03, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1, curveSegments: 64 });
+    geo.translate(0, 0, -0.015);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.set(rx, ry, 0);
+    g.add(mesh);
+  };
+  ring(0.62, 0.06, m.bronze, 0, 0);
+  ring(0.55, 0.05, m.bronze, 0, Math.PI / 2);
+  ring(0.48, 0.045, m.gold, Math.PI / 2, 0);
+  const jade = buildJadeDisc(m);
+  jade.scale.setScalar(0.92);
+  jade.rotation.y = 0.5;
+  g.add(jade);
+  return shadowed(g);
+}
+
+/** 砚滴：一只伏着的铜蟾，口里衔着出水的小嘴 */
+export function buildDropper(m: Mats): THREE.Object3D {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 28, 20), m.bronze);
+  body.scale.set(1.15, 0.72, 0.95);
+  body.position.y = 0.2;
+  g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), m.bronze);
+  head.scale.set(1.1, 0.8, 1.05);
+  head.position.set(0.34, 0.26, 0);
+  g.add(head);
+  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.034, 0.16, 12), m.gold);
+  spout.rotation.z = -Math.PI / 2 + 0.35;
+  spout.position.set(0.52, 0.3, 0);
+  g.add(spout);
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), m.gold);
+    eye.position.set(0.4, 0.37, s * 0.11);
+    g.add(eye);
+    for (const fx of [-0.16, 0.2]) {
+      const leg = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), m.bronzeDark);
+      leg.scale.set(1.3, 0.6, 0.9);
+      leg.position.set(fx, 0.06, s * 0.27);
+      g.add(leg);
+    }
+  }
+  // 背上的注水孔与一圈乳丁
+  const fill = lathe(
+    [
+      [0.035, 0],
+      [0.075, 0],
+      [0.085, 0.03],
+      [0.05, 0.045],
+      [0.035, 0.03],
+    ],
+    m.gold,
+    20,
+  );
+  fill.rotation.x = -Math.PI / 2;
+  fill.position.set(-0.04, 0.405, 0);
+  g.add(fill);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    const nub = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), m.gold);
+    nub.position.set(-0.04 + Math.cos(a) * 0.2, 0.2 + 0.2 * Math.sqrt(1 - 0.36), Math.sin(a) * 0.17);
+    g.add(nub);
+  }
+  return shadowed(g);
+}
+
+/** 玉衡：八棱青玉管，两端包金；一侧的棱面上刻着字（要转过来才看得见） */
+export const YUHENG_TEXT = '冬至子时角南一星';
+export function buildYuheng(m: Mats): THREE.Object3D {
+  const g = new THREE.Group();
+  const L = 1.7;
+  const R = 0.1;
+  const mat = m.jadeTube;
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(R, R, L, 8, 1, true), mat);
+  barrel.rotation.z = Math.PI / 2;
+  barrel.rotation.x = Math.PI / 8; // 让一个棱面正对 ±Z
+  g.add(barrel);
+  for (const s of [-1, 1]) {
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.14, R * 1.14, 0.12, 8, 1, true), m.gold);
+    ferrule.rotation.z = Math.PI / 2;
+    ferrule.rotation.x = Math.PI / 8;
+    ferrule.position.x = s * (L / 2 - 0.06);
+    g.add(ferrule);
+  }
+  const cup = lathe(
+    [
+      [0.07, 0],
+      [0.17, 0.045],
+      [0.19, 0.08],
+      [0.165, 0.08],
+      [0.08, 0.035],
+    ],
+    m.gold,
+    28,
+  );
+  cup.rotation.y = -Math.PI / 2;
+  cup.position.x = -L / 2;
+  g.add(cup);
+  // 刻字：贴在背面（-Z）那个棱面上
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 96;
+  const x = c.getContext('2d')!;
+  x.font = `600 70px ${FONT_SEAL}`;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.fillStyle = '#fff';
+  const chars = [...YUHENG_TEXT];
+  chars.forEach((ch, i) => x.fillText(ch, 100 + (i * (c.width - 200)) / (chars.length - 1), 52));
+  const face = 2 * R * Math.sin(Math.PI / 8);
+  const ins = new THREE.Mesh(
+    new THREE.PlaneGeometry(L - 0.42, face * 0.92),
+    new THREE.MeshStandardMaterial({ map: canvasTex(c), color: 0xffe2a0, emissive: 0xffd27a, emissiveMap: canvasTex(c), emissiveIntensity: 0.75, metalness: 0.6, roughness: 0.4, transparent: true, depthWrite: false }),
+  );
+  ins.rotation.y = Math.PI;
+  ins.position.z = -(R * Math.cos(Math.PI / 8) + 0.002);
+  g.add(ins);
+  return shadowed(g);
+}
+
 export const ITEMS: Record<string, ItemDef> = {
   letter: {
     id: 'letter',
@@ -315,5 +446,42 @@ export const ITEMS: Record<string, ItemDef> = {
     name: '玉璧',
     desc: '双珏相合，严丝合缝。璧心一孔，隐隐透着光。',
     build: buildJadeDisc,
+  },
+  xuanji: {
+    id: 'xuanji',
+    name: '璇玑',
+    desc: '匣顶升起的小仪：三重铜环，环心悬着那枚玉璧。古书管浑仪最里面能转的那一重叫「璇玑」。',
+    build: buildXuanji,
+  },
+  dropper: {
+    id: 'dropper',
+    name: '砚滴',
+    desc: '一只伏蟾形的铜砚滴，腹里还有半腹清水，晃一晃有声。',
+    build: buildDropper,
+  },
+  yuheng: {
+    id: 'yuheng',
+    name: '玉衡',
+    desc: '八棱青玉管，两端包金，中空，对着一头能从另一头望出去。管身有一面似乎刻着字——转过来看看。',
+    build: buildYuheng,
+  },
+  page: {
+    id: 'page',
+    name: '观星簿残页',
+    desc: '从一本簿子上撕下来的一页。',
+    note: {
+      title: '观星簿 · 残页',
+      // 八行：竖持手机上正好一页放得下，不用横向拖
+      body: `此仪不观今夜之天，观所定之时之天。
+先正其极：衡与轴并，望北辰居中。
+次定其时：节气、时辰，
+各归金针之下——镜中自明。
+而后游衡：斗杓东指，
+循柄而下，先大角，后角宿。
+所寻之星，诸图不载，唯镜中可见。
+何时何处，已刻于衡身。`,
+      sign: '观星者 记',
+    },
+    build: paperSheet,
   },
 };

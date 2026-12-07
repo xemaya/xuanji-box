@@ -37,7 +37,8 @@ const BEAM_FRAG = /* glsl */ `
     // 越靠轮廓越淡：一根实心圆柱看上去就成了一团有体积的光
     float f = pow(abs(dot(normalize(vN), normalize(vV))), uPow);
     float y = vUv.y;
-    float fade = smoothstep(0.0, uFadeIn, y) * pow(1.0 - y, 1.5);
+    // 端点处插值出来的 y 可能略大于 1：负数开方是 NaN，一个像素就能被泛光抹成一块黑
+    float fade = smoothstep(0.0, uFadeIn, y) * pow(max(0.0, 1.0 - y), 1.5);
     // 绕轴取样用 cos/sin，接缝处才连得上
     float a = vUv.x * 6.2831853;
     vec3 p = vec3(cos(a) * 3.2, sin(a) * 3.2, y * 7.0 - uTime * 0.6);
@@ -47,7 +48,7 @@ const BEAM_FRAG = /* glsl */ `
   }
 `;
 
-function beamMat(color: THREE.Color, pow: number, streak: number, fadeIn: number): THREE.ShaderMaterial {
+export function beamMat(color: THREE.Color, pow: number, streak: number, fadeIn: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uOpacity: { value: 0 }, uPow: { value: pow }, uStreak: { value: streak }, uFadeIn: { value: fadeIn }, uColor: { value: color } },
     vertexShader: BEAM_VERT,

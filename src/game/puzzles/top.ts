@@ -555,12 +555,17 @@ export function buildTop(ctx: Ctx, room: Room): void {
     jade.visible = true;
     setPins(1);
     if (instant) {
-      pose(1, 1);
       jade.rotation.x = Math.PI / 2;
+      if (state.has('l2_start')) {
+        // 第二关已经开始：小仪停在匣顶（或者已经被取走了），书斋还是书斋
+        dormant(state.has('got_xuanji'));
+        return;
+      }
+      pose(1, 1);
       tumbling = 1;
       room.setNight(1);
       ctx.rig.snap('finale');
-      hud.setEnded();
+      hud.setEnded(nextLevel);
       return;
     }
     state.set('finale');
@@ -587,15 +592,21 @@ export function buildTop(ctx: Ctx, room: Room): void {
     void tween(2.5, (k) => (jade.rotation.x = (Math.PI / 2) * k), ease.inOut);
     await tween(4, (k) => (tumbling = k), ease.in);
     await wait(1.2);
-    await hud.ending([
-      '匣开了。',
-      '里面没有金玉，也没有秘籍——',
-      '只有师父看了一辈子的那片天。',
-      '斗转星移。他把它留给了你。',
-    ]);
+    const pick = await hud.ending(['匣开了。', '里面没有金玉，也没有秘籍——', '只有师父看了一辈子的那片天。', '斗转星移。他把它留给了你。'], { next: '第 二 关 · 玉 衡' });
     input.locked = false;
-    hud.setEnded();
+    hud.setEnded(nextLevel);
+    if (pick === 'next') ctx.startL2?.();
   };
+
+  const nextLevel = { label: '第二关 · 玉衡 ›', go: () => ctx.startL2?.() };
+  /** 第二关里匣顶小仪的样子：停转、微光；取走之后整个不见 */
+  const dormant = (taken: boolean) => {
+    tumbling = 0;
+    pose(1, taken ? 0 : 0.1);
+    coreLight.intensity = taken ? 0 : 2.5;
+    arm.visible = !taken;
+  };
+  ctx.l1 = { arm, dormant };
 
   // ---- 读档 ----
   if (aligned) void align(true);

@@ -36,6 +36,8 @@ export class Rig {
   onChange: ((v: ViewDef, prev: ViewDef | null) => void)[] = [];
   /** 镜头抖动（终章用） */
   shake = 0;
+  /** 临时接管相机（窥管视角）。设了它，机位就不再摆相机 */
+  override: ((cam: THREE.PerspectiveCamera, dt: number, time: number) => void) | null = null;
 
   constructor(public camera: THREE.PerspectiveCamera) {}
 
@@ -126,6 +128,10 @@ export class Rig {
   }
 
   update(dt: number, time: number): void {
+    if (this.override) {
+      this.override(this.camera, dt, time);
+      return;
+    }
     if (!this.busy) {
       const k = 1 - Math.exp(-dt * 9);
       this.yaw += (this.gYaw - this.yaw) * k;

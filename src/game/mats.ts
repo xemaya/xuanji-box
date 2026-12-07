@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { jadeTextures } from './jade';
+import { jadeTextures, tubeJadeTextures } from './jade';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 export const FONT_SEAL = '"Libian SC","Weibei SC","Kaiti SC","STKaiti","KaiTi",serif';
@@ -91,6 +91,8 @@ export interface Mats {
   iron: THREE.MeshStandardMaterial;
   felt: THREE.MeshStandardMaterial;
   jade: THREE.MeshPhysicalMaterial;
+  /** 玉衡（窥管）的碧玉 */
+  jadeTube: THREE.MeshPhysicalMaterial;
   paper: THREE.MeshStandardMaterial;
 }
 
@@ -157,8 +159,24 @@ export function makeMats(tex: Record<TexName, THREE.Texture>): Mats {
     clearcoat: 0.12,
     clearcoatRoughness: 0.4,
   });
+  const tt = tubeJadeTextures();
+  const jadeTube = new THREE.MeshPhysicalMaterial({
+    map: tt.map,
+    normalMap: tt.normal,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    emissiveMap: tt.map,
+    emissive: 0x8fffc8,
+    emissiveIntensity: 0.1,
+    color: 0xffffff,
+    roughness: 0.4,
+    metalness: 0,
+    specularIntensity: 0.45,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.3,
+    flatShading: true,
+  });
   const paper = new THREE.MeshStandardMaterial({ map: tex.paper, color: 0xffffff, roughness: 0.95, side: THREE.DoubleSide });
-  return { tex, wood, woodDark, carved, bronze, bronzeDark, gold, iron, felt, jade, paper };
+  return { tex, wood, woodDark, carved, bronze, bronzeDark, gold, iron, felt, jade, jadeTube, paper };
 }
 
 // ---------- 几何小工具 ----------
