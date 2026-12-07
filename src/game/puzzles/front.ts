@@ -1,0 +1,448 @@
+import * as THREE from 'three';
+import { angleAround, paramAlong } from '../../engine/interact';
+import { clamp, ease, tween, wait, wrapPi } from '../../engine/tween';
+import { addSubView, faceWorld, makeFacePanel, makePickup, makeSealDoor } from '../box';
+import type { Ctx } from '../ctx';
+import { buildKey, buildLens, ITEMS, toothLen } from '../items';
+import { box, canvasTex, disc, FONT_SEAL, inlayText, lathe, shadowed } from '../mats';
+
+/** 钥齿的正解（0..3 四档）。只在透光镜下才能从锁里看到 */
+export const KEY_TARGET = [2, 0, 3, 1];
+
+/**
+ * 朱雀面（正面）：
+ *  ① 拨开两枚铜闩、旋开屉钮 → 抽屉弹出，得透光镜
+ *  ② 举镜看钥孔，照见锁内机括 → 调好星钥齿形 → 开锁，朱雀门启
+ */
+export function buildFront(ctx: Ctx): void {
+  const { mats, state, sfx, hud, input } = ctx;
+  const face = ctx.faces.front;
+  const RY = 0.5;
+  const R = 0.52;
+  const DY = -0.82;
+
+  makeFacePanel(ctx, 'front', [
+    { kind: 'circle', x: 0, y: RY, r: R },
+    { kind: 'rect', x: 0, y: DY, w: 2.4, h: 0.56 },
+  ]);
+  const door = makeSealDoor(ctx, 'front', 0, RY, R, 'zhuque');
+  ctx.seals.vein('front', face, [
+    [0, RY + R + 0.1],
+    [0, 1.2],
+  ]);
+
+  // ---- 左侧铭牌 ----
+  const plaque = box(0.5, 0.92, 0.04, mats.bronze, 0.015);
+  plaque.position.set(-1.35, RY, 0.02);
+  face.add(plaque);
+  const t1 = inlayText('璇', 0.36, 0.36, { font: FONT_SEAL });
+  t1.position.set(-1.35, RY + 0.2, 0.045);
+  const t2 = inlayText('玑', 0.36, 0.36, { font: FONT_SEAL });
+  t2.position.set(-1.35, RY - 0.2, 0.045);
+  face.add(t1, t2);
+  for (const [sx, sy] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]) {
+    for (const cx of [-1.35, 1.35]) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), mats.gold);
+      s.position.set(cx + sx * 0.2, RY + sy * 0.4, 0.04);
+      face.add(s);
+    }
+  }
+
+  // ================= ① 抽屉 =================
+  const drawer = new THREE.Group();
+  drawer.position.set(0, DY, 0);
+  face.add(drawer);
+  const front = box(2.37, 0.53, 0.1, mats.carved, 0.012);
+  front.position.z = -0.02;
+  drawer.add(front);
+  const trim = box(2.39, 0.55, 0.03, mats.bronze, 0.01);
+  trim.position.z = -0.045;
+  drawer.add(trim);
+  const tray = new THREE.Group();
+  drawer.add(tray);
+  const bottom = box(2.28, 0.04, 1.4, mats.woodDark);
+  bottom.position.set(0, -0.24, -0.77);
+  const feltPad = box(2.18, 0.01, 1.3, mats.felt);
+  feltPad.position.set(0, -0.215, -0.77);
+  tray.add(bottom, feltPad);
+  for (const sx of [-1, 1]) {
+    const side = box(0.045, 0.42, 1.4, mats.woodDark);
+    side.position.set(sx * 1.14, -0.05, -0.77);
+    tray.add(side);
+  }
+  const backW = box(2.28, 0.42, 0.045, mats.woodDark);
+  backW.position.set(0, -0.05, -1.45);
+  tray.add(backW);
+
+  // 屉后的黑洞
+  const cavMat = mats.iron.clone();
+  cavMat.side = THREE.BackSide;
+  const cavity = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.56, 1.5), cavMat);
+  cavity.position.set(0, DY, -0.87);
+  face.add(cavity);
+
+  // 屉钮
+  const knob = new THREE.Group();
+  knob.position.set(0, 0, 0.03);
+  drawer.add(knob);
+  const kBase = lathe(
+    [
+      [0.0, 0],
+      [0.2, 0],
+      [0.19, 0.03],
+      [0.13, 0.05],
+      [0.11, 0.1],
+      [0.0, 0.1],
+    ],
+    mats.bronze,
+    40,
+  );
+  const kBar = box(0.36, 0.075, 0.06, mats.gold, 0.02);
+  kBar.position.z = 0.12;
+  knob.add(kBase, kBar);
+  const kPlate = disc(0.24, 0.012, mats.bronzeDark, 40);
+  kPlate.position.z = 0.034;
+  drawer.add(kPlate);
+
+  // 铜闩
+  const bolts: { bar: THREE.Group; open: number; side: number }[] = [];
+  for (const side of [-1, 1]) {
+    for (const sx of [1.44, 1.8]) {
+      const staple = box(0.07, 0.2, 0.09, mats.bronze, 0.015);
+      staple.position.set(side * sx, DY, 0.045);
+      face.add(staple);
+    }
+    const keeper = box(0.07, 0.2, 0.09, mats.bronze, 0.015);
+    keeper.position.set(side * 1.06, 0, 0.075);
+    drawer.add(keeper);
+    const bar = new THREE.Group();
+    const rod = box(0.56, 0.075, 0.055, mats.gold, 0.02);
+    const grip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), mats.bronze);
+    grip.position.set(side * 0.02, 0, 0.06);
+    bar.add(shadowed(rod), shadowed(grip));
+    bar.position.set(side * 1.3, DY, 0.065);
+    face.add(bar);
+    bolts.push({ bar, open: 0, side });
+  }
+  const setBolt = (b: (typeof bolts)[0], k: number) => {
+    b.open = k;
+    b.bar.position.x = b.side * (1.3 + 0.3 * k);
+  };
+
+  let drawerOpen = false;
+  const openDrawer = async (instant = false) => {
+    drawerOpen = true;
+    knob.rotation.z = knob.rotation.z > 0.5 ? Math.PI / 2 : -Math.PI / 2;
+    if (instant) {
+      drawer.position.z = 1.28;
+      return;
+    }
+    state.set('drawer_open');
+    sfx.latch();
+    await tween(0.3, (k) => (drawer.position.z = 0.08 * k), ease.out);
+    await wait(0.15);
+    sfx.slide(1.1, 1.2);
+    await tween(1.2, (k) => (drawer.position.z = 0.08 + 1.2 * k), ease.inOut);
+    sfx.clunk(0.6);
+    await ctx.rig.go('drawer');
+  };
+
+  bolts.forEach((b, i) => {
+    const flag = `bolt_${i}`;
+    if (state.has(flag)) setBolt(b, 1);
+    let start = 0;
+    let p0 = 0;
+    const dir = new THREE.Vector3();
+    const origin = new THREE.Vector3();
+    input.add(b.bar, {
+      views: ['front'],
+      cursor: 'ew-resize',
+      enabled: () => !drawerOpen,
+      onDragStart: (c) => {
+        origin.copy(faceWorld(ctx, 'front', 0, DY, 0.065));
+        dir.copy(faceWorld(ctx, 'front', b.side, DY, 0.065)).sub(origin).normalize();
+        p0 = paramAlong(c.ray, origin, dir);
+        start = b.open;
+      },
+      onDrag: (c) => {
+        const k = clamp(start + (paramAlong(c.ray, origin, dir) - p0) / 0.3, 0, 1);
+        if ((k === 0 || k === 1) && b.open !== k) sfx.tick();
+        setBolt(b, k);
+      },
+      onDragEnd: () => {
+        const to = b.open > 0.5 ? 1 : 0;
+        const from = b.open;
+        if (to !== (state.has(flag) ? 1 : 0)) sfx.click();
+        state.set(flag, to === 1);
+        void tween(0.12, (k) => setBolt(b, from + (to - from) * k), ease.out);
+      },
+      onClick: () => {
+        // 单击也能拨：对触屏更友好
+        const to = state.has(flag) ? 0 : 1;
+        const from = b.open;
+        state.set(flag, to === 1);
+        sfx.slide(0.18);
+        void tween(0.22, (k) => setBolt(b, from + (to - from) * k), ease.out).then(() => sfx.click());
+      },
+    });
+  });
+
+  {
+    let last = 0;
+    let warned = -1e9;
+    const AX = new THREE.Vector3(0, 0, 1);
+    const REF = new THREE.Vector3(1, 0, 0);
+    const tryOpen = () => {
+      if (drawerOpen) return;
+      const free = bolts.every((b) => b.open > 0.9);
+      if (!free) {
+        sfx.deny();
+        void tween(0.3, (k) => (knob.rotation.z = Math.sin(k * Math.PI * 3) * 0.07 * (1 - k)));
+        if (performance.now() - warned > 4000) {
+          warned = performance.now();
+          hud.say('旋钮被什么卡住了，只能晃动一点。');
+        }
+        return;
+      }
+      void tween(0.35, (k) => (knob.rotation.z = (-Math.PI / 2) * k), ease.inOut).then(() => openDrawer());
+      drawerOpen = true;
+    };
+    input.add(knob, {
+      views: ['front'],
+      cursor: 'grab',
+      enabled: () => !drawerOpen,
+      onDragStart: (c) => {
+        last = angleAround(c.ray, knob, AX, REF) ?? 0;
+      },
+      onDrag: (c) => {
+        const a = angleAround(c.ray, knob, AX, REF);
+        if (a === null || drawerOpen) return;
+        const d = wrapPi(a - last);
+        last = a;
+        const free = bolts.every((b) => b.open > 0.9);
+        const lim = free ? Math.PI / 2 : 0.1;
+        const before = knob.rotation.z;
+        knob.rotation.z = clamp(before + d, -lim, lim);
+        if (!free && Math.abs(knob.rotation.z) >= lim && Math.abs(before) < lim) sfx.deny();
+        if (free && Math.abs(knob.rotation.z) >= Math.PI / 2 - 0.06) void openDrawer();
+      },
+      onDragEnd: () => {
+        if (drawerOpen) return;
+        const from = knob.rotation.z;
+        void tween(0.2, (k) => (knob.rotation.z = from * (1 - k)), ease.out);
+      },
+      onClick: tryOpen,
+    });
+  }
+
+  // 屉中物
+  const lens = buildLens(mats);
+  lens.rotation.x = -Math.PI / 2;
+  lens.scale.setScalar(0.85);
+  lens.position.set(-0.5, -0.19, -0.7);
+  tray.add(lens);
+  makePickup(ctx, lens, 'lens', {
+    views: ['front'],
+    enabled: () => drawerOpen,
+    onPick: () => {
+      hud.setLens(true, false);
+      window.setTimeout(() => hud.say('按右下角的镜钮（或空格键）举起透光镜。', 6), 2800);
+    },
+  });
+  const note = ITEMS.note2.build(mats);
+  note.rotation.set(-Math.PI / 2, 0, 0.25);
+  note.position.set(0.55, -0.2, -0.72);
+  tray.add(note);
+  makePickup(ctx, note, 'note2', { views: ['front'], enabled: () => drawerOpen, onPick: () => ctx.inv.click('note2') });
+
+  // 抽屉机位：俯看拉出来的屉
+  ctx.rig.add({
+    id: 'drawer',
+    parent: 'front',
+    target: faceWorld(ctx, 'front', 0, DY - 0.15, 0.62),
+    yaw: 0,
+    pitch: 0.92,
+    dist: 3.6,
+    yawRange: 0.5,
+    pitchMin: 0.5,
+    pitchMax: 1.2,
+    distMin: 2.2,
+    label: '暗屉',
+  });
+  const dz = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.7, 1.4), new THREE.MeshBasicMaterial());
+  dz.position.set(0, DY, 0.75);
+  face.add(dz);
+  input.addZone(dz, 'drawer', 'front', () => drawerOpen);
+
+  // ================= ② 钥孔 =================
+  const KX = 1.35;
+  const esc = box(0.5, 0.92, 0.04, mats.bronze, 0.015);
+  esc.position.set(KX, RY, 0.02);
+  face.add(esc);
+  const boss = lathe(
+    [
+      [0.0, 0],
+      [0.19, 0],
+      [0.17, 0.03],
+      [0.12, 0.04],
+      [0.0, 0.04],
+    ],
+    mats.gold,
+    36,
+  );
+  boss.position.set(KX, RY + 0.05, 0.04);
+  face.add(boss);
+  const dark = new THREE.MeshBasicMaterial({ color: 0x020202 });
+  const hole1 = new THREE.Mesh(new THREE.CircleGeometry(0.05, 24), dark);
+  hole1.position.set(KX, RY + 0.08, 0.082);
+  const hole2 = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.18), dark);
+  hole2.position.set(KX, RY - 0.02, 0.082);
+  face.add(hole1, hole2);
+
+  // 镜下所见：锁内四根簧销 = 钥匙该有的齿形
+  {
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 420;
+    const g = c.getContext('2d')!;
+    g.strokeStyle = '#fff';
+    g.fillStyle = '#fff';
+    g.lineCap = 'round';
+    g.lineWidth = 5;
+    // 锁膛轮廓
+    g.strokeRect(150, 60, 420, 300);
+    g.lineWidth = 2;
+    g.setLineDash([6, 8]);
+    for (let l = 0; l < 4; l++) {
+      const y = 150 + toothLen(l) * 520;
+      g.beginPath();
+      g.moveTo(166, y);
+      g.lineTo(554, y);
+      g.stroke();
+    }
+    g.setLineDash([]);
+    // 钥杆
+    g.lineWidth = 16;
+    g.beginPath();
+    g.moveTo(128, 150);
+    g.lineTo(540, 150);
+    g.stroke();
+    // 钥柄的环（在孔外一侧），好分清哪头是柄
+    g.lineWidth = 12;
+    g.beginPath();
+    g.arc(92, 150, 34, 0, Math.PI * 2);
+    g.stroke();
+    // 齿
+    KEY_TARGET.forEach((h, i) => {
+      const x = 190 + i * 95;
+      g.fillRect(x - 24, 150, 48, toothLen(h) * 520);
+    });
+    g.font = `44px ${FONT_SEAL}`;
+    g.textAlign = 'center';
+    g.fillText('机 括', 360, 46);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.62), ctx.lens.glowMat(canvasTex(c), 0x7fe6ff, 1.25));
+    m.position.set(KX, RY - 0.02, 0.2);
+    face.add(m);
+    ctx.lens.add(m);
+  }
+
+  addSubView(ctx, 'keyhole', 'front', [KX, RY, 0.05], 2.5, { zone: [KX, RY, 0.7, 1.1], label: '钥孔' });
+
+  // 钥匙（插上后留在锁里）
+  const keyPivot = new THREE.Group();
+  keyPivot.position.set(KX, RY + 0.08, 0.9);
+  keyPivot.visible = false;
+  face.add(keyPivot);
+  let keyModel: THREE.Object3D | null = null;
+  const mountKey = () => {
+    if (keyModel) keyPivot.remove(keyModel);
+    keyModel = buildKey(mats, ctx.inv.keyTeeth);
+    keyModel.rotation.y = Math.PI / 2;
+    keyModel.scale.setScalar(0.9);
+    keyPivot.add(keyModel);
+    keyPivot.visible = true;
+  };
+
+  let busy = false;
+  const unlock = async (instant = false) => {
+    if (instant) {
+      mountKey();
+      keyPivot.position.z = 0.42;
+      keyPivot.rotation.z = -Math.PI / 2;
+      void door.open(true);
+      ctx.seals.light('front', true);
+      return;
+    }
+    state.set('seal_front');
+    await ctx.rig.go('front');
+    await door.open();
+    ctx.seals.light('front');
+    sfx.solve();
+    hud.say('朱雀门开了。龛中还有一张笺。', 4);
+  };
+
+  input.add(esc, {
+    views: ['front'],
+    enabled: () => !state.has('seal_front') && !busy,
+    onClick: async () => {
+      if (!ctx.inv.has('key')) {
+        sfx.deny();
+        hud.say(ctx.lensOn ? '镜中照见了锁里的机括——四根簧销，长短不一。' : '一个钥孔。还没有能配它的钥匙。');
+        return;
+      }
+      if (!ctx.inv.use('key', true)) return;
+      busy = true;
+      input.locked = true;
+      mountKey();
+      const ok = ctx.inv.keyTeeth.every((h, i) => h === KEY_TARGET[i]);
+      keyPivot.rotation.z = 0;
+      sfx.slide(0.5);
+      if (ok) {
+        await tween(0.7, (k) => (keyPivot.position.z = 0.9 - 0.48 * k), ease.inOut);
+        sfx.click();
+        await wait(0.25);
+        sfx.latch();
+        await tween(0.6, (k) => (keyPivot.rotation.z = (-Math.PI / 2) * k), ease.inOut);
+        ctx.inv.remove('key');
+        input.locked = false;
+        busy = false;
+        await unlock();
+      } else {
+        await tween(0.5, (k) => (keyPivot.position.z = 0.9 - 0.3 * k), ease.out);
+        sfx.deny();
+        await tween(0.5, (k) => (keyPivot.rotation.z = Math.sin(k * Math.PI * 4) * 0.12 * (1 - k)));
+        await tween(0.4, (k) => (keyPivot.position.z = 0.6 + 0.3 * k), ease.in);
+        keyPivot.visible = false;
+        hud.say('钥齿与锁中机括不合，转不动。得先看清锁里的样子。', 5);
+        input.locked = false;
+        busy = false;
+      }
+    },
+  });
+
+  // 朱雀龛：最后一张笺
+  const n3 = ITEMS.note3.build(mats);
+  n3.rotation.set(-0.5, 0.2, 0.1);
+  n3.scale.setScalar(0.62);
+  n3.position.set(0, door.shelfY + 0.27, -0.5);
+  // 龛灯就在头顶，白纸会被照得过曝，压暗一档
+  n3.traverse((o) => {
+    const me = o as THREE.Mesh;
+    if (!me.isMesh) return;
+    const m = (me.material as THREE.MeshStandardMaterial).clone();
+    m.color.multiplyScalar(0.4);
+    me.material = m;
+  });
+  door.niche.add(n3);
+  makePickup(ctx, n3, 'note3', { views: ['front'], enabled: () => door.opened, onPick: () => ctx.inv.click('note3') });
+  addSubView(ctx, 'frontNiche', 'front', [0, RY, -0.3], 2.6, { zone: [0, RY, R * 2, R * 2], enabled: () => door.opened, label: '朱雀龛' });
+
+  // ---- 读档 ----
+  if (state.has('drawer_open')) void openDrawer(true);
+  if (state.has('seal_front')) void unlock(true);
+}

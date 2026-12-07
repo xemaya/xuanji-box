@@ -1,0 +1,287 @@
+import * as THREE from 'three';
+import type { Ctx } from './ctx';
+import { ITEMS } from './items';
+import { box, canvasTex, FONT_KAI, lathe, shadowed } from './mats';
+import { buildSky } from './sky';
+
+export interface Room {
+  setNight(k: number): void;
+}
+
+function flameTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(32, 86, 2, 32, 70, 58);
+  gr.addColorStop(0, 'rgba(255,255,240,1)');
+  gr.addColorStop(0.25, 'rgba(255,214,120,0.95)');
+  gr.addColorStop(0.6, 'rgba(255,120,30,0.35)');
+  gr.addColorStop(1, 'rgba(255,80,0,0)');
+  g.fillStyle = gr;
+  g.beginPath();
+  g.ellipse(32, 72, 20, 54, 0, 0, Math.PI * 2);
+  g.fill();
+  return canvasTex(c);
+}
+
+/** 书斋：一张旧案、两支烛、几件文房，四壁是服务器上生成的夜间书房 */
+export function buildRoom(ctx: Ctx): Room {
+  const { stage, mats } = ctx;
+  const scene = stage.scene;
+
+  // ---- 书案 ----
+  const tableTex = mats.tex.table.clone();
+  tableTex.wrapS = tableTex.wrapT = THREE.MirroredRepeatWrapping;
+  tableTex.repeat.set(1.6, 1.0);
+  tableTex.needsUpdate = true;
+  const tableMat = new THREE.MeshPhysicalMaterial({ map: tableTex, color: new THREE.Color(1.25, 1.1, 1.0), roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.4 });
+  const table = box(19, 0.5, 11.5, tableMat, 0.06);
+  table.position.y = -0.25;
+  table.castShadow = false;
+  scene.add(table);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0x020201 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -9;
+  scene.add(floor);
+
+  // ---- 四壁 ----
+  const roomTex = mats.tex.room.clone();
+  roomTex.wrapS = THREE.MirroredRepeatWrapping;
+  // 一圈四幅、镜像相接，没有接缝
+  roomTex.repeat.set(4, 0.94);
+  roomTex.offset.set(0, 0.06);
+  roomTex.needsUpdate = true;
+  const wallMat = new THREE.MeshBasicMaterial({ map: roomTex, side: THREE.BackSide, fog: false, color: new THREE.Color(0.42, 0.4, 0.4) });
+  const walls = new THREE.Mesh(new THREE.CylinderGeometry(46, 46, 36, 64, 1, true), wallMat);
+  walls.position.y = 2;
+  walls.rotation.y = 2.2;
+  scene.add(walls);
+
+  // ---- 光 ----
+  const key = new THREE.SpotLight(0xffd7a3, 420, 40, 0.5, 0.85, 1.7);
+  key.position.set(4.5, 11, 6.5);
+  key.target.position.set(0, 1.4, 0);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.bias = -0.0003;
+  key.shadow.normalBias = 0.025;
+  key.shadow.camera.near = 4;
+  key.shadow.camera.far = 30;
+  scene.add(key, key.target);
+  const moon = new THREE.DirectionalLight(0x7f9be8, 0.75);
+  moon.position.set(-7, 6, -8);
+  scene.add(moon);
+  const fill = new THREE.DirectionalLight(0xffc48a, 0.32);
+  fill.position.set(-5, 3, 7);
+  scene.add(fill);
+  const hemi = new THREE.HemisphereLight(0x5a4a3a, 0x0c0806, 0.55);
+  scene.add(hemi);
+
+  // ---- 烛 ----
+  const flameTex = flameTexture();
+  const candles: { light: THREE.PointLight; flame: THREE.Sprite; base: number; seed: number }[] = [];
+  const candle = (x: number, z: number, h: number, intensity: number) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const stick = lathe(
+      [
+        [0.0, 0],
+        [0.42, 0],
+        [0.44, 0.05],
+        [0.2, 0.1],
+        [0.09, 0.2],
+        [0.08, h * 0.55],
+        [0.14, h * 0.6],
+        [0.08, h * 0.66],
+        [0.08, h - 0.12],
+        [0.3, h - 0.06],
+        [0.32, h],
+        [0.0, h],
+      ],
+      mats.bronze,
+      32,
+    );
+    stick.rotation.x = -Math.PI / 2;
+    g.add(stick);
+    const wax = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.11, 0.8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.7, emissive: 0xff9a4a, emissiveIntensity: 0.25 }),
+    );
+    wax.position.y = h + 0.4;
+    g.add(shadowed(wax));
+    const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, blending: THREE.AdditiveBlending, depthWrite: false, color: new THREE.Color(2.2, 1.9, 1.5) }));
+    flame.scale.set(0.3, 0.6, 1);
+    flame.position.y = h + 1.02;
+    g.add(flame);
+    const light = new THREE.PointLight(0xff9a4a, intensity, 18, 1.8);
+    light.position.y = h + 1.0;
+    g.add(light);
+    scene.add(g);
+    candles.push({ light, flame, base: intensity, seed: Math.random() * 10 });
+  };
+  candle(-5.6, -2.4, 1.5, 34);
+  candle(6.1, -3.1, 2.1, 26);
+
+  // ---- 文房 ----
+  const props = new THREE.Group();
+  scene.add(props);
+  // 线装书一摞
+  const covers = [0x1e2c3e, 0x2e3a2c, 0x3a2420];
+  covers.forEach((col, i) => {
+    const b = new THREE.Group();
+    const cover = box(1.9, 0.16, 1.35, new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 }), 0.01);
+    const pages = box(1.84, 0.12, 1.3, new THREE.MeshStandardMaterial({ color: 0xcdbb94, roughness: 0.95 }));
+    pages.position.x = 0.04;
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.9), new THREE.MeshStandardMaterial({ color: 0xd8c9a2, roughness: 0.9 }));
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(-0.68, 0.082, -0.12);
+    b.add(cover, pages, label);
+    b.position.set(-5.9 + i * 0.07, 0.08 + i * 0.165, 2.6 - i * 0.05);
+    b.rotation.y = 0.35 + i * 0.13;
+    props.add(b);
+  });
+  // 卷轴
+  const scroll = new THREE.Group();
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.3, 24), new THREE.MeshStandardMaterial({ map: mats.tex.paper, roughness: 0.9 }));
+  roll.rotation.z = Math.PI / 2;
+  scroll.add(roll);
+  for (const sx of [-1, 1]) {
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.2, 14), mats.woodDark);
+    knob.rotation.z = Math.PI / 2;
+    knob.position.x = sx * 1.25;
+    scroll.add(knob);
+  }
+  const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.05, 24), new THREE.MeshStandardMaterial({ color: 0x6b1f1a, roughness: 0.8 }));
+  tie.rotation.z = Math.PI / 2;
+  scroll.add(tie);
+  scroll.position.set(6.6, 0.14, 0.9);
+  scroll.rotation.y = 1.25;
+  props.add(scroll);
+  // 砚与笔
+  const ink = box(1.1, 0.16, 0.8, new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.35, metalness: 0.2 }), 0.03);
+  ink.position.set(-3.6, 0.08, 3.9);
+  ink.rotation.y = -0.2;
+  props.add(ink);
+  const well = new THREE.Mesh(new THREE.CircleGeometry(0.26, 24), new THREE.MeshStandardMaterial({ color: 0x020203, roughness: 0.05, metalness: 0.6 }));
+  well.rotation.x = -Math.PI / 2;
+  well.position.set(-3.55, 0.165, 3.9);
+  props.add(well);
+  const brush = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.6, 10), new THREE.MeshStandardMaterial({ color: 0x6b4a2a, roughness: 0.6 }));
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.3, 10), new THREE.MeshStandardMaterial({ color: 0x15100c, roughness: 0.9 }));
+  tip.position.y = -0.95;
+  tip.rotation.x = Math.PI;
+  brush.add(shaft, tip);
+  brush.rotation.set(Math.PI / 2 - 0.06, 0, 0.9);
+  brush.position.set(-2.5, 0.12, 4.1);
+  props.add(brush);
+  shadowed(props);
+
+  // ---- 师父的信 + 镇纸 ----
+  {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 720;
+    const g = c.getContext('2d')!;
+    const img = mats.tex.paper.image as CanvasImageSource | undefined;
+    if (img && (img as HTMLImageElement).width > 8) g.drawImage(img, 0, 0, c.width, c.height);
+    else {
+      g.fillStyle = '#d9c7a0';
+      g.fillRect(0, 0, c.width, c.height);
+    }
+    g.fillStyle = 'rgba(30,18,10,0.82)';
+    g.font = `34px ${FONT_KAI}`;
+    g.textAlign = 'center';
+    // 竖排的字迹，远看只见行气
+    const lines = ['吾徒亲启', '为师一生所学尽藏此匣', '匣有四面各镇一象', '四象归位璇玑自开', '夜观北斗方知寒暑流转', '仰察列星始觉岁月推移', '当以镜照之'];
+    lines.forEach((ln, i) => {
+      const x = c.width - 70 - i * 62;
+      [...ln].forEach((ch, j) => g.fillText(ch, x, 110 + j * 44));
+    });
+    const tex = canvasTex(c);
+    const letter = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.4), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+    letter.rotation.set(-Math.PI / 2, 0, -0.28);
+    letter.position.set(3.8, 0.012, 3.0);
+    letter.receiveShadow = true;
+    scene.add(letter);
+    const weight = box(1.5, 0.16, 0.22, mats.bronze, 0.03);
+    weight.position.set(4.05, 0.09, 2.05);
+    weight.rotation.y = 0.28;
+    scene.add(weight);
+
+    // 信的机位与拾取
+    ctx.rig.add({ id: 'desk', parent: 'overview', target: new THREE.Vector3(3.8, 0, 3.0), yaw: 0.25, pitch: 1.05, dist: 5.2, yawRange: 0.5, pitchMin: 0.7, pitchMax: 1.3, label: '案头' });
+    if (ctx.state.has('got_letter')) {
+      letter.visible = false;
+    } else {
+      ctx.input.add(letter, {
+        views: ['overview'],
+        onClick: () => {
+          ctx.input.remove(letter);
+          letter.visible = false;
+          ctx.state.set('got_letter');
+          ctx.inv.add('letter', true);
+          ctx.sfx.paper();
+          void ctx.hud.showNote(ITEMS.letter.note!).then(() => ctx.hud.say('信已收起。随时可以在右侧取出重读。', 4));
+        },
+      });
+    }
+  }
+
+  // ---- 浮尘 ----
+  const DN = 420;
+  const dpos = new Float32Array(DN * 3);
+  const dseed = new Float32Array(DN);
+  for (let i = 0; i < DN; i++) {
+    dpos[i * 3] = (Math.random() - 0.5) * 16;
+    dpos[i * 3 + 1] = Math.random() * 8;
+    dpos[i * 3 + 2] = (Math.random() - 0.5) * 12;
+    dseed[i] = Math.random() * 100;
+  }
+  const dgeo = new THREE.BufferGeometry();
+  dgeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
+  const dustMat = new THREE.PointsMaterial({ color: 0xffd9a6, size: 0.024, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
+  const dust = new THREE.Points(dgeo, dustMat);
+  scene.add(dust);
+
+  // ---- 终章的星空 ----
+  const sky = buildSky();
+  scene.add(sky.group);
+  const bufSize = new THREE.Vector2();
+
+  stage.onUpdate((dt, t) => {
+    for (const c of candles) {
+      const f = 0.86 + Math.sin(t * 9.3 + c.seed) * 0.05 + Math.sin(t * 23.1 + c.seed * 2) * 0.04 + Math.sin(t * 3.1 + c.seed) * 0.05;
+      c.light.intensity = c.base * f * nightDim;
+      c.flame.scale.set(0.3 * (0.94 + (f - 0.86) * 0.9), 0.6 * (0.9 + (f - 0.86) * 2.4), 1);
+    }
+    const p = dgeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < DN; i++) {
+      let y = p.getY(i) + dt * (0.03 + (dseed[i] % 1) * 0.04);
+      if (y > 8) y = 0;
+      p.setY(i, y);
+      p.setX(i, p.getX(i) + Math.sin(t * 0.3 + dseed[i]) * dt * 0.03);
+    }
+    p.needsUpdate = true;
+    sky.update(dt, t, stage.renderer.getDrawingBufferSize(bufSize).y);
+  });
+
+  let nightDim = 1;
+  const base = { key: key.intensity, moon: moon.intensity, fill: fill.intensity, hemi: hemi.intensity, env: scene.environmentIntensity };
+  return {
+    setNight(k: number) {
+      nightDim = 1 - 0.55 * k;
+      key.intensity = base.key * (1 - 0.86 * k);
+      fill.intensity = base.fill * (1 - 0.7 * k);
+      hemi.intensity = base.hemi * (1 - 0.5 * k);
+      moon.intensity = base.moon * (1 + 1.2 * k);
+      scene.environmentIntensity = base.env * (1 - 0.45 * k);
+      wallMat.color.setRGB(0.42 * (1 - k), 0.4 * (1 - k), 0.4 * (1 - k));
+      wallMat.opacity = 1;
+      walls.visible = k < 0.98;
+      sky.set(k);
+      dustMat.opacity = 0.38 + 0.3 * k;
+    },
+  };
+}

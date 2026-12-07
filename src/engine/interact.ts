@@ -1,0 +1,309 @@
+import * as THREE from 'three';
+import type { Rig } from './rig';
+import type { Stage } from './stage';
+
+export interface DragCtx {
+  ray: THREE.Ray;
+  /** 按下时的命中点（世界坐标） */
+  point: THREE.Vector3;
+  object: THREE.Object3D;
+  dx: number;
+  dy: number;
+  totalDx: number;
+  totalDy: number;
+}
+
+export interface Interactable {
+  /** 在哪些机位下可操作（含其子机位）。缺省 = 任何近观机位 */
+  views?: string[];
+  enabled?: () => boolean;
+  cursor?: string;
+  onClick?: (ctx: DragCtx) => void;
+  onDragStart?: (ctx: DragCtx) => void;
+  onDrag?: (ctx: DragCtx) => void;
+  onDragEnd?: (ctx: DragCtx) => void;
+}
+
+interface Zone {
+  mesh: THREE.Object3D;
+  view: string;
+  from: string;
+  enabled?: () => boolean;
+}
+
+const _plane = new THREE.Plane();
+const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+
+/** 射线与"过 origin、法线为 normal 的平面"的交点 */
+export function rayOnPlane(ray: THREE.Ray, origin: THREE.Vector3, normal: THREE.Vector3, out: THREE.Vector3): boolean {
+  _plane.setFromNormalAndCoplanarPoint(normal, origin);
+  return ray.intersectPlane(_plane, out) !== null;
+}
+
+/**
+ * 指针绕某物体轴的角度。axis/ref 都在物体父节点的局部系里给出，
+ * 所以父节点怎么摆（哪一面、是否在动）都不影响结果。
+ */
+export function angleAround(ray: THREE.Ray, pivot: THREE.Object3D, axisLocal: THREE.Vector3, refLocal: THREE.Vector3): number | null {
+  const parent = pivot.parent!;
+  parent.updateWorldMatrix(true, false);
+  const origin = pivot.getWorldPosition(new THREE.Vector3());
+  const q = parent.getWorldQuaternion(new THREE.Quaternion());
+  const axis = axisLocal.clone().applyQuaternion(q).normalize();
+  const ref = refLocal.clone().applyQuaternion(q).normalize();
+  const side = new THREE.Vector3().crossVectors(axis, ref);
+  if (!rayOnPlane(ray, origin, axis, _v)) return null;
+  _v.sub(origin);
+  return Math.atan2(_v.dot(side), _v.dot(ref));
+}
+
+/** 指针在一条世界直线上的投影参数（最近点） */
+export function paramAlong(ray: THREE.Ray, origin: THREE.Vector3, dir: THREE.Vector3): number {
+  // 两直线最近点
+  const w0 = _v.copy(origin).sub(ray.origin);
+  const a = dir.dot(dir);
+  const b = dir.dot(ray.direction);
+  const c = ray.direction.dot(ray.direction);
+  const d = dir.dot(w0);
+  const e = ray.direction.dot(w0);
+  const den = a * c - b * b;
+  if (Math.abs(den) < 1e-6) return 0;
+  return (b * e - c * d) / den;
+}
+
+export class Input {
+  private ray = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private targets: THREE.Object3D[] = [];
+  private zones: Zone[] = [];
+  private down: {
+    id: number;
+    x: number;
+    y: number;
+    lx: number;
+    ly: number;
+    t: number;
+    ia: Interactable | null;
+    ctx: DragCtx | null;
+    moved: boolean;
+  } | null = null;
+  private pinch: { d: number } | null = null;
+  private pointers = new Map<number, { x: number; y: number }>();
+  /** 过场时锁住一切输入 */
+  locked = false;
+  /** 察看物品时由察看层接管 */
+  overlayHandler: {
+    down(ray: THREE.Ray, x: number, y: number): void;
+    move(dx: number, dy: number): void;
+    up(click: boolean, ray: THREE.Ray): void;
+  } | null = null;
+  overlayCamera: THREE.Camera | null = null;
+  onBackground: (() => void) | null = null;
+
+  constructor(
+    private stage: Stage,
+    private rig: Rig,
+  ) {
+    const el = stage.canvas;
+    el.addEventListener('pointerdown', (e) => this.onDown(e));
+    el.addEventListener('pointermove', (e) => this.onMove(e));
+    el.addEventListener('pointerup', (e) => this.onUp(e));
+    el.addEventListener('pointercancel', (e) => this.onUp(e));
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!this.locked && !this.overlayHandler) this.rig.back();
+    });
+    el.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        if (this.locked || this.overlayHandler) return;
+        const end = this.rig.zoom(Math.sign(e.deltaY) * 0.08);
+        if (end && this.rig.current.parent) this.rig.back();
+      },
+      { passive: false },
+    );
+  }
+
+  /** 登记可操作物。命中其任意子网格都算它 */
+  add(obj: THREE.Object3D, ia: Interactable): void {
+    obj.userData.ia = ia;
+    this.targets.push(obj);
+  }
+
+  remove(obj: THREE.Object3D): void {
+    const i = this.targets.indexOf(obj);
+    if (i >= 0) this.targets.splice(i, 1);
+    delete obj.userData.ia;
+  }
+
+  /** 登记"点了就凑近看"的区域 */
+  addZone(mesh: THREE.Object3D, view: string, from: string, enabled?: () => boolean): void {
+    mesh.visible = false;
+    this.zones.push({ mesh, view, from, enabled });
+  }
+
+  private setRay(e: { clientX: number; clientY: number }, cam: THREE.Camera): THREE.Ray {
+    const r = this.stage.canvas.getBoundingClientRect();
+    this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.ray.setFromCamera(this.ndc, cam);
+    return this.ray.ray;
+  }
+
+  private viewActive(ia: Interactable): boolean {
+    if (ia.enabled && !ia.enabled()) return false;
+    let v: string | null = this.rig.current.id;
+    if (!ia.views) return this.rig.current.parent !== null;
+    while (v) {
+      if (ia.views.includes(v)) return true;
+      v = this.rig.views.get(v)?.parent ?? null;
+    }
+    return false;
+  }
+
+  private pick(): { ia: Interactable; hit: THREE.Intersection; obj: THREE.Object3D } | null {
+    const hits = this.ray.intersectObjects(this.targets, true);
+    for (const hit of hits) {
+      let o: THREE.Object3D | null = hit.object;
+      // 祖先链上有任何一层不可见，就当它不存在
+      let visible = true;
+      for (let p: THREE.Object3D | null = hit.object; p; p = p.parent) if (!p.visible) visible = false;
+      if (!visible) continue;
+      while (o && !o.userData.ia) o = o.parent;
+      if (!o) continue;
+      const ia = o.userData.ia as Interactable;
+      if (this.viewActive(ia)) return { ia, hit, obj: o };
+    }
+    return null;
+  }
+
+  private pickZone(): Zone | null {
+    let best: Zone | null = null;
+    let bestD = Infinity;
+    for (const z of this.zones) {
+      if (z.from !== this.rig.current.id) continue;
+      if (z.enabled && !z.enabled()) continue;
+      const was = z.mesh.visible;
+      z.mesh.visible = true;
+      const h = this.ray.intersectObject(z.mesh, true);
+      z.mesh.visible = was;
+      if (h.length && h[0].distance < bestD) {
+        bestD = h[0].distance;
+        best = z;
+      }
+    }
+    return best;
+  }
+
+  private onDown(e: PointerEvent): void {
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) };
+      this.down = null;
+      return;
+    }
+    if (e.button !== 0) return;
+    try {
+      this.stage.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* 合成事件没有真实指针可捕获 */
+    }
+    this.down = { id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), ia: null, ctx: null, moved: false };
+    if (this.locked) return;
+
+    if (this.overlayHandler && this.overlayCamera) {
+      this.overlayHandler.down(this.setRay(e, this.overlayCamera).clone(), e.clientX, e.clientY);
+      return;
+    }
+    if (this.rig.busy) return;
+    this.setRay(e, this.stage.camera);
+    const p = this.pick();
+    if (p) {
+      const ctx: DragCtx = { ray: this.ray.ray.clone(), point: p.hit.point.clone(), object: p.hit.object, dx: 0, dy: 0, totalDx: 0, totalDy: 0 };
+      this.down.ia = p.ia;
+      this.down.ctx = ctx;
+      p.ia.onDragStart?.(ctx);
+    }
+  }
+
+  private onMove(e: PointerEvent): void {
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pinch && this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (!this.locked && !this.overlayHandler) {
+        const end = this.rig.zoom((this.pinch.d - d) * 0.004);
+        if (end && this.pinch.d - d > 6 && this.rig.current.parent) this.rig.back();
+      }
+      this.pinch.d = d;
+      return;
+    }
+    const d = this.down;
+    if (!d || d.id !== e.pointerId) {
+      if (!this.locked && e.pointerType === 'mouse') this.hover(e);
+      return;
+    }
+    const dx = e.clientX - d.lx;
+    const dy = e.clientY - d.ly;
+    d.lx = e.clientX;
+    d.ly = e.clientY;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) d.moved = true;
+    if (this.locked) return;
+    if (this.overlayHandler) {
+      this.overlayHandler.move(dx, dy);
+      return;
+    }
+    if (d.ia && d.ctx) {
+      d.ctx.ray.copy(this.setRay(e, this.stage.camera));
+      d.ctx.dx = dx;
+      d.ctx.dy = dy;
+      d.ctx.totalDx = e.clientX - d.x;
+      d.ctx.totalDy = e.clientY - d.y;
+      if (d.moved) d.ia.onDrag?.(d.ctx);
+    } else {
+      this.rig.orbit(dx, dy);
+    }
+  }
+
+  private onUp(e: PointerEvent): void {
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.pinch = null;
+    const d = this.down;
+    if (!d || d.id !== e.pointerId) return;
+    this.down = null;
+    const click = !d.moved && performance.now() - d.t < 600;
+    if (this.locked) return;
+    if (this.overlayHandler && this.overlayCamera) {
+      this.overlayHandler.up(click, this.setRay(e, this.overlayCamera).clone());
+      return;
+    }
+    if (d.ia && d.ctx) {
+      d.ia.onDragEnd?.(d.ctx);
+      if (click) d.ia.onClick?.(d.ctx);
+      return;
+    }
+    if (click && !this.rig.busy) {
+      this.setRay(e, this.stage.camera);
+      const z = this.pickZone();
+      if (z) void this.rig.go(z.view);
+      else this.onBackground?.();
+    }
+  }
+
+  private hover(e: PointerEvent): void {
+    const el = this.stage.canvas;
+    if (this.overlayHandler || this.rig.busy) {
+      el.style.cursor = '';
+      return;
+    }
+    this.setRay(e, this.stage.camera);
+    const p = this.pick();
+    if (p) {
+      el.style.cursor = p.ia.cursor ?? 'pointer';
+      return;
+    }
+    el.style.cursor = this.pickZone() ? 'zoom-in' : '';
+  }
+}

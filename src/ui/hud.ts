@@ -1,0 +1,263 @@
+import './style.css';
+
+export interface InvSlot {
+  id: string;
+  name: string;
+  thumb: string;
+  note: boolean;
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+};
+
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+/** 所有 DOM 界面：标题、物品栏、镜钮、字幕、笺、察看说明、终幕 */
+export class Hud {
+  private root: HTMLElement;
+  private caption: HTMLElement;
+  private captionTimer = 0;
+  private inv: HTMLElement;
+  private backBtn: HTMLButtonElement;
+  private lensBtn: HTMLButtonElement;
+  private viewLabel: HTMLElement;
+  private note: HTMLElement;
+  private examine: HTMLElement;
+  private hintBox: HTMLElement;
+  private chrome: HTMLElement;
+  private fadeEl: HTMLElement;
+  private noteResolve: (() => void) | null = null;
+
+  onLens: (() => void) | null = null;
+  onBack: (() => void) | null = null;
+  onHint: (() => string[]) | null = null;
+  onItem: ((id: string) => void) | null = null;
+  onMute: ((m: boolean) => void) | null = null;
+  onRestart: (() => void) | null = null;
+  onExamineClose: (() => void) | null = null;
+
+  constructor() {
+    this.root = document.getElementById('ui')!;
+    this.chrome = el('div', 'chrome');
+    this.root.append(this.chrome);
+
+    this.backBtn = el('button', 'btn back hidden', '<span>‹</span> 退后');
+    this.backBtn.onclick = () => this.onBack?.();
+    this.viewLabel = el('div', 'view-label');
+    const tools = el('div', 'tools');
+    const hint = el('button', 'btn round', '?');
+    hint.title = '提示 (H)';
+    hint.onclick = () => this.toggleHint();
+    const mute = el('button', 'btn round', '♪');
+    mute.title = '声音';
+    let muted = false;
+    mute.onclick = () => {
+      muted = !muted;
+      mute.classList.toggle('off', muted);
+      this.onMute?.(muted);
+    };
+    const restart = el('button', 'btn round', '↺');
+    restart.title = '重新开始';
+    restart.onclick = () => {
+      if (confirm('清除进度，从头再来？')) this.onRestart?.();
+    };
+    tools.append(hint, mute, restart);
+    this.inv = el('div', 'inv');
+    this.lensBtn = el('button', 'lens-btn hidden', '<i></i><span>镜</span>');
+    this.lensBtn.title = '透光镜 (空格)';
+    this.lensBtn.onclick = () => this.onLens?.();
+    this.caption = el('div', 'caption');
+    this.hintBox = el('div', 'hint-box hidden');
+    this.chrome.append(this.backBtn, this.viewLabel, tools, this.inv, this.lensBtn, this.hintBox);
+    this.root.append(this.caption);
+
+    this.note = el('div', 'note hidden');
+    this.note.onclick = (e) => {
+      if (e.target === this.note || (e.target as HTMLElement).classList.contains('note-close')) this.closeNote();
+    };
+    this.examine = el('div', 'examine hidden');
+    this.fadeEl = el('div', 'fade');
+    this.root.append(this.note, this.examine, this.fadeEl);
+  }
+
+  // ---------- 标题 ----------
+  setLoading(k: number): void {
+    const bar = document.querySelector<HTMLElement>('#title .bar i');
+    if (bar) bar.style.width = `${Math.round(k * 100)}%`;
+  }
+
+  title(hasSave: boolean): Promise<'new' | 'continue'> {
+    return new Promise((resolve) => {
+      const t = document.getElementById('title')!;
+      t.classList.add('ready');
+      const menu = t.querySelector('.menu')!;
+      menu.innerHTML = '';
+      const go = (mode: 'new' | 'continue') => {
+        t.classList.add('gone');
+        window.setTimeout(() => t.remove(), 1600);
+        resolve(mode);
+      };
+      if (hasSave) {
+        const c = el('button', 'title-btn', '续 启');
+        c.onclick = () => go('continue');
+        menu.append(c);
+      }
+      const n = el('button', 'title-btn', hasSave ? '重 新 开 匣' : '启 匣');
+      n.onclick = () => go('new');
+      menu.append(n);
+    });
+  }
+
+  // ---------- 字幕 ----------
+  say(text: string, dur = 3.6): void {
+    window.clearTimeout(this.captionTimer);
+    this.caption.textContent = text;
+    this.caption.classList.add('show');
+    this.captionTimer = window.setTimeout(() => this.caption.classList.remove('show'), dur * 1000);
+  }
+
+  // ---------- 机位 ----------
+  setView(label: string | undefined, canBack: boolean): void {
+    this.backBtn.classList.toggle('hidden', !canBack);
+    this.viewLabel.textContent = label ?? '';
+    this.viewLabel.classList.toggle('show', !!label);
+  }
+
+  // ---------- 透光镜 ----------
+  setLens(available: boolean, on: boolean): void {
+    this.lensBtn.classList.toggle('hidden', !available);
+    this.lensBtn.classList.toggle('on', on);
+    document.body.classList.toggle('lens-on', on);
+  }
+
+  // ---------- 物品栏 ----------
+  renderInventory(items: InvSlot[], held: string | null, fresh?: string): void {
+    this.inv.innerHTML = '';
+    for (const it of items) {
+      const s = el('button', `slot${held === it.id ? ' held' : ''}${it.note ? ' is-note' : ''}${fresh === it.id ? ' fresh' : ''}`);
+      s.innerHTML = `<img src="${it.thumb}" alt=""><span>${it.name}</span>`;
+      s.title = it.note ? `${it.name}（点击阅读）` : `${it.name}（点击选中，再点一次细看）`;
+      s.onclick = () => this.onItem?.(it.id);
+      this.inv.append(s);
+    }
+  }
+
+  // ---------- 笺 ----------
+  showNote(n: { title: string; body: string; sign?: string }): Promise<void> {
+    const body = n.body
+      .split('\n')
+      .map((ln) => `<p>${ln.replace(/\{(.)\}/g, '<b class="hid">$1</b>')}</p>`)
+      .join('');
+    this.note.innerHTML = `<div class="paper"><h2>${n.title}</h2><div class="body">${body}</div>${n.sign ? `<div class="sign">${n.sign}</div>` : ''}</div><button class="note-close">收起</button>`;
+    this.note.classList.remove('hidden');
+    return new Promise((resolve) => {
+      this.noteResolve = resolve;
+    });
+  }
+
+  closeNote(): boolean {
+    if (this.note.classList.contains('hidden')) return false;
+    this.note.classList.add('hidden');
+    this.noteResolve?.();
+    this.noteResolve = null;
+    return true;
+  }
+
+  get noteOpen(): boolean {
+    return !this.note.classList.contains('hidden');
+  }
+
+  // ---------- 察看 ----------
+  showExamine(name: string, desc: string, onClose: () => void): void {
+    this.examine.innerHTML = `<h3>${name}</h3><p>${desc}</p><button class="btn">收起</button><small>拖动可转动物件</small>`;
+    this.examine.querySelector('button')!.onclick = onClose;
+    this.examine.classList.remove('hidden');
+    this.chrome.classList.add('dim');
+  }
+
+  hideExamine(): void {
+    this.examine.classList.add('hidden');
+    this.chrome.classList.remove('dim');
+  }
+
+  // ---------- 提示 ----------
+  private hintLevel = 0;
+  private hintKey = '';
+  toggleHint(): void {
+    if (!this.hintBox.classList.contains('hidden')) {
+      this.hintBox.classList.add('hidden');
+      return;
+    }
+    const hints = this.onHint?.() ?? [];
+    if (!hints.length) return;
+    const key = hints[0];
+    if (key !== this.hintKey) {
+      this.hintKey = key;
+      this.hintLevel = 0;
+    }
+    const shown = hints.slice(0, this.hintLevel + 1);
+    const more = this.hintLevel + 1 < hints.length;
+    this.hintBox.innerHTML = `<h4>提示</h4>${shown.map((h) => `<p>${h}</p>`).join('')}${more ? '<button class="btn">再明白些</button>' : ''}`;
+    const b = this.hintBox.querySelector('button');
+    if (b)
+      b.onclick = () => {
+        this.hintLevel++;
+        this.hintBox.classList.add('hidden');
+        this.toggleHint();
+      };
+    this.hintBox.classList.remove('hidden');
+  }
+
+  // ---------- 杂项 ----------
+  setChrome(visible: boolean): void {
+    this.chrome.classList.toggle('gone', !visible);
+    if (!visible) this.hintBox.classList.add('hidden');
+  }
+
+  async fade(toBlack: boolean, ms = 1200): Promise<void> {
+    this.fadeEl.style.transitionDuration = `${ms}ms`;
+    this.fadeEl.classList.toggle('black', toBlack);
+    await sleep(ms);
+  }
+
+  /** 终幕：逐行浮现，最后给一个留下的按钮 */
+  async ending(lines: string[]): Promise<void> {
+    const box = el('div', 'ending');
+    this.root.append(box);
+    for (const ln of lines) {
+      const p = el('p', '', ln);
+      box.append(p);
+      await sleep(60);
+      p.classList.add('show');
+      await sleep(2600);
+    }
+    await sleep(800);
+    const fin = el('h1', '', '璇 玑 匣');
+    box.append(fin);
+    await sleep(60);
+    fin.classList.add('show');
+    await sleep(1800);
+    const stay = el('button', 'title-btn', '留 在 星 空 下');
+    box.append(stay);
+    await sleep(60);
+    stay.classList.add('show');
+    await new Promise<void>((r) => (stay.onclick = () => r()));
+    box.classList.add('gone');
+    window.setTimeout(() => box.remove(), 1500);
+  }
+
+  /** 通关后的常驻状态：只留一个重开按钮 */
+  setEnded(): void {
+    this.chrome.classList.add('gone');
+    if (document.querySelector('.again')) return;
+    const b = el('button', 'btn again', '↺ 再启一匣');
+    b.onclick = () => this.onRestart?.();
+    this.root.append(b);
+    const tip = el('div', 'again-tip', '拖动环视 · 滚轮远近');
+    this.root.append(tip);
+  }
+}
