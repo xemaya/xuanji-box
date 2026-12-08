@@ -72,6 +72,40 @@ export function paramAlong(ray: THREE.Ray, origin: THREE.Vector3, dir: THREE.Vec
   return (b * e - c * d) / den;
 }
 
+/**
+ * 画圈手势：不认圆心，只认笔迹拐了多少弯——圈画大画小、画歪、画在哪儿都算数。
+ * feed 收每次的指针位移，返回这一小段新增的转角（屏幕上顺时针为正）；来回蹭不算转。
+ */
+export function twistTracker(minStep = 7): { reset(): void; feed(dx: number, dy: number): number } {
+  let px = 0;
+  let py = 0;
+  let head: number | null = null;
+  return {
+    reset() {
+      px = py = 0;
+      head = null;
+    },
+    feed(dx: number, dy: number): number {
+      // 攒够一小段位移再取一次走向，免得手抖成噪声
+      px += dx;
+      py += dy;
+      if (Math.hypot(px, py) < minStep) return 0;
+      const a = Math.atan2(py, px);
+      px = py = 0;
+      let out = 0;
+      if (head !== null) {
+        let d = (a - head + Math.PI) % (Math.PI * 2);
+        if (d < 0) d += Math.PI * 2;
+        d -= Math.PI;
+        // 掉头不算。屏幕 y 朝下，走向增大 = 顺时针
+        if (Math.abs(d) < 2.2) out = d;
+      }
+      head = a;
+      return out;
+    },
+  };
+}
+
 export class Input {
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();

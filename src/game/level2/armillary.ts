@@ -50,7 +50,7 @@ function band(rIn: number, rOut: number, thick: number, mat: THREE.Material): TH
  * 绕圈排字的透明画布，覆盖 [-S, S]²。字头朝外。
  * 画布上方 = 贴图上方；角度 a 从贴图「下方」起顺着贴图逆时针量（配合环面朝 +Y 的摆法）。
  */
-function ringCanvas(S: number, r: number, labels: string[], px: number, opts: { ticks?: [number, number, number]; color?: string } = {}): HTMLCanvasElement {
+function ringCanvas(S: number, r: number, labels: string[], px: number, opts: { ticks?: [number, number, number]; color?: string; along?: boolean } = {}): HTMLCanvasElement {
   const N = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = N;
@@ -70,7 +70,9 @@ function ringCanvas(S: number, r: number, labels: string[], px: number, opts: { 
     g.rotate(-a);
     g.translate(0, r * U);
     g.rotate(Math.PI);
-    [...t].forEach((ch, k) => g.fillText(ch, 0, (k - (t.length - 1) / 2) * px * -1.02));
+    // along：几个字沿着环横排（窄环上两个字竖着排会挤出环面）
+    if (opts.along) g.fillText(t, 0, 0);
+    else [...t].forEach((ch, k) => g.fillText(ch, 0, (k - (t.length - 1) / 2) * px * -1.02));
     g.restore();
   });
   if (opts.ticks) {
@@ -95,8 +97,16 @@ function flatDecal(c: HTMLCanvasElement, S: number, mat: THREE.Material): THREE.
   return m;
 }
 
-function goldInlay(c: HTMLCanvasElement): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ map: canvasTex(c), color: 0xf0c874, metalness: 1, roughness: 0.3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+/** glow：字自己微微发亮，不靠反光也读得清（要人读的刻度用） */
+function goldInlay(c: HTMLCanvasElement, glow = 0): THREE.MeshStandardMaterial {
+  const map = canvasTex(c);
+  const m = new THREE.MeshStandardMaterial({ map, color: 0xf0c874, metalness: 1, roughness: 0.3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  if (glow) {
+    m.emissive = new THREE.Color(0xf2c56c);
+    m.emissiveMap = map;
+    m.emissiveIntensity = glow;
+  }
+  return m;
 }
 
 /** 沿曲线扫出一条粗细会变的圆管（龙身）。u 绕身一周，v 从尾到头 */
@@ -254,7 +264,10 @@ export interface Armillary {
   axis: THREE.Group;
   tubeMat: THREE.MeshPhysicalMaterial;
   /** 四根螺柱的高度（0..6）→ 螺柱、浮标、水面、整体的歪斜 */
-  setLevel(h: number[], wet: number): void;
+  /** rot：四个旋钮此刻的转角（拧到一半时带着余量）；不给就按格数摆 */
+  setLevel(h: number[], wet: number, rot?: number[]): void;
+  /** 罩住节气环、时辰环的一圈（当「凑近定时」的点击区） */
+  timeZone: THREE.Mesh;
   /** 极轴出地的角度（弧度） */
   setPolar(phi: number): void;
   setDate(angle: number): void;
@@ -377,6 +390,23 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   // 水面不能太镜：顶灯的镜面反射一进泛光就是一团白，正好盖住浮标
   const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x1c3a40, roughness: 0.2, metalness: 0, specularIntensity: 0.35, transparent: true, opacity: 0, clearcoat: 0.25, clearcoatRoughness: 0.2 });
   const waters: THREE.Mesh[] = [];
+  // 「注水取平」竖排一行，字头朝中柱（从外往里看是正的）
+  const mottoCanvas = (() => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 1024;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `190px ${FONT_SEAL}`;
+    [...'注水取平'].forEach((ch, k) => g.fillText(ch, 128, 128 + k * 256));
+    return c;
+  })();
+  const mottoMat = goldInlay(mottoCanvas);
+  // 金线画在槽的外半段：浮标来回都在龙身遮不到的地方
+  const MARK_Z = 0.3;
+  const DRY_Z = [0.3, -0.24, 0.2, -0.3];
   const channel = (alongZ: boolean, sign: number) => {
     const g = new THREE.Group();
     const len = 1.62;
@@ -396,10 +426,19 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     w.position.y = BH + 0.03;
     g.add(w);
     waters.push(w);
-    // 槽中央的刻线
-    const mark = box(0.36, 0.012, 0.022, mats.gold);
-    mark.position.y = BH + 0.064;
+    // 槽中央的刻线：浮标停在它上面时亮起来
+    const markMat = mats.gold.clone();
+    markMat.emissive = new THREE.Color(0xffc45a);
+    markMat.emissiveIntensity = 0;
+    const mark = box(0.4, 0.014, 0.03, markMat);
+    mark.position.set(0, BH + 0.064, MARK_Z);
     g.add(mark);
+    g.userData.markMat = markMat;
+    // 槽沿的铭文：这座仪器自己说它要什么
+    const motto = flatDecal(mottoCanvas, 0.42, mottoMat);
+    motto.scale.x = 0.25;
+    motto.position.set(0.315, BH + 0.003, 0);
+    g.add(motto);
     g.position.set(alongZ ? 0 : sign * 1.5, 0, alongZ ? sign * 1.5 : 0);
     // 槽的局部 +Z 一律朝外：浮标往高的一头跑，就是往 +Z 跑
     if (!alongZ) g.rotation.y = (sign * Math.PI) / 2;
@@ -407,10 +446,8 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     base.add(g);
     return g;
   };
-  const chN = channel(true, -1);
-  channel(true, 1);
-  const chE = channel(false, 1);
-  channel(false, -1);
+  // 顺序与螺柱一致：子、酉、午、卯
+  const chans = SCREW_DIR.map(([dx, dz]) => channel(dx === 0, dx === 0 ? dz : dx));
   // 中池（绕着中柱的一圈）
   const pool = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.62, 48), waterMat);
   pool.rotation.x = -Math.PI / 2;
@@ -420,7 +457,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   // 浮标：朱漆小球，带一根金针
   const floatMat = new THREE.MeshPhysicalMaterial({ color: 0xa3211a, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 });
   const floats: THREE.Mesh[] = [];
-  for (const ch of [chN, chE]) {
+  for (const ch of chans) {
     const f = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), floatMat));
     f.scale.y = 0.7;
     const pin = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.16, 8), mats.gold);
@@ -440,10 +477,11 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   SCREW_DIR.forEach(([dx, dz]) => {
     const g = new THREE.Group();
     g.position.set(dx * ARM_LEN, BH, dz * ARM_LEN);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.7, 16), mats.iron);
-    post.position.y = 0.05;
-    g.add(shadowed(post));
     const knob = new THREE.Group();
+    // 丝杆挂在旋钮底下，跟着它升降：旋钮永远是最高的那一截，手绕着转的圆心就是眼睛看到的圆心
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.7, 16), mats.iron);
+    post.position.y = -0.38;
+    knob.add(shadowed(post));
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.16, 8), mats.gold);
     knob.add(shadowed(body));
     for (let i = 0; i < 4; i++) {
@@ -453,13 +491,24 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
       lug.rotation.y = -a;
       knob.add(lug);
     }
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), mats.iron);
-    dot.position.set(0.14, 0.085, 0);
-    knob.add(dot);
+    // 横把：一根穿过钮顶的短杆，两头带珠。一眼看得出这东西是「拧」的，转了多少也看得出
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.84, 10), mats.iron);
+    bar.rotation.z = Math.PI / 2;
+    bar.position.y = 0.12;
+    knob.add(shadowed(bar));
+    for (const sx of [-1, 1]) {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), mats.gold);
+      ball.position.set(sx * 0.42, 0.12, 0);
+      knob.add(ball);
+    }
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), mats.gold);
+    hub.scale.y = 0.6;
+    hub.position.y = 0.13;
+    knob.add(hub);
     knob.position.y = 0.16;
     g.add(knob);
     g.userData.knob = knob;
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1.0, 12), new THREE.MeshBasicMaterial({ visible: false }));
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 1.0, 12), new THREE.MeshBasicMaterial({ visible: false }));
     grip.position.y = 0.2;
     g.add(grip);
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.08, 16), mats.bronzeDark);
@@ -636,23 +685,29 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     ctx.lens.add(m);
   };
 
-  // 节气环：赤道面里一道宽环，外带一道斜出的黄道环和一道二至环
+  // 节气环：赤道面里一道宽环，外带一道斜出的黄道环和一道二分环
   const dateRing = new THREE.Group();
   axisG.add(dateRing);
   const dBand = band(1.78, 2.0, 0.07, mats.bronze);
   dBand.rotation.x = Math.PI / 2;
   dateRing.add(dBand);
-  const ecl = band(1.83, 1.95, 0.045, mats.bronzeDark);
-  ecl.rotation.x = Math.PI / 2 - 0.41;
+  // 黄道环：冬至点在赤道以南。这一头压在环面底下，正对着两环看时，「冬至」前后的字不会被它盖住；
+  // 收细一点，另外半圈压着字的地方也还读得出
+  const ecl = band(1.85, 1.93, 0.04, mats.bronzeDark);
+  ecl.rotation.x = Math.PI / 2 + 0.41;
   dateRing.add(ecl);
+  // 二分环：过两极与春分、秋分，正好在黄道与赤道相交的地方把三道环铆在一起。
+  // （不用二至环：它从「冬至」那一格正上方跨过去，对好的时候恰恰挡住金针框）
   const colure = band(1.83, 1.95, 0.045, mats.bronzeDark);
-  colure.rotation.y = Math.PI / 2;
   dateRing.add(colure);
   const dC = ringCanvas(S, 1.89, [], 10, { ticks: [24, 1.81, 1.97] });
   const dTicks = flatDecal(dC, S, goldInlay(dC));
   dTicks.position.y = 0.05;
   dateRing.add(dTicks);
-  const jq = ringCanvas(S, 1.89, JIEQI, 44);
+  const jq = ringCanvas(S, 1.89, JIEQI, 40, { along: true });
+  const jqGold = flatDecal(jq, S, goldInlay(jq, 0.7));
+  jqGold.position.y = 0.056;
+  dateRing.add(jqGold);
   const jqM = flatDecal(jq, S, ctx.lens.glowMat(canvasTex(jq), 0x8fe9ff, 2.0));
   jqM.position.y = 0.062;
   dateRing.add(jqM);
@@ -668,7 +723,11 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const hTicks = flatDecal(hC, S, goldInlay(hC));
   hTicks.position.y = 0.05;
   hourRing.add(hTicks);
-  lensDecal(ringCanvas(S, 1.62, SHICHEN, 84), 0.062, hourRing);
+  const sc = ringCanvas(S, 1.62, SHICHEN, 84);
+  const scGold = flatDecal(sc, S, goldInlay(sc, 0.7));
+  scGold.position.y = 0.056;
+  hourRing.add(scGold);
+  lensDecal(sc, 0.062, hourRing);
   // 两道环各套一圈看不见的粗环，好抓
   for (const [ring, r] of [
     [dateRing, 1.89],
@@ -680,21 +739,35 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   }
 
   // 金针：跨在两道环上的指标。它不在子午圈里——那儿正好被子午双环挡住——
-  // 而是偏开 POINTER_AT，由一段细弧连回子午环
+  // 而是偏开 POINTER_AT，由一段细弧连回子午环。
+  // 要一眼找得到：一副框住两环各一格的金框，框外一枚朝里指的针、针尾一粒朱砂；全都微微自发光
   const pointer = new THREE.Group();
-  // 一根细金丝横在两环之上（细到不挡字），两环之间的缝里坠一粒金菱，外端一粒朱砂
-  const wire = box(0.02, 0.02, 0.74, mats.gold);
-  wire.position.set(0, 0.17, 1.72);
-  pointer.add(wire);
-  const lozenge = new THREE.Mesh(new THREE.OctahedronGeometry(0.045), mats.gold);
-  lozenge.scale.set(0.7, 1.5, 0.7);
-  lozenge.position.set(0, 0.11, 1.76);
-  pointer.add(lozenge);
-  const bead = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), new THREE.MeshPhysicalMaterial({ color: 0xa3211a, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }));
-  bead.position.set(0, 0.18, 2.07);
+  const needleMat = mats.gold.clone();
+  needleMat.emissive = new THREE.Color(0xffb44a);
+  needleMat.emissiveIntensity = 0.6;
+  const PY = 0.105;
+  for (const sx of [-1, 1]) {
+    const rail = box(0.024, 0.03, 0.62, needleMat);
+    rail.position.set(sx * 0.225, PY, 1.75);
+    pointer.add(rail);
+  }
+  for (const z of [1.45, 1.76, 2.05]) {
+    const capBar = box(0.474, 0.03, 0.024, needleMat);
+    capBar.position.set(0, PY, z);
+    pointer.add(capBar);
+  }
+  const needle = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.4, 4), needleMat);
+  needle.scale.z = 0.4;
+  needle.rotation.x = -Math.PI / 2;
+  needle.position.set(0, PY, 2.28);
+  pointer.add(shadowed(needle));
+  const bead = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), new THREE.MeshPhysicalMaterial({ color: 0xc02a1e, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1, emissive: 0x7a1208, emissiveIntensity: 0.8 }));
+  bead.position.set(0, PY, 2.52);
   pointer.add(bead);
-  const inner = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), mats.gold);
-  inner.position.set(0, 0.17, 1.35);
+  const inner = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.22, 4), needleMat);
+  inner.scale.z = 0.4;
+  inner.rotation.x = Math.PI / 2;
+  inner.position.set(0, PY, 1.33);
   pointer.add(inner);
   pointer.rotation.y = POINTER_AT;
   axisG.add(pointer);
@@ -708,10 +781,16 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     const post = box(0.05, 0.22, 0.05, mats.gold);
     post.position.set(0, 0.06, 2.07);
     axisG.add(post);
-    const post2 = box(0.04, 0.16, 0.04, mats.gold);
-    post2.position.set(Math.sin(POINTER_AT) * 2.07, 0.1, Math.cos(POINTER_AT) * 2.07);
+    const post2 = box(0.04, 0.1, 0.04, mats.gold);
+    post2.position.set(Math.sin(POINTER_AT) * 2.07, 0.13, Math.cos(POINTER_AT) * 2.07);
     axisG.add(post2);
   }
+  // 从球体那边点两道环，就凑到「定时」的机位去：一圈看不见的扁环
+  // （连金针和针尾的朱砂珠也罩进去：那是最招眼的地方，人多半先点它）
+  const timeZone = new THREE.Mesh(new THREE.TorusGeometry(1.95, 0.62, 8, 40), new THREE.MeshBasicMaterial());
+  timeZone.rotation.x = Math.PI / 2;
+  timeZone.scale.z = 0.35;
+  axisG.add(timeZone);
 
   // ---------- 四游仪（璇玑）+ 玉衡 ----------
   const four = new THREE.Group();
@@ -784,6 +863,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     drawerBay,
     eye,
     coreZone,
+    timeZone,
     dateRing,
     hourRing,
     jade,
@@ -793,24 +873,26 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     tube,
     axis: axisG,
     tubeMat,
-    setLevel(h, wet) {
+    setLevel(h, wet, rot) {
       screws.forEach((s, i) => {
         (s.userData.knob as THREE.Group).position.y = 0.1 + h[i] * 0.045;
-        (s.userData.knob as THREE.Group).rotation.y = h[i] * (Math.PI / 3);
+        (s.userData.knob as THREE.Group).rotation.y = rot ? rot[i] : h[i] * (Math.PI / 2);
       });
       const ns = h[0] - h[2];
       const ew = h[1] - h[3];
-      tiltG.rotation.x = ns * 0.011;
-      tiltG.rotation.z = ew * 0.011;
-      // 浮标像水准泡，往高的一头跑；没有水就沉在槽底
-      floats[0].position.z = THREE.MathUtils.clamp(ns * 0.11, -0.7, 0.7);
-      floats[1].position.z = THREE.MathUtils.clamp(ew * 0.11, -0.7, 0.7);
-      const sum = h[0] + h[1] + h[2] + h[3];
-      const lvl = (sum - 12) * 0.011;
-      for (const f of floats) f.position.y = BH + 0.02 + wet * (0.045 + lvl * 0.4);
+      tiltG.rotation.x = ns * 0.016;
+      tiltG.rotation.z = ew * 0.016;
+      // 四槽各一枚浮标，像水准泡：自己这一头高就往槽头跑，对面高就往中柱退；没有水就沉在槽底
+      const off = [ns, ew, -ns, -ew];
+      floats.forEach((f, i) => {
+        const dry = MARK_Z + DRY_Z[i];
+        f.position.z = dry + (MARK_Z + THREE.MathUtils.clamp(off[i] * 0.07, -0.42, 0.42) - dry) * wet;
+        f.position.y = BH + 0.02 + wet * 0.045;
+        (chans[i].userData.markMat as THREE.MeshStandardMaterial).emissiveIntensity = wet > 0.95 && Math.abs(off[i]) < 0.3 ? 1.7 : 0;
+      });
       waterMat.opacity = wet * 0.86;
       for (const w of waters) w.visible = wet > 0.01;
-      pool.position.y = BH + 0.02 + wet * (0.09 + lvl);
+      pool.position.y = BH + 0.02 + wet * 0.09;
       waterMark.position.y = BH + 0.112;
     },
     setPolar(phi) {

@@ -9,6 +9,16 @@ export interface Room {
   sky: Sky;
   /** 案上的小物件（第二关要往里添东西） */
   props: THREE.Group;
+  /** 压信的铜镇尺（第三关：它是漏箭的一截） */
+  weight: THREE.Group;
+  /** 案头那摞书最上面的一册（第四关：它就是《卧游册》，进关后由第四关自己的书顶替） */
+  topBook: THREE.Group;
+  /**
+   * 夜色之外的另一层调子（第三关：夜深、烛短、天明）：各路光的倍率、四壁的色调、
+   * 烛烧掉了多少（0..1）。改完调 applyMood()。
+   */
+  mood: { key: number; fill: number; hemi: number; moon: number; env: number; candle: number; burn: number; wall: THREE.Color; dust: number };
+  applyMood(): void;
 }
 
 function flameTexture(): THREE.Texture {
@@ -83,7 +93,7 @@ export function buildRoom(ctx: Ctx): Room {
 
   // ---- 烛 ----
   const flameTex = flameTexture();
-  const candles: { light: THREE.PointLight; flame: THREE.Sprite; base: number; seed: number }[] = [];
+  const candles: { light: THREE.PointLight; flame: THREE.Sprite; wax: THREE.Mesh; h: number; base: number; seed: number }[] = [];
   const candle = (x: number, z: number, h: number, intensity: number) => {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
@@ -121,7 +131,7 @@ export function buildRoom(ctx: Ctx): Room {
     light.position.y = h + 1.0;
     g.add(light);
     scene.add(g);
-    candles.push({ light, flame, base: intensity, seed: Math.random() * 10 });
+    candles.push({ light, flame, wax, h, base: intensity, seed: Math.random() * 10 });
   };
   candle(-5.6, -2.4, 1.5, 34);
   candle(6.1, -3.1, 2.1, 26);
@@ -131,8 +141,10 @@ export function buildRoom(ctx: Ctx): Room {
   scene.add(props);
   // 线装书一摞
   const covers = [0x1e2c3e, 0x2e3a2c, 0x3a2420];
+  let topBook!: THREE.Group;
   covers.forEach((col, i) => {
     const b = new THREE.Group();
+    if (i === 2) topBook = b;
     const cover = box(1.9, 0.16, 1.35, new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 }), 0.01);
     const pages = box(1.84, 0.12, 1.3, new THREE.MeshStandardMaterial({ color: 0xcdbb94, roughness: 0.95 }));
     pages.position.x = 0.04;
@@ -140,6 +152,16 @@ export function buildRoom(ctx: Ctx): Room {
     label.rotation.x = -Math.PI / 2;
     label.position.set(-0.68, 0.082, -0.12);
     b.add(cover, pages, label);
+    if (i === 2) {
+      // 最上面一册里夹着半枚书签
+      const mark = box(0.15, 0.012, 0.5, new THREE.MeshStandardMaterial({ color: 0x9c2a1f, roughness: 0.7 }), 0.004);
+      mark.position.set(0.42, 0.03, 0.6);
+      mark.rotation.y = 0.06;
+      b.add(mark);
+      const tassel = box(0.03, 0.01, 0.22, new THREE.MeshStandardMaterial({ color: 0xd6ad55, roughness: 0.6 }));
+      tassel.position.set(0.42, 0.028, 0.93);
+      b.add(tassel);
+    }
     b.position.set(-5.9 + i * 0.07, 0.08 + i * 0.165, 2.6 - i * 0.05);
     b.rotation.y = 0.35 + i * 0.13;
     props.add(b);
@@ -166,7 +188,7 @@ export function buildRoom(ctx: Ctx): Room {
   ink.position.set(-3.6, 0.08, 3.9);
   ink.rotation.y = -0.2;
   props.add(ink);
-  const well = new THREE.Mesh(new THREE.CircleGeometry(0.26, 24), new THREE.MeshStandardMaterial({ color: 0x020203, roughness: 0.05, metalness: 0.6 }));
+  const well = new THREE.Mesh(new THREE.CircleGeometry(0.26, 24), new THREE.MeshStandardMaterial({ color: 0x020203, roughness: 0.2, metalness: 0.6 }));
   well.rotation.x = -Math.PI / 2;
   well.position.set(-3.55, 0.165, 3.9);
   props.add(well);
@@ -181,7 +203,8 @@ export function buildRoom(ctx: Ctx): Room {
   props.add(brush);
   shadowed(props);
 
-  // ---- 师父的信 + 镇纸 ----
+  // ---- 师父的信 + 镇尺 ----
+  const weight = new THREE.Group();
   {
     const c = document.createElement('canvas');
     c.width = 512;
@@ -208,10 +231,18 @@ export function buildRoom(ctx: Ctx): Room {
     letter.position.set(3.8, 0.012, 3.0);
     letter.receiveShadow = true;
     scene.add(letter);
-    const weight = box(1.5, 0.16, 0.22, mats.bronze, 0.03);
-    weight.position.set(4.05, 0.09, 2.05);
+    // 镇尺：一条扁铜尺，两头收一道金线
+    const bar = box(1.0, 0.085, 0.21, mats.bronze, 0.012);
+    bar.position.y = 0.0425;
+    weight.add(bar);
+    for (const sx of [-1, 1]) {
+      const cap = box(0.035, 0.09, 0.215, mats.gold, 0.008);
+      cap.position.set(sx * 0.46, 0.0435, 0);
+      weight.add(cap);
+    }
+    weight.position.set(4.05, 0, 2.05);
     weight.rotation.y = 0.28;
-    scene.add(weight);
+    scene.add(shadowed(weight));
 
     // 信的机位与拾取
     ctx.rig.add({ id: 'desk', parent: 'overview', target: new THREE.Vector3(3.8, 0, 3.0), yaw: 0.25, pitch: 1.05, dist: 5.2, yawRange: 0.5, pitchMin: 0.7, pitchMax: 1.3, label: '案头' });
@@ -256,8 +287,9 @@ export function buildRoom(ctx: Ctx): Room {
   stage.onUpdate((dt, t) => {
     for (const c of candles) {
       const f = 0.86 + Math.sin(t * 9.3 + c.seed) * 0.05 + Math.sin(t * 23.1 + c.seed * 2) * 0.04 + Math.sin(t * 3.1 + c.seed) * 0.05;
-      c.light.intensity = c.base * f * nightDim;
-      c.flame.scale.set(0.3 * (0.94 + (f - 0.86) * 0.9), 0.6 * (0.9 + (f - 0.86) * 2.4), 1);
+      c.light.intensity = c.base * f * nightDim * mood.candle;
+      const fs = 0.35 + 0.65 * mood.candle;
+      c.flame.scale.set(0.3 * fs * (0.94 + (f - 0.86) * 0.9), 0.6 * fs * (0.9 + (f - 0.86) * 2.4), 1);
     }
     const p = dgeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < DN; i++) {
@@ -271,22 +303,42 @@ export function buildRoom(ctx: Ctx): Room {
   });
 
   let nightDim = 1;
+  let night = 0;
+  const mood = { key: 1, fill: 1, hemi: 1, moon: 1, env: 1, candle: 1, burn: 0, wall: new THREE.Color(1, 1, 1), dust: 1 };
   const base = { key: key.intensity, moon: moon.intensity, fill: fill.intensity, hemi: hemi.intensity, env: scene.environmentIntensity };
+  const apply = () => {
+    const k = night;
+    nightDim = 1 - 0.55 * k;
+    key.intensity = base.key * (1 - 0.86 * k) * mood.key;
+    fill.intensity = base.fill * (1 - 0.7 * k) * mood.fill;
+    hemi.intensity = base.hemi * (1 - 0.5 * k) * mood.hemi;
+    moon.intensity = base.moon * (1 + 1.2 * k) * mood.moon;
+    scene.environmentIntensity = base.env * (1 - 0.45 * k) * mood.env;
+    wallMat.color.setRGB(0.42 * (1 - k) * mood.wall.r, 0.4 * (1 - k) * mood.wall.g, 0.4 * (1 - k) * mood.wall.b);
+    wallMat.opacity = 1;
+    walls.visible = k < 0.98;
+    sky.set(k);
+    dustMat.opacity = (0.38 + 0.3 * k) * mood.dust;
+    // 烛：烧短了，火苗和光跟着矮下去；灭了就只剩一截蜡
+    for (const c of candles) {
+      const len = 1 - 0.72 * mood.burn;
+      c.wax.scale.y = len;
+      c.wax.position.y = c.h + 0.4 * len;
+      c.flame.position.y = c.h + 0.8 * len + 0.22;
+      c.light.position.y = c.h + 0.8 * len + 0.2;
+      c.flame.visible = mood.candle > 0.02;
+    }
+  };
   return {
     sky,
     props,
+    weight,
+    topBook,
+    mood,
+    applyMood: apply,
     setNight(k: number) {
-      nightDim = 1 - 0.55 * k;
-      key.intensity = base.key * (1 - 0.86 * k);
-      fill.intensity = base.fill * (1 - 0.7 * k);
-      hemi.intensity = base.hemi * (1 - 0.5 * k);
-      moon.intensity = base.moon * (1 + 1.2 * k);
-      scene.environmentIntensity = base.env * (1 - 0.45 * k);
-      wallMat.color.setRGB(0.42 * (1 - k), 0.4 * (1 - k), 0.4 * (1 - k));
-      wallMat.opacity = 1;
-      walls.visible = k < 0.98;
-      sky.set(k);
-      dustMat.opacity = 0.38 + 0.3 * k;
+      night = k;
+      apply();
     },
   };
 }

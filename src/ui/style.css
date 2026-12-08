@@ -806,6 +806,106 @@ body.lens-on .paper .hid {
   transform: scale(0.82);
 }
 
+.finder {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  width: min(250px, 31vmin);
+  height: min(250px, 31vmin);
+  pointer-events: none;
+  border-radius: 50%;
+}
+
+/* 寻星盘可以点：点哪儿，窥管转到哪儿 */
+.sight.on .finder {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* 竖屏：圆窗下面是字幕和镜钮的地方，寻星盘挪到圆窗上面的空处 */
+@media (max-aspect-ratio: 1/1) {
+  .finder {
+    left: 12px;
+    top: 64px;
+    bottom: auto;
+    width: min(150px, 40vw);
+    height: min(150px, 40vw);
+  }
+}
+
+/* 定时读数：金针所指 */
+.dial {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  padding: 8px 22px 9px;
+  text-align: center;
+  color: #f1dfb4;
+  background: rgba(12, 9, 6, 0.86);
+  border: 1px solid rgba(227, 187, 108, 0.45);
+  border-radius: 3px;
+  opacity: 0;
+  transition:
+    opacity 0.35s,
+    border-color 0.4s,
+    box-shadow 0.4s;
+  pointer-events: none !important;
+  white-space: nowrap;
+}
+
+.dial p {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+}
+
+.dial .want {
+  margin-top: 3px;
+  font-size: 15px;
+  letter-spacing: 0.22em;
+  color: rgba(241, 223, 180, 0.62);
+}
+
+.dial.on {
+  opacity: 1;
+}
+
+.dial span {
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  color: rgba(227, 187, 108, 0.7);
+}
+
+.dial b {
+  font-family: var(--seal);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+}
+
+.dial i {
+  font-style: normal;
+  color: rgba(227, 187, 108, 0.6);
+}
+
+.dial em {
+  font-style: normal;
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  padding: 1px 6px 2px 8px;
+  color: #ffb69a;
+  border: 1px solid rgba(255, 150, 120, 0.55);
+  border-radius: 2px;
+}
+
+.dial.ok {
+  border-color: rgba(150, 235, 255, 0.9);
+  box-shadow: 0 0 24px rgba(120, 220, 255, 0.45);
+}
+
 body.sighting .inv {
   opacity: 0;
   pointer-events: none !important;
@@ -823,6 +923,33 @@ body.sighting .inv {
 }
 
 @media (max-width: 720px) {
+  /* 窄屏：读数牌让到顶栏下面、物品栏左边 */
+  .dial {
+    left: 12px;
+    top: 62px;
+    transform: none;
+    padding: 6px 12px 7px;
+  }
+
+  .dial p {
+    gap: 8px;
+    justify-content: flex-start;
+  }
+
+  .dial span {
+    font-size: 12px;
+    letter-spacing: 0.16em;
+  }
+
+  .dial b {
+    font-size: 21px;
+  }
+
+  .dial .want {
+    font-size: 12px;
+    letter-spacing: 0.12em;
+  }
+
   .slot {
     width: 58px;
     height: 58px;

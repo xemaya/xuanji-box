@@ -557,8 +557,8 @@ export function buildTop(ctx: Ctx, room: Room): void {
     if (instant) {
       jade.rotation.x = Math.PI / 2;
       if (state.has('l2_start')) {
-        // 第二关已经开始：小仪停在匣顶（或者已经被取走了），书斋还是书斋
-        dormant(state.has('got_xuanji'));
+        // 第二关已经开始：小仪被带走了，书斋还是书斋
+        dormant(true);
         return;
       }
       pose(1, 1);

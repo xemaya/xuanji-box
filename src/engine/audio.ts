@@ -201,6 +201,13 @@ export class Sfx {
     this.noise({ dur: 0.03, type: 'highpass', freq: 3000, vol: 0.12 * vol });
   }
 
+  /** 更鼓：一记闷而圆的鼓声 */
+  drum(vol = 1): void {
+    this.tone({ freq: 118, to: 62, dur: 0.5, vol: 0.55 * vol, send: 0.45, attack: 0.003 });
+    this.tone({ freq: 236, to: 150, dur: 0.16, vol: 0.14 * vol, type: 'triangle', send: 0.3 });
+    this.noise({ dur: 0.06, type: 'lowpass', freq: 700, vol: 0.3 * vol, send: 0.3 });
+  }
+
   deny(): void {
     this.tone({ freq: 110, to: 70, dur: 0.14, vol: 0.32, send: 0.15 });
     this.noise({ dur: 0.05, type: 'bandpass', freq: 500, q: 1, vol: 0.25 });

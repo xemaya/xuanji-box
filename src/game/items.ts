@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
+import { artBookmark, artFigure, VERMILION } from './level4/paper';
 
 export interface ItemDef {
   id: string;
@@ -247,53 +248,78 @@ export function buildXuanji(m: Mats): THREE.Object3D {
   return shadowed(g);
 }
 
-/** 砚滴：一只伏着的铜蟾，口里衔着出水的小嘴 */
-export function buildDropper(m: Mats): THREE.Object3D {
+/** 壶嘴尖在模型里的位置（倒水时水柱从这里落下去） */
+export const EWER_TIP = new THREE.Vector3(0.66, 0.84, 0);
+/** 水壶：鼓腹细颈的铜执壶，嘴朝 +X、柄在 -X。一眼看得出是盛水、倒水用的 */
+export function buildEwer(m: Mats): THREE.Object3D {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 28, 20), m.bronze);
-  body.scale.set(1.15, 0.72, 0.95);
-  body.position.y = 0.2;
-  g.add(body);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), m.bronze);
-  head.scale.set(1.1, 0.8, 1.05);
-  head.position.set(0.34, 0.26, 0);
-  g.add(head);
-  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.034, 0.16, 12), m.gold);
-  spout.rotation.z = -Math.PI / 2 + 0.35;
-  spout.position.set(0.52, 0.3, 0);
-  g.add(spout);
-  for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), m.gold);
-    eye.position.set(0.4, 0.37, s * 0.11);
-    g.add(eye);
-    for (const fx of [-0.16, 0.2]) {
-      const leg = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), m.bronzeDark);
-      leg.scale.set(1.3, 0.6, 0.9);
-      leg.position.set(fx, 0.06, s * 0.27);
-      g.add(leg);
-    }
-  }
-  // 背上的注水孔与一圈乳丁
-  const fill = lathe(
+  const body = lathe(
     [
-      [0.035, 0],
-      [0.075, 0],
-      [0.085, 0.03],
-      [0.05, 0.045],
-      [0.035, 0.03],
+      [0, 0],
+      [0.2, 0],
+      [0.235, 0.025],
+      [0.2, 0.06],
+      [0.29, 0.19],
+      [0.355, 0.36],
+      [0.335, 0.54],
+      [0.21, 0.7],
+      [0.105, 0.79],
+      [0.085, 0.9],
+      [0.115, 0.99],
+      [0.135, 1.01],
+      [0.1, 1.01],
+      [0.07, 0.92],
+      [0, 0.92],
     ],
-    m.gold,
-    20,
+    m.bronze,
+    40,
   );
-  fill.rotation.x = -Math.PI / 2;
-  fill.position.set(-0.04, 0.405, 0);
-  g.add(fill);
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2;
-    const nub = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), m.gold);
-    nub.position.set(-0.04 + Math.cos(a) * 0.2, 0.2 + 0.2 * Math.sqrt(1 - 0.36), Math.sin(a) * 0.17);
-    g.add(nub);
-  }
+  body.rotation.x = -Math.PI / 2;
+  g.add(body);
+  const band = (r: number, y: number, t = 0.014) => {
+    const b = new THREE.Mesh(new THREE.TorusGeometry(r, t, 8, 48), m.gold);
+    b.rotation.x = Math.PI / 2;
+    b.position.y = y;
+    g.add(b);
+  };
+  band(0.358, 0.36, 0.016);
+  band(0.345, 0.47);
+  band(0.108, 0.79);
+  band(0.136, 1.01, 0.012);
+  // 盖与钮
+  const lid = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), m.bronzeDark);
+  lid.scale.y = 0.45;
+  lid.position.y = 1.0;
+  g.add(lid);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 10), m.gold);
+  knob.position.y = 1.06;
+  g.add(knob);
+  // 长嘴：从腹侧弯上去
+  const spout = new THREE.Mesh(
+    new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([new THREE.Vector3(0.29, 0.3, 0), new THREE.Vector3(0.45, 0.4, 0), new THREE.Vector3(0.55, 0.6, 0), EWER_TIP.clone()]),
+      24,
+      0.034,
+      10,
+    ),
+    m.bronze,
+  );
+  g.add(spout);
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.012, 8, 20), m.gold);
+  lip.position.copy(EWER_TIP);
+  lip.rotation.set(Math.PI / 2, 0, -0.42);
+  g.add(lip);
+  // 柄
+  const handle = new THREE.Mesh(
+    new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([new THREE.Vector3(-0.1, 0.88, 0), new THREE.Vector3(-0.36, 0.9, 0), new THREE.Vector3(-0.52, 0.66, 0), new THREE.Vector3(-0.44, 0.4, 0), new THREE.Vector3(-0.32, 0.3, 0)]),
+      28,
+      0.026,
+      8,
+    ),
+    m.gold,
+  );
+  g.add(handle);
   return shadowed(g);
 }
 
@@ -349,6 +375,112 @@ export function buildYuheng(m: Mats): THREE.Object3D {
   ins.position.z = -(R * Math.cos(Math.PI / 8) + 0.002);
   g.add(ins);
   return shadowed(g);
+}
+
+/** 漏箭上每一个时辰占的长度 */
+export const SEG_STEP = 0.26;
+export const SEG_W = 0.2;
+
+/** 尺面的錾字：两缘的刻线 + 居中的时辰字。hours 自下而上，第一个字在 below 处 */
+export function segmentCanvas(hours: string[], below: number, len: number): HTMLCanvasElement {
+  const ppu = 640;
+  const c = document.createElement('canvas');
+  c.width = Math.round(SEG_W * ppu);
+  c.height = Math.round(len * ppu);
+  const g = c.getContext('2d')!;
+  g.fillStyle = g.strokeStyle = '#fff';
+  const Y = (y: number) => c.height - y * ppu;
+  const tick = (y: number, w: number, lw: number) => {
+    g.lineWidth = lw;
+    for (const sx of [0, 1]) {
+      g.beginPath();
+      g.moveTo(sx ? c.width : 0, Y(y));
+      g.lineTo(sx ? c.width - w * ppu : w * ppu, Y(y));
+      g.stroke();
+    }
+  };
+  g.font = `600 ${Math.round(0.135 * ppu)}px ${FONT_SEAL}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  hours.forEach((h, i) => {
+    const y = below + i * SEG_STEP;
+    tick(y, 0.028, 5);
+    for (const d of [-0.5, -0.25, 0.25, 0.5]) {
+      const yy = y + d * SEG_STEP;
+      if (yy > 0.012 && yy < len - 0.012) tick(yy, Math.abs(d) === 0.5 ? 0.04 : 0.018, 3);
+    }
+    g.lineWidth = 3;
+    g.lineJoin = 'round';
+    g.strokeText(h, c.width / 2, Y(y) + 3);
+    g.fillText(h, c.width / 2, Y(y) + 3);
+  });
+  return c;
+}
+
+/**
+ * 漏箭的一截：扁铜尺，原点在尺底正中，往 +Y 长。正面（+Z）錾着时辰。
+ * 錾字的材质挂在 userData.inlay 上（要它在暗处也认得出，就给一点自发光）。
+ */
+export function buildSegment(m: Mats, hours: string[], below: number, len: number, o: { glow?: number; color?: number; finial?: boolean } = {}): THREE.Group {
+  const g = new THREE.Group();
+  const T = 0.045;
+  const bar = box(SEG_W, len, T, m.bronze, 0.008);
+  bar.position.y = len / 2;
+  g.add(bar);
+  const map = canvasTex(segmentCanvas(hours, below, len));
+  const col = o.color ?? 0xf0c874;
+  const inl = new THREE.MeshStandardMaterial({ map, color: col, metalness: 1, roughness: 0.3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, emissive: new THREE.Color(col), emissiveMap: map, emissiveIntensity: o.glow ?? 0 });
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(SEG_W, len), inl);
+  face.position.set(0, len / 2, T / 2 + 0.002);
+  face.renderOrder = 2;
+  g.add(face);
+  g.userData.inlay = inl;
+  // 两头的金箍
+  for (const y of [0.012, len - 0.012]) {
+    const band = box(SEG_W + 0.012, 0.022, T + 0.012, m.gold, 0.004);
+    band.position.y = y;
+    g.add(band);
+  }
+  if (o.finial) {
+    // 箭首：一枚小日轮
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, 0.07, 10), m.gold);
+    stem.position.y = len + 0.035;
+    g.add(stem);
+    const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.022, 28), m.gold);
+    sun.rotation.x = Math.PI / 2;
+    sun.position.y = len + 0.13;
+    g.add(sun);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const ray = box(0.016, 0.05, 0.014, m.gold);
+      ray.position.set(Math.cos(a) * 0.105, len + 0.13 + Math.sin(a) * 0.105, 0);
+      ray.rotation.z = a - Math.PI / 2;
+      g.add(ray);
+    }
+  }
+  return shadowed(g);
+}
+
+/** 物品栏里的那一截：横过来、放大些 */
+function segmentItem(m: Mats, hours: string[], finial: boolean): THREE.Object3D {
+  const len = SEG_STEP * 2;
+  const s = buildSegment(m, hours, SEG_STEP / 2, len, { glow: 0.5, finial });
+  s.position.y = -len / 2 - (finial ? 0.08 : 0);
+  const g = new THREE.Group();
+  g.add(s);
+  g.scale.setScalar(1.55);
+  return g;
+}
+
+/** 书签：朱笺一条，顶上立着剪出来的行人 */
+function buildWalkerItem(): THREE.Object3D {
+  const g = new THREE.Group();
+  const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.62), new THREE.MeshStandardMaterial({ map: canvasTex(artBookmark(0.2, 0.62)), roughness: 0.85, side: THREE.DoubleSide }));
+  strip.position.y = -0.3;
+  const fig = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.44), new THREE.MeshStandardMaterial({ map: canvasTex(artFigure(VERMILION)), alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide }));
+  fig.position.y = 0.22;
+  g.add(strip, fig);
+  return g;
 }
 
 export const ITEMS: Record<string, ItemDef> = {
@@ -453,11 +585,11 @@ export const ITEMS: Record<string, ItemDef> = {
     desc: '匣顶升起的小仪：三重铜环，环心悬着那枚玉璧。古书管浑仪最里面能转的那一重叫「璇玑」。',
     build: buildXuanji,
   },
-  dropper: {
-    id: 'dropper',
-    name: '砚滴',
-    desc: '一只伏蟾形的铜砚滴，腹里还有半腹清水，晃一晃有声。',
-    build: buildDropper,
+  ewer: {
+    id: 'ewer',
+    name: '水壶',
+    desc: '一把细嘴的铜水壶，沉甸甸的，里面盛满了清水。嘴细，正好往窄处注水。',
+    build: buildEwer,
   },
   yuheng: {
     id: 'yuheng',
@@ -472,10 +604,10 @@ export const ITEMS: Record<string, ItemDef> = {
     note: {
       title: '观星簿 · 残页',
       // 八行：竖持手机上正好一页放得下，不用横向拖
-      body: `此仪不观今夜之天，观所定之时之天。
+      body: `此仪不观今夜，观所定之时之天。
 先正其极：衡与轴并，望北辰居中。
 次定其时：节气、时辰，
-各归金针之下——镜中自明。
+各归金针之下，两环自合。
 而后游衡：斗杓东指，
 循柄而下，先大角，后角宿。
 所寻之星，诸图不载，唯镜中可见。
@@ -483,5 +615,23 @@ export const ITEMS: Record<string, ItemDef> = {
       sign: '观星者 记',
     },
     build: paperSheet,
+  },
+  seg2: {
+    id: 'seg2',
+    name: '漏箭·中截',
+    desc: '压过师父那封信的铜镇尺。月光底下，尺面浮出两个字——「子」「丑」，两头各有一道榫口。这是漏箭的一截。',
+    build: (m) => segmentItem(m, ['子', '丑'], false),
+  },
+  walker: {
+    id: 'walker',
+    name: '朱笺行人',
+    desc: '夹在《卧游册》里的书签：一条朱笺，顶上剪着个戴斗笠、拄杖的行人，脚下留着一截纸榫——像是要插在什么地方。',
+    build: () => buildWalkerItem(),
+  },
+  seg3: {
+    id: 'seg3',
+    name: '漏箭·末截',
+    desc: '从匣顶天心里升起来的一截铜尺，錾着「寅」「卯」，顶上顶着一枚小小的日轮。',
+    build: (m) => segmentItem(m, ['寅', '卯'], true),
   },
 };

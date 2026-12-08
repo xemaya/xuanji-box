@@ -367,6 +367,44 @@ export function canvasTex(c: HTMLCanvasElement): THREE.CanvasTexture {
   return t;
 }
 
+/** 一圈带箭头的双弧：贴在旋钮、轮子上，告诉人这东西是转的 */
+export function twistGlyph(): THREE.CanvasTexture {
+  const N = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d')!;
+  g.translate(N / 2, N / 2);
+  g.strokeStyle = g.fillStyle = '#fff';
+  g.lineWidth = 9;
+  g.lineCap = 'round';
+  const r = 104;
+  for (const a0 of [0.35, 0.35 + Math.PI]) {
+    const a1 = a0 + 2.1;
+    g.beginPath();
+    g.arc(0, 0, r, a0, a1);
+    g.stroke();
+    for (const [a, sgn] of [
+      [a0, -1],
+      [a1, 1],
+    ]) {
+      g.save();
+      g.rotate(a);
+      g.translate(r, 0);
+      g.beginPath();
+      g.moveTo(-15, 0);
+      g.lineTo(15, 0);
+      g.lineTo(0, sgn * 26);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+  }
+  return canvasTex(c);
+}
+
+/** 看不见、但点得着的材质：给小机关套一圈大一号的手感区 */
+export const hitMat = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+
 /** 鎏金錾刻：透明底上的金色字/纹，浮在表面之上一丝 */
 export function inlay(c: HTMLCanvasElement, w: number, h: number, color = 0xe9be68): THREE.Mesh {
   const m = new THREE.MeshStandardMaterial({

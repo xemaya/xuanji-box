@@ -29,7 +29,8 @@ export const FACE = {
 export type FaceId = keyof typeof FACE;
 export const SEAL_ORDER: FaceId[] = ['left', 'right', 'back', 'front'];
 
-const KEY = 'xuanji-box-save-v1';
+export const SAVE_KEY = 'xuanji-box-save-v1';
+const KEY = SAVE_KEY;
 
 export class State {
   flags: Record<string, unknown> = {};
@@ -108,4 +109,14 @@ export interface Ctx {
   l1?: { arm: THREE.Object3D; dormant(taken: boolean): void };
   /** 进第二关（由第二关自己挂上来） */
   startL2?: () => void;
+  /** 第二关留给第三关的把手：收起终章的星空，浑仪回到一件安静的陈设 */
+  l2?: { dormant(): void };
+  /** 进第三关 */
+  startL3?: () => void;
+  /** 第三关留给第四关的把手：晨光那盏灯挪去照别处；tone 调整屏的暖意（1 = 终章时那么暖） */
+  l3?: { aimSun(at: THREE.Vector3, angle: number, power?: number): void; tone(warm: number): void };
+  /** 进第四关 */
+  startL4?: () => void;
+  /** 第四关的调试读数：天轮一共转了多少弧度 */
+  l4?: { dialTurn(): number };
 }

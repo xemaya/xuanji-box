@@ -291,6 +291,46 @@ export class Hud {
   }
 
   // ---------- 窥管 ----------
+  private dialEl: HTMLElement | null = null;
+  /** 定时读数：金针此刻指着哪个节气、哪个时辰。null = 收起；ok = 对上了 */
+  setDial(v: { date: string; hour: string; ok?: boolean; want?: string } | null): void {
+    if (!this.dialEl) {
+      this.dialEl = el('div', 'dial');
+      this.root.append(this.dialEl);
+    }
+    this.dialEl.classList.toggle('on', !!v);
+    if (!v) return;
+    this.dialEl.classList.toggle('ok', !!v.ok);
+    const html = `<p><span>金针所指</span><b>${v.date}</b><i>·</i><b>${v.hour}时</b></p>` + (v.want ? `<p class="want"><span>玉衡所刻</span>${v.want}</p>` : '');
+    if (this.dialEl.innerHTML !== html) this.dialEl.innerHTML = html;
+  }
+
+  /** 漏刻读数（第三关）：漏箭指到哪一个时辰、月影落在哪里。与定时读数共用一块牌子 */
+  setClock(v: { hour: string; geng: string; moon: string; stop?: boolean; ok?: boolean } | null): void {
+    if (!this.dialEl) {
+      this.dialEl = el('div', 'dial');
+      this.root.append(this.dialEl);
+    }
+    this.dialEl.classList.toggle('on', !!v);
+    if (!v) return;
+    this.dialEl.classList.toggle('ok', !!v.ok);
+    const html = `<p><span>漏箭所指</span><b>${v.hour}</b><i>·</i><b>${v.geng}</b>${v.stop ? '<em>箭尽</em>' : ''}</p><p class="want"><span>月影所及</span>${v.moon}</p>`;
+    if (this.dialEl.innerHTML !== html) this.dialEl.innerHTML = html;
+  }
+
+  private finderEl: HTMLCanvasElement | null = null;
+  /** 寻星盘：窥管视角左下角的一张小星图。画什么由调用方定 */
+  finder(): HTMLCanvasElement {
+    if (!this.finderEl) {
+      this.setSight(document.body.classList.contains('sighting'));
+      this.finderEl = document.createElement('canvas');
+      this.finderEl.className = 'finder';
+      this.finderEl.width = this.finderEl.height = 400;
+      this.sightEl!.append(this.finderEl);
+    }
+    return this.finderEl;
+  }
+
   private sightEl: HTMLElement | null = null;
   /** 窥管视角的圆形视野与准星。lit 让准星亮一下（对准了什么的时候） */
   setSight(on: boolean, lit = false): void {

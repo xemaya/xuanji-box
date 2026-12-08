@@ -119,7 +119,7 @@ function flare(): THREE.CanvasTexture {
   return t;
 }
 
-function label(text: string): THREE.Sprite {
+function label(text: string, color = '#cfe6ff'): THREE.Sprite {
   const c = document.createElement('canvas');
   const px = 56;
   c.width = Math.max(96, text.length * px + 40);
@@ -128,7 +128,7 @@ function label(text: string): THREE.Sprite {
   g.font = `${px}px ${FONT_SEAL}`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillStyle = '#cfe6ff';
+  g.fillStyle = color;
   g.fillText(text, c.width / 2, c.height / 2 + 2);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -160,6 +160,8 @@ export interface Sky {
   setCentre(p: THREE.Vector3): void;
   /** 平常视角也画上地平线以下的那一半星（整片天要转起来的时候用） */
   setFull(on: boolean): void;
+  /** 所有星官（天球自身坐标系里的单位向量），给寻星盘画小图用 */
+  figures: { name: string | null; stars: THREE.Vector3[]; links: number[][]; color: number }[];
 }
 
 /** 窥管视角只渲染这一层 */
@@ -284,7 +286,9 @@ export function buildSky(): Sky {
   group.add(lower);
 
   const dot = softDot();
-  const parts: { line: THREE.LineBasicMaterial; pts: THREE.PointsMaterial; tag: THREE.SpriteMaterial | null; base: number }[] = [];
+  const parts: { line: THREE.LineBasicMaterial; pts: THREE.PointsMaterial; tag: THREE.SpriteMaterial | null; base: number; size: number }[] = [];
+  const figures: Sky['figures'] = [];
+  const CC = new THREE.Vector3(0, 0.5, 0);
   const addFigure = (name: string | null, world: THREE.Vector3[], links: number[][], size = 0.6, color = 0xa9d4ff, base = 0.5) => {
     const seg: THREE.Vector3[] = [];
     for (const chain of links) for (let i = 0; i < chain.length - 1; i++) seg.push(world[chain[i]], world[chain[i + 1]]);
@@ -306,7 +310,8 @@ export function buildSky(): Sky {
       group.add(s);
       tag = s.material;
     }
-    parts.push({ line, pts, tag, base });
+    parts.push({ line, pts, tag, base, size });
+    figures.push({ name, stars: world.map((p) => p.clone().sub(CC).normalize()), links, color });
   };
 
   // 北斗与北辰：斗口两星（天璇→天枢）的连线延长出去，正指着北辰
@@ -415,6 +420,18 @@ export function buildSky(): Sky {
     hm.layers.set(SKY_LAYER);
     ground.add(hm);
   }
+  // 山脊上一圈方位字：窥管里转来转去，得知道自己朝着哪边
+  // 「北」跟着北辰的方位走；方位角增大的一边是东
+  const northAz = Math.atan2(-polaris.x, -polaris.z) / D2R;
+  const compass: THREE.SpriteMaterial[] = [];
+  ['北', '东北', '东', '东南', '南', '西南', '西', '西北'].forEach((t, i) => {
+    const sp = label(t, '#e9c98a');
+    sp.position.copy(dir(northAz + i * 45, 5.2).sub(CC).multiplyScalar(0.94));
+    sp.scale.multiplyScalar(i % 2 ? 0.7 : 1);
+    sp.layers.set(SKY_LAYER);
+    ground.add(sp);
+    compass.push(sp.material);
+  });
   ground.visible = false;
 
   let night = 0;
@@ -434,15 +451,18 @@ export function buildSky(): Sky {
   const apply = () => {
     group.visible = sight || night > 0.01;
     starMat.uniforms.uOpacity.value = sight ? 1 : night;
-    starMat.uniforms.uBoost.value = sight ? 1.7 : 1;
+    // 窥管里：背景星收一点，星官的星放大——不举镜也认得出北斗的勺子
+    starMat.uniforms.uBoost.value = sight ? 1.3 : 1;
     parts.forEach((p, i) => {
       // 星官一个接一个亮起来
       const o = sight ? 1 : Math.min(1, Math.max(0, (night - 0.5 - i * 0.009) * 6));
       const ink = sight ? lens : 1;
       p.pts.opacity = o;
-      p.line.opacity = o * p.base * ink;
-      if (p.tag) p.tag.opacity = o * (sight ? 0.8 : 0.5) * ink;
+      p.pts.size = p.size * (sight ? 1.45 : 1);
+      p.line.opacity = o * (sight ? Math.min(1, p.base * 1.7) : p.base) * ink;
+      if (p.tag) p.tag.opacity = o * (sight ? 0.95 : 0.5) * ink;
     });
+    for (const m of compass) m.opacity = sight ? 0.6 : 0;
     pointerMat.opacity = (sight ? lens : Math.min(1, Math.max(0, (night - 0.7) * 5))) * 0.55;
     arcMat.opacity = sight ? lens * 0.6 : 0;
     guestMat.opacity = sight ? guestSight : guestNight * night;
@@ -472,6 +492,7 @@ export function buildSky(): Sky {
       if (on) lower.layers.enable(0);
       else lower.layers.set(SKY_LAYER);
     },
+    figures,
     spica: named.get('角')![0].clone().sub(new THREE.Vector3(0, 0.5, 0)).normalize(),
     arcturus: named.get('大角')![0].clone().sub(new THREE.Vector3(0, 0.5, 0)).normalize(),
     setTheta(theta: number) {

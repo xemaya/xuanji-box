@@ -14,7 +14,10 @@ import { buildLeft } from './game/puzzles/left';
 import { buildRight } from './game/puzzles/right';
 import { buildTop } from './game/puzzles/top';
 import { buildLevel2, hints2 } from './game/level2/level2';
+import { buildLevel3, hints3 } from './game/level3/level3';
+import { buildLevel4, hints4 } from './game/level4/level4';
 import { buildRoom } from './game/room';
+import { installDev } from './dev';
 import { Hud } from './ui/hud';
 
 const AUTOSTART = 'xuanji-autostart';
@@ -97,6 +100,8 @@ async function boot(): Promise<void> {
   buildBack(ctx);
   buildTop(ctx, room);
   buildLevel2(ctx, room);
+  buildLevel3(ctx, room);
+  buildLevel4(ctx, room);
   if (ctx.seals.count() === 4) ctx.seals.onAll?.(true);
   ctx.restoring = false;
 
@@ -106,7 +111,7 @@ async function boot(): Promise<void> {
   });
   hud.onBack = () => rig.back();
   hud.onItem = (id) => ctx.inv.click(id);
-  hud.onHint = () => (state.has('l2_start') ? hints2(ctx) : hints(ctx));
+  hud.onHint = () => (state.has('l4_start') ? hints4(ctx) : state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
   hud.onMute = (m) => sfx.setMuted(m);
   hud.onRestart = () => {
     State.clear();
@@ -145,10 +150,13 @@ async function boot(): Promise<void> {
 
   // ---- 开场 ----
   rig.add({ id: 'intro', parent: null, target: new THREE.Vector3(0, 1.6, 0), yaw: -0.9, pitch: 0.16, dist: 15.5, yawRange: Infinity, pitchMin: 0.1, pitchMax: 1.2, distMin: 8, distMax: 16 });
-  // 第一关通关后停在星空下；进了第二关就又是一局在玩的游戏，直到第二关也通关
+  // 每一关通关后停在它的终幕里；进了下一关就又是一局在玩的游戏
   const l2 = state.has('l2_start');
-  const ended = (state.has('finale') && !l2) || state.has('l2_finale');
-  if (!ended) rig.snap(hasSave ? (l2 ? 'armil' : 'overview') : 'intro');
+  const l3 = state.has('l3_start');
+  const l4 = state.has('l4_start');
+  const ended = (state.has('finale') && !l2) || (state.has('l2_finale') && !l3) || (state.has('l3_finale') && !l4) || state.has('l4_finale');
+  const home = l4 ? (state.has('l4_open') ? 'book4' : 'desk4') : l3 ? 'desk3' : l2 ? 'armil' : 'overview';
+  if (!ended) rig.snap(hasSave ? home : 'intro');
   let onTitle = true;
   stage.onUpdate((dt, t) => {
     if (onTitle) rig.orbit(-dt * 7, 0);
@@ -164,10 +172,18 @@ async function boot(): Promise<void> {
   const step = (n = 1, dt = 1 / 30) => {
     for (let i = 0; i < n; i++) stage.step(dt);
   };
+  const run = async (sec: number) => {
+    for (let i = 0; i < sec * 30; i++) {
+      stage.step(1 / 30);
+      await Promise.resolve();
+    }
+  };
   (window as any).__xj = {
     ctx,
     THREE,
     step,
+    // 验收工具（存档夹具、操作成本、合成手势）只在 ?play 下装
+    ...(debug ? installDev(ctx, run) : {}),
     /** 切机位并把过渡动画跑完 */
     go: async (id: string) => {
       const p = rig.go(id, 0.2);
@@ -177,12 +193,7 @@ async function boot(): Promise<void> {
       return rig.current.id;
     },
     /** 推进 sec 秒的游戏时间，中途让出微任务，好让 await 链往下走 */
-    run: async (sec: number) => {
-      for (let i = 0; i < sec * 30; i++) {
-        stage.step(1 / 30);
-        await Promise.resolve();
-      }
-    },
+    run,
   };
 
   const auto = sessionStorage.getItem(AUTOSTART) === '1' || debug;
@@ -207,7 +218,7 @@ async function boot(): Promise<void> {
   }
   hud.setChrome(true);
   if (debug) {
-    rig.snap(l2 ? 'armil' : 'overview');
+    rig.snap(home);
     input.locked = false;
   } else if (!hasSave) {
     hud.say('师父走后的第七日，这只匣子送到了你的案头。', 5);
@@ -216,7 +227,7 @@ async function boot(): Promise<void> {
     hud.say('拖动环视，滚轮远近；单击匣面凑近细看。案头还压着一封信。', 8);
   } else {
     input.locked = false;
-    hud.say(l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
+    hud.say(l4 ? '《卧游册》还在案头，等着你。' : l3 ? '漏刻还在案角滴着，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
   }
 }
 
