@@ -69,10 +69,18 @@ export class Inventory {
     return false;
   }
 
+  /** 点了就自己打开的物件（第三关钞本：几页、带页签），关卡自己登记 */
+  readers = new Map<string, () => void>();
+
   /** HUD 点了某个格子 */
   click(id: string): void {
     const def = ITEMS[id];
     const { hud, sfx } = this.ctx;
+    const reader = this.readers.get(id);
+    if (reader) {
+      reader();
+      return;
+    }
     if (def.note) {
       sfx.paper();
       void hud.showNote(def.note);

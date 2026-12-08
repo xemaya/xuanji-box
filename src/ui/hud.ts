@@ -153,17 +153,35 @@ export class Hud {
   }
 
   // ---------- 笺 ----------
-  showNote(n: { title: string; body: string; sign?: string }): Promise<void> {
+  /**
+   * 笺：{字} 镜下发亮的字（平时也看得见）；⟦一段⟧ 隐墨（平时看不见，镜下才显，第三关日录）。
+   * tabs：一册书的几页，上面一排页签，点了换页（同一张笺，不重新弹出）。
+   */
+  showNote(n: { title: string; body: string; sign?: string }, tabs?: { labels: string[]; at: number; go: (i: number) => void }): Promise<void> {
     const body = n.body
       .split('\n')
-      .map((ln) => `<p>${ln.replace(/\{(.)\}/g, '<b class="hid">$1</b>')}</p>`)
+      .map((ln) => `<p>${ln.replace(/\{(.)\}/g, '<b class="hid">$1</b>').replace(/⟦([^⟧]*)⟧/g, '<span class="ink">$1</span>')}</p>`)
       .join('');
-    this.note.innerHTML = `<div class="paper"><h2>${n.title}</h2><div class="body">${body}</div>${n.sign ? `<div class="sign">${n.sign}</div>` : ''}</div><button class="note-close">收起</button>`;
+    const open = !this.note.classList.contains('hidden');
+    const tabRow = tabs ? `<div class="note-tabs">${tabs.labels.map((l, i) => `<button class="note-tab${i === tabs.at ? ' on' : ''}" data-i="${i}">${l}</button>`).join('')}</div>` : '';
+    this.note.innerHTML = `${tabRow}<div class="paper${open && tabs ? ' flip' : ''}"><h2>${n.title}</h2><div class="body">${body}</div>${n.sign ? `<div class="sign">${n.sign}</div>` : ''}</div><button class="note-close">收起</button>`;
+    if (tabs)
+      this.note.querySelectorAll<HTMLButtonElement>('.note-tab').forEach((b) => {
+        b.onclick = (e) => {
+          e.stopPropagation();
+          const i = Number(b.dataset.i);
+          if (i !== tabs.at) tabs.go(i);
+        };
+      });
     this.note.classList.remove('hidden');
-    return new Promise((resolve) => {
+    // 换页：沿用这张笺原来的 promise
+    if (open && tabs && this.noteResolve) return this.notePromise ?? Promise.resolve();
+    this.notePromise = new Promise((resolve) => {
       this.noteResolve = resolve;
     });
+    return this.notePromise;
   }
+  private notePromise: Promise<void> | null = null;
 
   closeNote(): boolean {
     if (this.note.classList.contains('hidden')) return false;

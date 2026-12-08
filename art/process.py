@@ -81,6 +81,11 @@ def seamless_h(name, size, overlap=0.12, q=88, gain=None):
 
 seamless_h('l2_band', (1024, 256), gain=2.0)
 plain('l2_jade', (1024, 1024))
+# 第三关（G3）：木阁楹柱、枢轮水斗、庖羲砚屏、卦轮雷纹带
+plain('l3_pillar', (1024, 1024))
+plain('l3_bucket', (1024, 1024))
+plain('l3_inkscreen', (1024, 1024))
+bronzed('l3_drum', (1024, 1024), gain=1.7)
 
 # 联络图，方便肉眼过一遍
 names = ['zhuque', 'qinglong', 'baihu', 'xuanwu', 'wood', 'bronze', 'table', 'paper', 'carving']

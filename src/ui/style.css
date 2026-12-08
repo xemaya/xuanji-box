@@ -250,6 +250,8 @@ body {
   bottom: 26px;
   width: 78px;
   height: 78px;
+  /* 压在笺（z 10）上面：读信、读日录时也能举镜 */
+  z-index: 11;
   border-radius: 50%;
   border: 2px solid var(--gold-dim);
   background: radial-gradient(circle at 38% 32%, #e9f6f6 0%, #8aa4a6 22%, #33474a 55%, #0f1516 100%);
@@ -489,6 +491,58 @@ body.lens-on .paper .hid {
       0 0 28px #8fefff,
       0 0 54px #36c8ff;
   }
+}
+
+/* 隐墨：平时看不见，举着透光镜才显（第三关日录） */
+.paper .ink {
+  color: transparent;
+  transition:
+    color 0.6s,
+    text-shadow 0.6s;
+}
+
+body.lens-on .paper .ink {
+  color: #e6fdff;
+  text-shadow:
+    0 0 6px #bff6ff,
+    0 0 18px #6fe6ff;
+}
+
+/* 一册书的页签 */
+.note-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 92vw;
+}
+
+.note-tab {
+  font: inherit;
+  font-size: 16px;
+  letter-spacing: 0.2em;
+  padding: 5px 12px;
+  color: var(--gold);
+  background: rgba(20, 12, 6, 0.6);
+  border: 1px solid rgba(233, 190, 104, 0.35);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+/* 触屏上页签至少 44px 高（G5 竖屏量出来 35px） */
+@media (pointer: coarse), (max-width: 720px) {
+  .note-tab {
+    min-height: 44px;
+  }
+}
+
+.note-tab.on {
+  color: #1a0f06;
+  background: var(--gold);
+}
+
+.paper.flip {
+  animation: none;
 }
 
 .note-close {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
+import { TILE_POOL, XIAOXI_NAME } from './level3/logic';
 import { jadeL2 } from './level2/tex2';
 
 export interface ItemDef {
@@ -729,5 +730,103 @@ export const ITEMS: Record<string, ItemDef> = {
     name: '漏箭·末截',
     desc: '从匣顶天心里升起来的一截铜尺，錾着「寅」「卯」，顶上顶着一枚小小的日轮。',
     build: (m) => segmentItem(m, ['寅', '卯'], true),
+  },
+  // ---- 第三关（水运）。G3 只有形：钞本、卦牌的端详（翻页、看牌）在 G4 做
+  chaoben: {
+    id: 'chaoben',
+    name: '钞本',
+    desc: '师父手抄的一册线装本。前半是历日，十二个月各记朔日和中气；后半是日录；末页抄着几句歌诀。',
+    build: (m) => {
+      const g = new THREE.Group();
+      const cover = box(0.62, 0.1, 0.86, new THREE.MeshStandardMaterial({ color: 0x1e2a3a, roughness: 0.85 }), 0.01);
+      g.add(cover);
+      const pages = box(0.58, 0.085, 0.84, m.paper, 0.005);
+      pages.position.x = 0.025;
+      g.add(pages);
+      const label = box(0.14, 0.004, 0.5, m.paper);
+      label.position.set(-0.16, 0.052, -0.08);
+      g.add(label);
+      return shadowed(g);
+    },
+  },
+  guapai: {
+    id: 'guapai',
+    name: '卦牌',
+    desc: '十二块黄杨小牌，从天池池底取出来的，各刻一个重卦的全名。牌上只有名字。',
+    build: () => {
+      // 两排摊开的十二块黄杨牌：阴刻全名填石绿（只有名字，不画爻：L3 诚实条件 3），牌头穿孔系红绳。
+      // 次序照池底散放的 TILE_POOL，不按长消
+      const g = new THREE.Group();
+      // 程序化黄杨木纹：细密、浅、带一点波
+      const gc = document.createElement('canvas');
+      gc.width = 128;
+      gc.height = 512;
+      const gx = gc.getContext('2d')!;
+      const bg = gx.createLinearGradient(0, 0, 128, 0);
+      bg.addColorStop(0, '#b98d4a');
+      bg.addColorStop(0.5, '#c99d58');
+      bg.addColorStop(1, '#b4884a');
+      gx.fillStyle = bg;
+      gx.fillRect(0, 0, 128, 512);
+      for (let i = 0; i < 46; i++) {
+        const x0 = (i / 46) * 140 - 6 + Math.sin(i * 7.3) * 3;
+        gx.strokeStyle = `rgba(${80 + (i % 3) * 12},${46 + (i % 4) * 6},18,${0.22 + 0.16 * Math.abs(Math.sin(i * 2.1))})`;
+        gx.lineWidth = 0.6 + Math.abs(Math.sin(i * 1.7)) * 1.4;
+        gx.beginPath();
+        for (let y = 0; y <= 512; y += 16) {
+          const x = x0 + Math.sin(y / 70 + i) * 2.5 + Math.sin(y / 23 + i * 3) * 0.8;
+          if (y) gx.lineTo(x, y);
+          else gx.moveTo(x, y);
+        }
+        gx.stroke();
+      }
+      const grainTex = canvasTex(gc);
+      const wood = new THREE.MeshStandardMaterial({ map: grainTex, color: new THREE.Color(0.44, 0.34, 0.23), roughness: 0.55 });
+      const holeMat = new THREE.MeshStandardMaterial({ color: 0x1a0f06, roughness: 1 });
+      const cordMat = new THREE.MeshStandardMaterial({ color: 0x8a1c14, roughness: 0.75 });
+      const TW = 0.2, TH = 0.47; // 端详按包围盒对角线缩放：整组要矮一点，两排连绳头才让得出底下的说明字
+      TILE_POOL.forEach((k, i) => {
+        const piv = new THREE.Group();
+        piv.position.set(((i % 6) - 2.5) * 0.25 + Math.sin(i * 4.1) * 0.012, (Math.floor(i / 6) ? -0.285 : 0.285) + Math.cos(i * 2.3) * 0.01, Math.sin(i * 1.3) * 0.01);
+        piv.rotation.z = Math.sin(i * 3.7) * 0.05;
+        piv.add(box(TW, TH, 0.028, wood, 0.014));
+        // 牌头穿孔 + 红绳圈
+        const hy = TH / 2 - 0.055;
+        for (const sz of [1, -1]) {
+          const hole = new THREE.Mesh(new THREE.CircleGeometry(0.017, 16), holeMat);
+          hole.position.set(0, hy, sz * 0.0145);
+          if (sz < 0) hole.rotation.y = Math.PI;
+          piv.add(hole);
+        }
+        const loop = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.006, 6, 20).rotateY(Math.PI / 2), cordMat);
+        loop.position.set(0, hy + 0.04, 0);
+        piv.add(loop);
+        // 阴刻填石绿：先刻出的暗边（左上），再填色
+        const name = [...XIAOXI_NAME[k]];
+        const c = document.createElement('canvas');
+        c.width = 96;
+        c.height = 96 * 4;
+        const cg = c.getContext('2d')!;
+        cg.font = `700 76px "Kaiti SC","STKaiti","KaiTi",serif`;
+        cg.textAlign = 'center';
+        cg.textBaseline = 'middle';
+        const top = name.length === 3 ? 48 : 0;
+        const draw = (dx: number, dy: number, col: string) => {
+          cg.fillStyle = col;
+          name.forEach((ch, j) => cg.fillText(ch, 48 + dx, top + 96 * (j + 0.5) + dy));
+        };
+        draw(-2.5, -2.5, '#1e0f04');
+        draw(1.5, 1.5, '#d8b070');
+        draw(0, 0, '#2a6a52');
+        const ink = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.085, 0.34),
+          new THREE.MeshStandardMaterial({ map: canvasTex(c), color: new THREE.Color(0.75, 0.75, 0.75), roughness: 0.8, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+        );
+        ink.position.set(0, -0.035, 0.0145);
+        piv.add(ink);
+        g.add(piv);
+      });
+      return shadowed(g);
+    },
   },
 };
