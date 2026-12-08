@@ -8,6 +8,8 @@ export default {
   places: { stack: '书堆', p1: '渡', p2: '山', p3: '台' },
   tools: ['item:lens'],
   start: ['item:lens'],
+  systems: ['星官', '日月晨昏'],
+  links: [{ from: 'L2', kind: '知识', what: '角南一星：第二关窥管里的客星落到纸上' }],
   knowledge: {
     插缝: { how: '页上印着朱红脚印和一道缝' },
     船在对岸: { how: '行人停在渡口；点册页他会说' },

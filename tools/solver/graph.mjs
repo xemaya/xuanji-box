@@ -8,13 +8,19 @@
  *   每一步按下面的顺序归一类（只取第一个命中的）：
  *     pickup  act === 'take'（拿起来、捡走）
  *     guess   要某条 know 才知道怎么做，但不知道也试得出来：blind ≤ BRUTE，或 sweep（一路扫过去就看得见答案）
+ *             「不知道」= 完全不懂这套文化知识的人；常识也算线索（METHOD 四·2）
  *     told    要的 know 就写在这个地方（同一处给出、没用工具），或步骤自己标了 told
  *     aha     要的 know 来自别处、或要用贯穿工具才看得见，而且试不出来
- *     deduce  没有 know 门槛，但机关本身要想：minMoves ≥ 4、乱拨碰对的概率 ≤ 15%、状态 ≥ 20
+ *     deduce  没有 know 门槛，但机关本身要想：minMoves ≥ 4、乱拨碰对的概率 ≤ 15%、状态 ≥ 20，
+ *             而且没标 sweep（机关有逐步反馈、跟着亮走就通的，乱拨概率低也不算推理）
  *     op      其余：照着做就行的操作
  *
  *   「思考步」= aha + deduce。这是一关值不值得玩的主指标。
  */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { analyze } from './mech.mjs';
 import { MECHS } from './mechs.mjs';
 
@@ -22,6 +28,66 @@ export const BRUTE = 12; // 盲试空间不超过这么多，就当作试得出�
 const DEDUCE = { minMoves: 4, fiddle: 0.15, states: 20 };
 
 const kind = (f) => (f === 'goal' ? 'goal' : f.split(':')[0]);
+
+/**
+ * 机关穷举的缓存。一次运行里同一个模型只算一次（总表、跨关对比会反复分析前几关）；
+ * 跨运行存在 node_modules/.cache/xuanji-solver/，键是求解器和 src/game 下全部 .ts 的内容哈希——
+ * 改了任何一个机关模型或游戏逻辑就全部重算，只改 spec 时直接读缓存。XJ_NOCACHE=1 关掉。
+ */
+const HERE = dirname(fileURLToPath(import.meta.url));
+const CACHE = join(HERE, '../../node_modules/.cache/xuanji-solver');
+let srcHash = null;
+const sourceHash = () => {
+  if (srcHash) return srcHash;
+  const h = createHash('sha1');
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(m?js|ts)$/.test(e.name)) h.update(p.slice(HERE.length)).update(readFileSync(p));
+    }
+  };
+  walk(HERE);
+  walk(join(HERE, '../../src/game'));
+  return (srcHash = h.digest('hex').slice(0, 16));
+};
+const memo = new WeakMap();
+const analyzeOnce = (name, m) => {
+  if (memo.has(m)) return memo.get(m);
+  let r;
+  const file = join(CACHE, `${sourceHash()}-${name}.json`);
+  const disk = !process.env.XJ_NOCACHE;
+  if (disk && existsSync(file)) r = JSON.parse(readFileSync(file, 'utf8'));
+  else {
+    r = analyze(m);
+    if (disk) {
+      mkdirSync(CACHE, { recursive: true });
+      for (const f of readdirSync(CACHE)) if (!f.startsWith(sourceHash())) rmSync(join(CACHE, f));
+      writeFileSync(file, JSON.stringify(r));
+    }
+  }
+  memo.set(m, r);
+  return r;
+};
+
+/**
+ * 「顺手就试得出来」的答案：玩家不看线索时最先会试的几种摆法。
+ * 只认数组状态；命中了不改判定，只在报告里提醒，交复核之前自己先看一遍。
+ */
+function easyGuess(m, r) {
+  const start = m.start;
+  if (!Array.isArray(start) || !start.every(Number.isInteger)) return [];
+  const out = [];
+  for (const g of r.goalStates) {
+    if (!Array.isArray(g) || g.length !== start.length) continue;
+    const binary = start.every((v) => v === 0 || v === 1) && g.every((v) => v === 0 || v === 1);
+    if (binary && g.length >= 3 && g.every((v, i) => v === 1 - start[i])) out.push('答案正好是开局全部翻一遍');
+    if (binary && g.length >= 3 && g.every((v) => v === g[0])) out.push('答案是全开或全关');
+    if (binary && g.length >= 4 && g.filter((v, i) => v !== start[i]).length === 1) out.push('答案离开局只差一个开关');
+    if (g.length <= 2 && r.states >= 20 && g.some((v) => v !== 0 && v % 10 === 0)) out.push(`答案落在整十（${g.join('、')}），刻度上标着数的话，按整十试几下就中`);
+  }
+  return [...new Set(out)];
+}
 
 export function analyzeLevel(spec) {
   const problems = [];
@@ -41,7 +107,7 @@ export function analyzeLevel(spec) {
       problems.push(`${s.id}: 没有叫 ${s.mech} 的机关模型（tools/solver/mechs.mjs）`);
       continue;
     }
-    mech[s.id] = analyze(m);
+    mech[s.id] = analyzeOnce(s.mech, m);
     if (mech[s.id].minMoves < 0) problems.push(`${s.id}: 机关 ${s.mech} 做不对`);
     if (mech[s.id].atStart) problems.push(`${s.id}: 机关 ${s.mech} 开局就是对的`);
   }
@@ -89,18 +155,27 @@ export function analyzeLevel(spec) {
     if (know.length) {
       if (s.sweep || blind <= BRUTE) return 'guess';
       if (s.told) return 'told';
-      const far = know.some((f) =>
-        (producers.get(f) ?? []).some((p) => {
+      // 开局带来的 know（跨关知识）算「来自别处」；但本关里也有地方给出它的，只看本关的来源（不让开局知识白白凑成 aha）
+      const far = know.some((f) => {
+        const all = producers.get(f) ?? [];
+        const local = all.filter((p) => byId.has(p));
+        return (local.length ? local : all).some((p) => {
           const src = byId.get(p);
           return !src || src.at !== s.at || usesTool(src);
-        }),
-      );
+        });
+      });
       return far ? 'aha' : 'told';
     }
-    if (m && m.minMoves >= DEDUCE.minMoves && m.fiddle <= DEDUCE.fiddle && m.states >= DEDUCE.states && !s.told) return 'deduce';
+    // 有逐步反馈、跟着反馈走就做得对的（sweep），不算推理（L1 校准复核：龟甲甲片会亮）
+    if (m && m.minMoves >= DEDUCE.minMoves && m.fiddle <= DEDUCE.fiddle && m.states >= DEDUCE.states && !s.told && !s.sweep) return 'deduce';
     return 'op';
   };
   const cls = new Map(steps.map((s) => [s.id, classify(s)]));
+  for (const s of steps) {
+    const c = cls.get(s.id);
+    if (!mech[s.id] || (c !== 'aha' && c !== 'deduce')) continue;
+    for (const w of easyGuess(MECHS[s.mech], mech[s.id])) warn.push(`疑似试得出来：${s.id}（${s.mech}）${w}。照实改 blind / 换开局，或在 DESIGN 里写明为什么玩家不会这么试`);
+  }
 
   // ---- 线索链深度：一条 know 要靠前面几条 know 才拿得到
   const depthMemo = new Map();
@@ -174,7 +249,9 @@ export function analyzeLevel(spec) {
   const culture = steps.filter((s) => s.needs.some((f) => knowMeta[f.slice(5)]?.culture || knowMeta[f]?.culture));
 
   const count = (c) => [...cls.values()].filter((v) => v === c).length;
-  const acts = new Set(steps.filter((s) => s.act !== 'take').map((s) => s.act));
+  // 手势只算手上的动作：拿取、看、读不算（spec 复核 L3 第二轮）
+  const EYES = new Set(['take', 'look', 'read']);
+  const acts = new Set(steps.filter((s) => !EYES.has(s.act)).map((s) => s.act));
   const work = steps.filter((s) => s.act !== 'take').length;
   const think = count('aha') + count('deduce');
 
