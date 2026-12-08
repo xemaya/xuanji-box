@@ -339,6 +339,12 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   //  二、水趺：注水、校平
   // =====================================================================
   const h = [...state.get<number[]>(L2_SAVE.screws, SCREW_START)];
+  // 旧版的 bug：校平之后，同一笔里多画的那一截还会接着拧，存档里四柱不等高、浑仪永远歪着。读档时扳回水平
+  if (state.has('l2_level') && !levelOf(h)) {
+    h[2] = h[0];
+    h[3] = h[1];
+    state.set(L2_SAVE.screws, [...h]);
+  }
   const disp = [...h];
   let wet = state.has('l2_water') ? 1 : 0;
   const isLevel = () => levelOf(h);
@@ -416,6 +422,8 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   /** 南北、东西两道里已经平了几道（平一道响一声） */
   const flat = () => (h[0] === h[2] ? 1 : 0) + (h[1] === h[3] ? 1 : 0);
   const turn = (i: number, d: number): boolean => {
+    // 平了就锁住：同一笔里画过头的那一截不再算数
+    if (state.has('l2_level')) return false;
     if (h[i] + d < 0 || h[i] + d > SCREW_MAX) {
       sfx.deny();
       hud.say('这一柱拧到头了。', 3);
@@ -465,6 +473,10 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
         grabbed = i;
       },
       onDrag: (c) => {
+        if (state.has('l2_level')) {
+          spin[i] = 0;
+          return;
+        }
         // 顺时针拧低
         spin[i] -= tw.feed(c.dx, c.dy);
         while (Math.abs(spin[i]) >= QUARTER) {
@@ -1546,6 +1558,13 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
       hud.setChrome(false);
       // 屉推回去：终章画面里不留一个张着口的抽屉
       arm.setDrawer(0);
+      // 正极时「转仪」摇过几格（至少三格）只是窥管里的事；终章的天是「黄钟·子」那一夜本身。
+      // 不归零的话，摇过 3 格以上的人（大多数）看到的客星落在地平线下，天一转光柱就灭了
+      if (crank) {
+        crank = 0;
+        state.set(L2_SAVE.crank, 0);
+      }
+      applyTheta();
     };
     if (instant) {
       goNight();
@@ -1591,10 +1610,11 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     await wait(2.5);
     sfx.pluck(1318.5, 0.25);
     const pick = await hud.ending(['玉衡所指，是一颗不在任何星图上的星。', '师父在那年冬至的夜半，见过它一次。', '他把那一夜留在了仪里，等一个肯抬头的人。', '案角的小仪象台里，「嗒」——第一滴水落进了枢轮的水斗。'], { title: '玉 衡', stay: '留 在 这 一 夜', next: '第 三 关 · 水 运' });
-    void rig.go('armilStay', 3.5);
     input.locked = false;
     hud.setEnded(nextLevel);
+    // 直接进下一关就不再拉「留下来」的镜头：它和第三关开场的机位会互相抢
     if (pick === 'next') ctx.startL3?.();
+    else void rig.go('armilStay', 3.5);
   };
   const nextLevel = { label: '第三关 · 水运 ›', go: () => ctx.startL3?.() };
   /** 第三关里浑仪的样子：终章的光收了，天不转了，书斋还是书斋 */

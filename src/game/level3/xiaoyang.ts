@@ -736,12 +736,15 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   weight.rotation.x = Math.PI / 2;
   weight.position.set(-0.26, -0.36, 0);
   tianheng.add(weight);
-  // 天关（左头垂下）
-  const guan = box(0.035, 0.5, 0.035, mats.bronze, 0.005);
-  guan.position.set(WR + 0.19, -0.25, 0.22);
+  // 天关（左头垂下）：脚停在水斗外沿的上方挡斗，不伸进斗圈。
+  // 原来杆长 0.5，脚离轮轴只有 0.94，整副插在水斗里（斗圈半径 0.90–1.02），扳手的金头陷在斗里看不见。
+  // 现在脚离轮轴约 1.13，天衡点头（±0.05 弧度）时扳手的金头最低也在 1.03，碰不到斗。
+  const GUAN_LEN = 0.3;
+  const guan = box(0.035, GUAN_LEN, 0.035, mats.bronze, 0.005);
+  guan.position.set(WR + 0.19, -GUAN_LEN / 2, 0.22);
   tianheng.add(guan);
   const guanFoot = box(0.16, 0.035, 0.05, mats.bronze, 0.005);
-  guanFoot.position.set(WR + 0.19, -0.5, 0.22);
+  guanFoot.position.set(WR + 0.19, -GUAN_LEN, 0.22);
   tianheng.add(guanFoot);
 
   // ---- 龙口：平水壶出水，悬在轮顶偏左的水斗上，朝右下

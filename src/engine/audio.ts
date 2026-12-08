@@ -170,6 +170,8 @@ export class Sfx {
       let peak = 0;
       for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
       for (let i = 0; i < n; i++) d[i] /= peak || 1;
+      // 每段 4.5 秒（约 0.8MB）。调用方传了随机音高也不至于一直涨：超过上限就丢掉最早的
+      if (this.pluckCache.size >= 48) this.pluckCache.delete(this.pluckCache.keys().next().value!);
       this.pluckCache.set(freq, buf);
     }
     const src = ctx.createBufferSource();

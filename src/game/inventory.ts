@@ -7,7 +7,7 @@ import { ITEMS, setKeyTeeth } from './items';
 export class Inventory {
   held: string | null = null;
   private thumbs = new Map<string, string>();
-  private examining: { id: string; root: THREE.Group; model: THREE.Object3D } | null = null;
+  private examining: { id: string; root: THREE.Group; model: THREE.Object3D; onResize: () => void } | null = null;
   private dim: THREE.Mesh;
   private exGroup = new THREE.Group();
 
@@ -195,8 +195,19 @@ export class Inventory {
     root.scale.setScalar(0.01);
     root.rotation.set(-0.3, 0.5, 0);
     this.exGroup.add(root);
-    const scale = 0.95 / r;
-    this.examining = { id, root, model };
+    const fit = () => {
+      const f = this.examineFit();
+      root.position.x = f.x;
+      return f.radius / r;
+    };
+    let scale = fit();
+    // 转屏、缩窗口时跟着重新摆
+    const onResize = () => {
+      scale = fit();
+      root.scale.setScalar(scale);
+    };
+    window.addEventListener('resize', onResize);
+    this.examining = { id, root, model, onResize };
     this.dim.visible = true;
     const dm = this.dim.material as THREE.MeshBasicMaterial;
     void tween(0.35, (k) => {
@@ -237,6 +248,7 @@ export class Inventory {
     const ex = this.examining;
     if (!ex) return;
     this.examining = null;
+    window.removeEventListener('resize', ex.onResize);
     const { input, hud } = this.ctx;
     input.overlayHandler = null;
     hud.hideExamine();
@@ -249,6 +261,26 @@ export class Inventory {
       this.exGroup.remove(ex.root);
       this.dim.visible = this.examining !== null;
     });
+  }
+
+  /**
+   * 拿到眼前的物件多大、摆在哪。宽屏照旧：正中，半径 0.95。
+   * 横向装不下时（竖屏手机、竖持平板）缩小，并挪到物品栏左边那块空处的正中——不出屏、不被物品栏压住。
+   */
+  private examineFit(): { radius: number; x: number } {
+    const R = 0.95;
+    const cam = this.ctx.stage.overlayCamera;
+    const halfW = cam.position.z * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect;
+    const w = window.innerWidth;
+    // 量物品格本身（物品栏的盒子可能比格子宽）
+    const lefts = [...document.querySelectorAll('.inv .slot')].map((e) => e.getBoundingClientRect().left);
+    const reserve = lefts.length ? w - Math.min(...lefts) + 8 : 0;
+    if (halfW * (1 - (2 * reserve) / w) >= R) return { radius: R, x: 0 };
+    const left = 8;
+    const right = w - reserve;
+    const radius = Math.min(R, halfW * ((right - left) / w) * 0.96);
+    const x = (((left + right) / 2 / w) * 2 - 1) * halfW;
+    return { radius, x };
   }
 
   get isExamining(): boolean {

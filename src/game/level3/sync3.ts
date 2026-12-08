@@ -28,7 +28,11 @@ export function setupSync(env: L3Env) {
 
   // ---- 天关：垂下来的那根铜杆脚上伸出一只扳手，金头
   const lever = new THREE.Group();
-  lever.position.copy(xy.guan.position).add(new THREE.Vector3(0, -0.25, 0.04));
+  // 扳手接在杆脚上（杆脚 = 杆中点再往下半根杆）
+  xy.guan.geometry.computeBoundingBox();
+  const gb = xy.guan.geometry.boundingBox!;
+  const guanLen = gb.max.y - gb.min.y;
+  lever.position.copy(xy.guan.position).add(new THREE.Vector3(0, -guanLen / 2, 0.04));
   th.add(lever);
   {
     const arm = box(0.03, 0.03, 0.26, mats.bronze, 0.006);

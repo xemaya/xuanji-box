@@ -1,4 +1,15 @@
-"""raw/*.png → ../public/tex/*.webp。圆形浮雕按非黑区域裁成正方并把圆外抹成纯黑。"""
+"""raw/*.png → ../public/tex/*.webp。圆形浮雕按非黑区域裁成正方并把圆外抹成纯黑。
+
+用法：
+  python3 art/process.py                  处理 raw/ 里有原图、且原图比成品新的那几张
+  python3 art/process.py l3_pillar l3_drum  只处理点名的几张（原图必须在）
+  python3 art/process.py --force          有原图的全部重做（会覆盖 public/tex/ 里已入库的成品）
+  python3 art/process.py --sheet out.jpg  联络图写到别处（默认 art/sheet.jpg）
+
+raw/ 不入库：干净的仓库里一张原图都没有，什么也不会被覆盖。
+朱雀（zhuque）的原图当初是单独出的，prompts.tsv 里没有它这一行，重出要自己补提示词。
+需要 Pillow 和 numpy（pip install pillow numpy）。
+"""
 import sys, os
 import numpy as np
 from PIL import Image
@@ -29,14 +40,7 @@ def plain(name, size, q=88):
     im.save(os.path.join(out, name + '.webp'), quality=q)
     print(name, im.size)
 
-for n in ['zhuque', 'qinglong', 'baihu', 'xuanwu']:
-    medallion(n)
-plain('wood', (1024, 1024))
-plain('bronze', (1024, 1024))
-plain('table', (2048, 2048), 84)
-plain('room', (2048, 1024), 82)
 # paper.webp 不走这里：由 paper.py 程序化生成（帘纹 + 短纤维），见该文件
-plain('carving', (1024, 1024))
 # 第二关（G3）：水趺云水纹、龙鳞、九宫盘天盘、铜牌
 def bronzed(name, size, keep=0.25, gain=1.25):
     """AI 出的锈铜偏青灰：按明暗套一条暖铜色阶（暗处褐、亮处金），保留一点原图的锈色，和第一关的铜件同一个调子"""
@@ -51,10 +55,6 @@ def bronzed(name, size, keep=0.25, gain=1.25):
     print(name, 'bronzed', size)
 
 out_dir = out
-bronzed('l2_shuifu', (1024, 1024), gain=1.6)
-bronzed('l2_dragon', (1024, 1024), gain=2.1)
-medallion('l2_jiugong', 1024)
-plain('l2_plaque', (512, 512))
 
 def seamless_h(name, size, overlap=0.12, q=88, gain=None):
     # 左右接成一圈：把右端一截渐变叠到左端，再裁掉右端（环面绕一周要无缝）
@@ -79,13 +79,55 @@ def seamless_h(name, size, overlap=0.12, q=88, gain=None):
     base.save(os.path.join(out, name + '.webp'), quality=q)
     print(name, base.size)
 
-seamless_h('l2_band', (1024, 256), gain=2.0)
-plain('l2_jade', (1024, 1024))
-# 第三关（G3）：木阁楹柱、枢轮水斗、庖羲砚屏、卦轮雷纹带
-plain('l3_pillar', (1024, 1024))
-plain('l3_bucket', (1024, 1024))
-plain('l3_inkscreen', (1024, 1024))
-bronzed('l3_drum', (1024, 1024), gain=1.7)
+# 每张贴图怎么处理。新贴图加在这里
+JOBS = {
+    'zhuque': lambda: medallion('zhuque'),
+    'qinglong': lambda: medallion('qinglong'),
+    'baihu': lambda: medallion('baihu'),
+    'xuanwu': lambda: medallion('xuanwu'),
+    'wood': lambda: plain('wood', (1024, 1024)),
+    'bronze': lambda: plain('bronze', (1024, 1024)),
+    'table': lambda: plain('table', (2048, 2048), 84),
+    'room': lambda: plain('room', (2048, 1024), 82),
+    'carving': lambda: plain('carving', (1024, 1024)),
+    # 第二关（G3）：水趺云水纹、龙鳞、九宫盘天盘、铜牌、环带、玉
+    'l2_shuifu': lambda: bronzed('l2_shuifu', (1024, 1024), gain=1.6),
+    'l2_dragon': lambda: bronzed('l2_dragon', (1024, 1024), gain=2.1),
+    'l2_jiugong': lambda: medallion('l2_jiugong', 1024),
+    'l2_plaque': lambda: plain('l2_plaque', (512, 512)),
+    'l2_band': lambda: seamless_h('l2_band', (1024, 256), gain=2.0),
+    'l2_jade': lambda: plain('l2_jade', (1024, 1024)),
+    # 第三关（G3）：木阁楹柱、枢轮水斗、庖羲砚屏、卦轮雷纹带
+    'l3_pillar': lambda: plain('l3_pillar', (1024, 1024)),
+    'l3_bucket': lambda: plain('l3_bucket', (1024, 1024)),
+    'l3_inkscreen': lambda: plain('l3_inkscreen', (1024, 1024)),
+    'l3_drum': lambda: bronzed('l3_drum', (1024, 1024), gain=1.7),
+}
+
+args = sys.argv[1:]
+force = '--force' in args
+sheet_path = os.path.join(here, 'sheet.jpg')
+if '--sheet' in args:
+    i = args.index('--sheet')
+    sheet_path = args[i + 1]
+    del args[i:i + 2]
+named = [a for a in args if not a.startswith('--')]
+unknown = [n for n in named if n not in JOBS]
+if unknown:
+    sys.exit(f'不认识：{" ".join(unknown)}。能处理的：{" ".join(JOBS)}')
+
+for name in named or JOBS:
+    src = os.path.join(raw, name + '.png')
+    dst = os.path.join(out, name + '.webp')
+    if not os.path.exists(src):
+        if named:
+            sys.exit(f'{name}：没有原图 {os.path.relpath(src)}（先跑 art/gen.sh）')
+        print(f'skip {name}：没有原图，保留 public/tex 里的成品')
+        continue
+    if not named and not force and os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+        print(f'skip {name}：成品比原图新（--force 强制重做）')
+        continue
+    JOBS[name]()
 
 # 联络图，方便肉眼过一遍
 names = ['zhuque', 'qinglong', 'baihu', 'xuanwu', 'wood', 'bronze', 'table', 'paper', 'carving']
@@ -95,4 +137,5 @@ for i, n in enumerate(names):
     sheet.paste(im, ((i % 5) * 400, (i // 5) * 400))
 room = Image.open(os.path.join(out, 'room.webp')).resize((1000, 500))
 sheet.paste(room, (0, 800))
-sheet.save(sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, 'sheet.jpg'), quality=85)
+sheet.save(sheet_path, quality=85)
+print('sheet', sheet_path)

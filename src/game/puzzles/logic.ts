@@ -40,6 +40,38 @@ export const PEGS: Record<PegId, [number, number]> = {
 };
 const MESH_EPS = 0.016;
 
+/** 开局：大轮、中轮摆成一条走不通的岔路，小齿轮还在物品栏。铜板右下角的「复」钮也把轮系拨回这里 */
+export const GEAR_START: Readonly<Record<'L' | 'M' | 'S', PegId | null>> = { L: 'B', M: 'E', S: null };
+
+/**
+ * 眼下这副摆法还接得通吗（不按「复」钮、只靠挪轮子和补小齿轮）。
+ * 接不通的就是死局：比如开局直接把小齿轮装上闲桩，三枚轮子就一步也挪不动了。
+ */
+export function trainSolvable(place: Partial<Record<'L' | 'M' | 'S', PegId | null>>): boolean {
+  const start = { L: place.L ?? null, M: place.M ?? null, S: place.S ?? null };
+  const key = (s: typeof start) => `${s.L},${s.M},${s.S}`;
+  const seen = new Set([key(start)]);
+  const queue = [start];
+  while (queue.length) {
+    const s = queue.shift()!;
+    if (s.S && solveTrain(s).reaches) return true;
+    for (const g of ['L', 'M', 'S'] as const) {
+      if (g !== 'S' && s[g] === null) continue;
+      for (const p of Object.keys(PEGS) as PegId[]) {
+        if (s[g] === p) continue;
+        const rest = { ...s, [g]: null };
+        if (!fits(g, p, rest)) continue;
+        const t = { ...s, [g]: p };
+        if (!seen.has(key(t))) {
+          seen.add(key(t));
+          queue.push(t);
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /** 纯逻辑：给定各齿轮所在的桩，返回与主动轮连通的齿轮集合及其父链 */
 export function solveTrain(place: Partial<Record<'L' | 'M' | 'S', PegId | null>>): { linked: Map<string, { parent: string; theta: number }>; reaches: boolean } {
   const nodes: { id: string; x: number; y: number; r: number }[] = [

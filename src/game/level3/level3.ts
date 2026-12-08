@@ -294,9 +294,12 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     });
   });
 
+  // 闸钮静止时的深度（它挂在闸箱 house 里，z 是相对闸箱的，不是 0）。按下、顶住都以它为准
+  const knobZ = xy.knob.position.z;
   const openGate = async (instant = false) => {
     gateBusy = true;
     if (instant) {
+      xy.knob.position.z = knobZ - 0.035;
       xy.setGate(1);
       xy.setTank(0);
       xy.setStream(0);
@@ -307,7 +310,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     }
     input.locked = true;
     // 钮按到底，「咔」——闸板提起
-    await tween(0.18, (k) => (xy.knob.position.z = 0.03 - 0.035 * k), ease.in);
+    await tween(0.18, (k) => (xy.knob.position.z = knobZ - 0.035 * k), ease.in);
     sfx.latch();
     state.set(L3_FLAG.gua);
     state.set(L3_SAVE.pots, [...POT_START]);
@@ -346,7 +349,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       if (guaOpens(gua)) return void openGate();
       // 按不下去：钮下去半分就顶住，弹回来；不说差在哪只轮
       sfx.deny();
-      void tween(0.32, (k) => (xy.knob.position.z = 0.03 - 0.012 * Math.sin(k * Math.PI)));
+      void tween(0.32, (k) => (xy.knob.position.z = knobZ - 0.012 * Math.sin(k * Math.PI)));
       told.deny++;
       if (told.deny === 1) hud.say('闸钮按下去半分就顶住了。两只卦轮上的字，合起来不对。', 5);
       else if (stage.time - told.knob > 8) hud.say('闸钮顶住了。', 2.5);

@@ -4,13 +4,14 @@ import { clamp, ease, tween, wrapPi } from '../../engine/tween';
 import { addSubView, makeFacePanel, makePickup, makeSealDoor } from '../box';
 import type { Ctx } from '../ctx';
 import { buildCrank, buildJadeHalf, buildKey } from '../items';
-import { box, disc, gearGeometry, lathe, shadowed } from '../mats';
-import { FIXED, fits, GEAR_DEF, PEGS, solveTrain, type GearId, type PegId } from './logic';
+import { box, disc, FONT_SEAL, gearGeometry, hitMat, inlayText, lathe, shadowed } from '../mats';
+import { FIXED, fits, GEAR_DEF, GEAR_START, PEGS, solveTrain, trainSolvable, type GearId, type PegId } from './logic';
 
 
 /**
  * 白虎面（右）：轮系。
  * 开局大轮、中轮摆成一条走不通的岔路；要腾挪两枚、补上小齿轮，再插曲柄摇开白虎门。
+ * 摆进死局（例如开局就把小齿轮装上闲桩）时，铜板右下角的「复」钮把三枚轮子退回开局、小齿轮落回手里。
  */
 export function buildRight(ctx: Ctx): void {
   const { mats, state, sfx, hud, input } = ctx;
@@ -97,7 +98,7 @@ export function buildRight(ctx: Ctx): void {
   rod.rotation.z = 0.62;
   face.add(rod);
 
-  const place: Record<'L' | 'M' | 'S', PegId | null> = state.get('gears', { L: 'B', M: 'E', S: null });
+  const place: Record<'L' | 'M' | 'S', PegId | null> = { ...state.get('gears', GEAR_START) };
   let crankIn = state.has('crank_in');
   let solved = state.has('seal_right');
   let driveAngle = 0;
@@ -137,12 +138,14 @@ export function buildRight(ctx: Ctx): void {
       enabled: () => !solved && m.visible,
       onDragStart: () => {
         from = place[g];
+        if (from === null) return;
         place[g] = null;
         sfx.tick();
         void tween(0.12, (k) => (m.position.z = GZ + 0.16 * k), ease.out);
         spin();
       },
       onDrag: (c) => {
+        if (from === null) return;
         const origin = face.localToWorld(new THREE.Vector3(0, 0, GZ + 0.16));
         const n = N.clone().transformDirection(face.matrixWorld);
         if (!rayOnPlane(c.ray, origin, n, tmp)) return;
@@ -151,6 +154,7 @@ export function buildRight(ctx: Ctx): void {
         m.position.y = clamp(tmp.y, -1.1, 0.4);
       },
       onDragEnd: () => {
+        if (from === null) return;
         // 找最近的、放得下的桩
         let best: PegId | null = null;
         let bd = 0.34;
@@ -166,14 +170,16 @@ export function buildRight(ctx: Ctx): void {
           if (fits(g, best, place)) to = best;
           else {
             sfx.deny();
-            hud.say('这枚轮子在这儿放不下，会和旁边的轮子顶住。');
+            place[g] = from;
+            hud.say(trainSolvable(place) ? '这枚轮子在这儿放不下，会和旁边的轮子顶住。' : '这枚轮子在这儿放不下。三枚轮子已经互相顶死了——铜板右下角有一枚「复」钮。', 5);
           }
         }
         place[g] = to;
+        from = null;
         state.set('gears', { ...place });
         const sx = m.position.x;
         const sy = m.position.y;
-        const [tx, ty] = PEGS[to!];
+        const [tx, ty] = PEGS[to];
         void tween(0.2, (k) => {
           m.position.set(sx + (tx - sx) * k, sy + (ty - sy) * k, GZ + 0.16 * (1 - k));
         }, ease.out).then(() => {
@@ -208,7 +214,80 @@ export function buildRight(ctx: Ctx): void {
         state.set('gears', { ...place });
         layout();
         const m = meshes.S;
-        void tween(0.25, (k) => (m.position.z = GZ + 0.3 * (1 - k)), ease.out).then(() => sfx.click());
+        void tween(0.25, (k) => (m.position.z = GZ + 0.3 * (1 - k)), ease.out).then(() => {
+          sfx.click();
+          if (!trainSolvable(place)) hud.say('小齿轮装上了。可三枚轮子这样挤着，好像谁也挪不动了。', 5);
+        });
+      },
+    });
+  }
+
+  // ---- 「复」钮：三枚轮子退回开局，装上的小齿轮落回手里（没有它，轮系有 3 个死局，只能清档重来）----
+  {
+    const KX = 1.14;
+    const KY = -0.88;
+    // 金口的座圈 + 深色的钮帽 + 鎏金「复」字：和轴桩的金头一个调子，又一眼看得出是能按的
+    const base = lathe(
+      [
+        [0.0, 0],
+        [0.13, 0],
+        [0.124, 0.024],
+        [0.104, 0.03],
+        [0.098, 0.012],
+        [0.0, 0.012],
+      ],
+      mats.gold,
+      32,
+    );
+    base.position.set(KX, KY, 0.03);
+    face.add(shadowed(base, false, true));
+    const knob = new THREE.Group();
+    knob.position.set(KX, KY, 0.05);
+    face.add(knob);
+    const cap = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.094, 0.05, 32).rotateX(Math.PI / 2), mats.bronzeDark));
+    cap.position.z = 0.025;
+    knob.add(cap);
+    const glyph = inlayText('复', 0.13, 0.13, { font: FONT_SEAL });
+    glyph.position.z = 0.051;
+    knob.add(glyph);
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.16), hitMat());
+    hit.position.set(KX, KY, 0.08);
+    face.add(hit);
+    let busy = false;
+    input.add(hit, {
+      views: ['right'],
+      enabled: () => !solved && !busy,
+      onClick: async () => {
+        const atStart = place.L === GEAR_START.L && place.M === GEAR_START.M && place.S === null;
+        busy = true;
+        sfx.click();
+        await tween(0.12, (k) => (knob.position.z = 0.05 - 0.03 * k));
+        if (atStart) {
+          hud.say('轮子本来就在原位。', 2.6);
+        } else {
+          const hadS = place.S !== null;
+          const moving = (['L', 'M', 'S'] as const).filter((g) => place[g] !== null);
+          const fromPos = moving.map((g) => meshes[g].position.clone());
+          place.L = GEAR_START.L;
+          place.M = GEAR_START.M;
+          place.S = null;
+          state.set('gears', { ...place });
+          if (hadS) ctx.inv.add('gear', true);
+          sfx.slide(0.4);
+          await tween(0.45, (k) => {
+            moving.forEach((g, i) => {
+              const p0 = fromPos[i];
+              const tgt = place[g];
+              if (tgt) meshes[g].position.set(p0.x + (PEGS[tgt][0] - p0.x) * k, p0.y + (PEGS[tgt][1] - p0.y) * k, GZ + 0.16 * Math.sin(k * Math.PI));
+              else meshes[g].position.z = GZ + 0.4 * k;
+            });
+          }, ease.inOut);
+          layout();
+          sfx.clunk(0.4);
+          hud.say(hadS ? '咔哒一声，大轮、中轮退回了原来的桩上，小齿轮落回你手里。' : '咔哒一声，大轮、中轮退回了原来的桩上。', 4);
+        }
+        await tween(0.15, (k) => (knob.position.z = 0.02 + 0.03 * k));
+        busy = false;
       },
     });
   }

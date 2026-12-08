@@ -39,6 +39,9 @@ export class Rig {
   /** 临时接管相机（窥管视角）。设了它，机位就不再摆相机 */
   override: ((cam: THREE.PerspectiveCamera, dt: number, time: number) => void) | null = null;
 
+  /** 每次 snap / go 加一；补间发现自己不是最新的那一次，就不再动机位 */
+  private gen = 0;
+
   constructor(public camera: THREE.PerspectiveCamera) {}
 
   add(def: ViewDef): ViewDef {
@@ -50,6 +53,9 @@ export class Rig {
   snap(id: string): void {
     const v = this.views.get(id)!;
     const prev = this.current ?? null;
+    // 打断还在走的 go()：它的补间之后不再写机位（否则第二关终章的镜头会把第三关开场拽回浑仪）
+    this.gen++;
+    this.busy = false;
     this.current = v;
     this.target.copy(v.target);
     this.yaw = this.gYaw = v.yaw;
@@ -66,6 +72,7 @@ export class Rig {
     const prev = this.current;
     this.busy = true;
     this.current = v;
+    const gen = ++this.gen;
     for (const f of this.onChange) f(v, prev);
 
     const t0 = this.target.clone();
@@ -78,6 +85,7 @@ export class Rig {
     await tween(
       dur,
       (k) => {
+        if (gen !== this.gen) return;
         this.target.lerpVectors(t0, v.target, k);
         this.yaw = y0 + (y1 - y0) * k;
         this.pitch = p0 + (v.pitch - p0) * k;
@@ -85,11 +93,19 @@ export class Rig {
       },
       ease.inOut,
     );
+    if (gen !== this.gen) return;
     this.gYaw = this.yaw;
     this.gPitch = this.pitch;
     this.gDist = this.dist;
     if (!free) v.yaw = y1; // 记下展开后的角度，免得下次过渡多转一圈
     this.busy = false;
+  }
+
+  /** 机位定义改了（转屏后重新构图）：眼下正停在这个机位上，就把镜头挪过去 */
+  refit(v: ViewDef): void {
+    if (this.current !== v || this.busy || this.override) return;
+    this.target.copy(v.target);
+    this.gDist = clamp(v.dist, v.distMin ?? v.dist * 0.72, v.distMax ?? v.dist * 1.15);
   }
 
   back(): void {

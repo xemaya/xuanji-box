@@ -17,6 +17,8 @@
  *                  状态图不大时（边数 ≤ EXACT_EDGES）按马尔可夫链精确算，否则 trials 次随机模拟；fiddleBy 说明用的哪种
  *     goalStates   前几个做对的状态（给 graph.mjs 查「顺手就试得出来」的答案）
  *     atStart      开局就是做对的（不允许）
+ *     dead         死局数：走得进去、却再也回不到任何一个解的状态（玩家进去了就只能清档重来）。
+ *                  状态图太大没留下来时为 null（没算，不是 0）；deadStates 是前几个死局的样子
  *
  *   opts.fiddle = false 跳过乱拨这一项——在脚本里扫一批参数、只看 states / minMoves 时用，快得多。
  */
@@ -116,6 +118,44 @@ export function analyze(m, opts = {}) {
   let shortest = 0;
   for (let i = 0; i < states; i++) if (isGoal[i] && dist[i] === minMoves) shortest += ways[i];
 
+  // 死局：从解出发沿反向边能走到的状态都「回得去」，剩下的就是死局。要整张状态图，图太大没留下时不算
+  let dead = null;
+  const deadStates = [];
+  if (off) {
+    const rOff = new Int32Array(states + 1);
+    for (let e = 0; e < to.n; e++) rOff[to.a[e] + 1]++;
+    for (let i = 0; i < states; i++) rOff[i + 1] += rOff[i];
+    const rTo = new Int32Array(to.n);
+    const fill = rOff.slice(0, states);
+    for (let i = 0; i < states; i++) for (let e = off.a[i]; e < off.a[i + 1]; e++) rTo[fill[to.a[e]]++] = i;
+    const back = new Uint8Array(states);
+    const stack = [];
+    for (let i = 0; i < states; i++) if (isGoal[i]) {
+      back[i] = 1;
+      stack.push(i);
+    }
+    while (stack.length) {
+      const j = stack.pop();
+      for (let e = rOff[j]; e < rOff[j + 1]; e++) {
+        const i = rTo[e];
+        if (!back[i]) {
+          back[i] = 1;
+          stack.push(i);
+        }
+      }
+    }
+    dead = 0;
+    for (let i = 0; i < states; i++) if (!back[i]) dead++;
+    if (dead && minMoves >= 0) {
+      const decode = m.decode ?? ((k) => JSON.parse(k));
+      for (const [k, i] of index) {
+        if (back[i]) continue;
+        deadStates.push(decode(k));
+        if (deadStates.length >= 4) break;
+      }
+    }
+  }
+
   // 乱拨：每步在可走的动作里等概率挑一个；碰到做对就停，无路可走也停
   const budget = opts.budget ?? Math.max(12, 3 * Math.max(minMoves, 1));
   let fiddle = null;
@@ -178,6 +218,8 @@ export function analyze(m, opts = {}) {
     budget,
     goalStates,
     atStart: isGoal[0],
+    dead,
+    deadStates,
   };
 }
 

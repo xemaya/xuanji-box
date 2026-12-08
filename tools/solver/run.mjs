@@ -94,7 +94,7 @@ for (const name of names) {
   for (const p of r.warn) console.log(`  ! ${p}`);
   console.log('\n步骤（第几层 · 类别 · 机关穷举）');
   for (const d of r.detail.sort((a, b) => (a.layer ?? 99) - (b.layer ?? 99))) {
-    const m = d.mech ? `  [${d.mech.states} 态 · 最少 ${d.mech.minMoves} 步 · ${d.mech.goals} 个解 · 乱拨 ${d.mech.budget} 步碰对 ${(d.mech.fiddle * 100).toFixed(1)}%]` : '';
+    const m = d.mech ? `  [${d.mech.states} 态 · 最少 ${d.mech.minMoves} 步 · ${d.mech.goals} 个解 · 乱拨 ${d.mech.budget} 步碰对 ${(d.mech.fiddle * 100).toFixed(1)}%${d.mech.dead ? ` · 死局 ${d.mech.dead}` : d.mech.dead === null ? ' · 死局没算' : ''}]` : '';
     console.log(`  ${String(d.layer ?? '-').padStart(2)}  ${CLS[d.cls].padEnd(6)}  ${d.id.padEnd(10)} ${d.say ?? ''}${m}`);
   }
   console.log('\n门槛（tools/solver/bar.mjs，从第一关定的）');

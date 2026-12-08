@@ -153,21 +153,29 @@ body {
 
 /* ---------- 物品栏 ---------- */
 .inv {
+  --slot: 74px;
   position: absolute;
   right: 18px;
   top: 78px;
   bottom: 120px;
-  display: flex;
-  flex-direction: column;
+  /* 一列装不下（横持手机、物品多）就往左另起一列，不落到屏外、不压镜钮 */
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(auto-fill, var(--slot));
+  grid-auto-columns: var(--slot);
+  align-content: start;
+  justify-content: start;
   gap: 9px;
+  direction: rtl;
   pointer-events: none !important;
 }
 
 .slot {
   pointer-events: auto;
   position: relative;
-  width: 74px;
-  height: 74px;
+  direction: ltr;
+  width: var(--slot);
+  height: var(--slot);
   padding: 0;
   font: inherit;
   color: var(--gold);
@@ -298,9 +306,13 @@ body {
 /* ---------- 字幕 ---------- */
 .caption {
   position: absolute;
-  left: 50%;
+  /* 两边都定住再居中：left:50% 时可用宽只有半屏，竖屏长字幕会堆成一长条 */
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
   bottom: 52px;
-  transform: translate(-50%, 8px);
+  transform: translateY(8px);
   max-width: min(760px, 78vw);
   padding: 10px 26px;
   font-size: 21px;
@@ -319,7 +331,7 @@ body {
 
 .caption.show {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translateY(0);
 }
 
 /* ---------- 提示 ---------- */
@@ -1124,9 +1136,8 @@ body.sighting .inv {
     letter-spacing: 0.12em;
   }
 
-  .slot {
-    width: 58px;
-    height: 58px;
+  .inv {
+    --slot: 58px;
   }
   .lens-btn {
     width: 64px;
@@ -1170,5 +1181,23 @@ body.sighting .inv {
   .paper .sign {
     margin-right: 8px;
     font-size: 15px;
+  }
+}
+
+/* 横持手机（矮屏）：物品格、镜钮收小，物品栏让开顶栏和镜钮 */
+@media (max-height: 520px) {
+  .inv {
+    --slot: 52px;
+    top: 62px;
+    bottom: 100px;
+    gap: 6px;
+  }
+  .lens-btn {
+    width: 62px;
+    height: 62px;
+    bottom: 18px;
+  }
+  .caption {
+    font-size: 17px;
   }
 }

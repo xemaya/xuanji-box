@@ -241,7 +241,14 @@ export class Input {
     if (this.pointers.size === 2) {
       const [a, b] = [...this.pointers.values()];
       this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) };
+      // 第一指可能已经抓起了东西（齿轮离桩悬着、摇柄转到一半）：先按「松手、没点中」收尾，再进捏合
+      const d = this.down;
       this.down = null;
+      if (d && !this.locked) {
+        if (this.overlayHandler && this.overlayCamera) this.overlayHandler.up(false, this.setRay({ clientX: d.lx, clientY: d.ly }, this.overlayCamera).clone());
+        else if (d.ia && d.ctx) d.ia.onDragEnd?.(d.ctx);
+        else if (this.grab) this.grab.end?.(false);
+      }
       return;
     }
     if (e.button !== 0) return;

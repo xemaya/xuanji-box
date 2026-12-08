@@ -305,7 +305,7 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
     const fall = 0.26;
     drop.position.copy(xy.mouth).add(new THREE.Vector3(0, -fall * k * k, 0));
     drop.visible = k < 0.92;
-    if (dt0 % P < dt && (ctx.rig.current.id === 'esc' || ctx.rig.current.id === 'pots')) sfx.pluck(1500 + Math.random() * 200, 0.025);
+    if (dt0 % P < dt && (ctx.rig.current.id === 'esc' || ctx.rig.current.id === 'pots')) sfx.pluck(1500 + 50 * Math.floor(Math.random() * 5), 0.025); // 只取五个音高：拨弦按音高缓存，随机浮点数会每 0.9 秒新合成一段、永不释放
   };
 
   // 读档

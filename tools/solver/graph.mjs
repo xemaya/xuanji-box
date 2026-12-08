@@ -110,6 +110,7 @@ export function analyzeLevel(spec) {
     mech[s.id] = analyzeOnce(s.mech, m);
     if (mech[s.id].minMoves < 0) problems.push(`${s.id}: 机关 ${s.mech} 做不对`);
     if (mech[s.id].atStart) problems.push(`${s.id}: 机关 ${s.mech} 开局就是对的`);
+    if (mech[s.id].dead) problems.push(`${s.id}: 机关 ${s.mech} 有 ${mech[s.id].dead} 个死局（走得进去、回不到解，例如 ${JSON.stringify(mech[s.id].deadStates?.[0])}）：给玩家一条退路（复原、取下），或改掉机关`);
   }
 
   // ---- 谁给出了哪个 fact

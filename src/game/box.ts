@@ -350,6 +350,60 @@ export function makeViews(ctx: Ctx): void {
   input.addZone(zone, 'top', 'overview');
 }
 
+/**
+ * 竖屏构图：每个机位横向要装下的内容半宽（面上的世界单位，以机位 target 为中心）。
+ * 竖屏的横向视角只有横屏的一半多，近观会把铜闩、蛇睛、闲桩、曲柄方孔裁到屏外，钥孔压在物品栏底下。
+ */
+const FIT_HALF: Record<string, number> = {
+  front: 2.1,
+  back: 2.1,
+  left: 1.6,
+  right: 1.6,
+  top: 2.1,
+  gears: 1.5, // 闲桩上的中轮到 -1.4，曲柄绕主动轮；右边从动轮、「复」钮到 1.3
+  shell: 1.2, // 西片入口到右侧蛇睛
+  lock: 1.3,
+  keyhole: 0.5,
+  rings: 1.4,
+  frontNiche: 0.7,
+  leftNiche: 0.65,
+  rightNiche: 0.6,
+  backNiche: 0.7,
+};
+const fitBase = new Map<string, { target: THREE.Vector3; dist: number }>();
+
+/**
+ * 按眼下的屏幕给第一关的面机位、近观重新算距离：横向装得下内容，并让开右侧物品栏那一列。
+ * 宽屏（宽高比 ≥ 1.2，桌面、横持手机）一点不动，和截图基准一致。开局和每次窗口变化时调。
+ */
+export function fitL1Views(ctx: Ctx): void {
+  const { rig, stage } = ctx;
+  const w = window.innerWidth;
+  const cam = stage.camera;
+  const tH = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect;
+  // 物品格宽 + 右边距 + 一点余量（style.css：.inv 的 right 与 --slot）
+  const reserve = (w <= 720 ? 58 : 74) + 18 + 8;
+  const left = 8;
+  const usable = (w - reserve - left) / w;
+  for (const [id, half] of Object.entries(FIT_HALF)) {
+    const v = rig.views.get(id);
+    if (!v) continue;
+    if (!fitBase.has(id)) fitBase.set(id, { target: v.target.clone(), dist: v.dist });
+    const b = fitBase.get(id)!;
+    const need = half / (tH * usable);
+    if (cam.aspect >= 1.2 || need <= b.dist) {
+      v.target.copy(b.target);
+      v.dist = b.dist;
+    } else {
+      v.dist = need;
+      // 内容挪到物品栏左边那块空处的正中：target 沿镜头右方挪过去，画面就往左让
+      const shift = ((reserve - left) / w) * need * tH;
+      v.target.copy(b.target).add(new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)).multiplyScalar(shift));
+    }
+    rig.refit(v);
+  }
+}
+
 /** 面局部坐标 → 世界坐标 */
 export function faceWorld(ctx: Ctx, face: FaceId, x: number, y: number, z = 0): THREE.Vector3 {
   ctx.box.updateWorldMatrix(true, true);

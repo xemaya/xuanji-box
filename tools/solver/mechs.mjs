@@ -14,7 +14,7 @@
  *   permutation 几块可以两两互换位置的板，换到满足一条规则为止（第二关洛书）
  * 新的结构类型就起一个新名字，在表尾追加一行（各关 session 都可以加）。
  */
-import { fits, KEY_TARGET, LOCK_RINGS, PEGS, RING_START, solveTrain, TILES, trace } from '../../src/game/puzzles/logic.ts';
+import { fits, GEAR_START, KEY_TARGET, LOCK_RINGS, PEGS, RING_START, solveTrain, TILES, trace } from '../../src/game/puzzles/logic.ts';
 import { wheels } from './mech.mjs';
 
 // ------------------------------------------------------------------ 第一关
@@ -32,7 +32,7 @@ const PEG_IDS = Object.keys(PEGS);
 const gears = {
   name: 'l1.gears',
   family: 'placement',
-  start: { L: 'B', M: 'E', S: null }, // right.ts：state.get('gears', { L: 'B', M: 'E', S: null })
+  start: { ...GEAR_START },
   key: (s) => `${s.L}${s.M}${s.S}`,
   decode: (k) => ({ L: k[0], M: k[1], S: k.slice(2) === 'null' ? null : k[2] }),
   moves: (s) => {
@@ -44,6 +44,9 @@ const gears = {
         out.push([`${g}→${p}`, { ...s, [g]: p }]);
       }
     }
+    // 铜板右下角的「复」钮：三枚轮子退回开局，小齿轮落回手里（right.ts）。没有它，轮系有 3 个死局。
+    // 只做「取下小齿轮」也能消掉死局，但乱拨碰对会升到 17.5%（过了 deduce 的 15% 线），复原是 7.8%
+    if (s.L !== GEAR_START.L || s.M !== GEAR_START.M || s.S !== null) out.push(['复', { ...GEAR_START }]);
     return out;
   },
   goal: (s) => solveTrain(s).reaches,

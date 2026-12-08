@@ -4,7 +4,7 @@ import { Input } from './engine/interact';
 import { Rig } from './engine/rig';
 import { Stage } from './engine/stage';
 import { tween } from './engine/tween';
-import { buildBody, makeFaces, makeViews, Seals } from './game/box';
+import { buildBody, fitL1Views, makeFaces, makeViews, Seals } from './game/box';
 import { State, type Ctx, type FaceId } from './game/ctx';
 import { Inventory } from './game/inventory';
 import { fontsReady, LensLayer, loadTextures, makeMats } from './game/mats';
@@ -16,6 +16,7 @@ import { buildTop } from './game/puzzles/top';
 import { buildLevel2, hints2 } from './game/level2/level2';
 import { buildLevel3, hints3 } from './game/level3/level3';
 import { ITEMS } from './game/items';
+import { GEAR_START, trainSolvable, type PegId } from './game/puzzles/logic';
 import { buildRoom } from './game/room';
 import { installDev } from './dev';
 import { Hud } from './ui/hud';
@@ -32,13 +33,20 @@ function hints(ctx: Ctx): string[] {
   if (!s.has('seal_left'))
     return ['师父信里说"当以镜照之"。举起透光镜（右下角镜钮），再把那封信取出来重读一遍。', '信里有四个字在镜下会发亮：斗、转、星、移。', '绕到匣子左侧（青龙面），把四字转轮锁拨成「斗转星移」。'];
   if (!s.has('got_crank') || !s.has('got_gear')) return ['青龙门开了，龛里有两样东西。单击圆龛凑近，把它们都取走。'];
-  if (!s.has('seal_right'))
+  if (!s.has('seal_right')) {
+    // 提示写的是从开局走的路；轮子已经挪乱了，就先请玩家按「复」钮回到开局
+    const g = s.get<Record<'L' | 'M' | 'S', PegId | null>>('gears', GEAR_START);
+    const fresh = g.L === GEAR_START.L && g.M === GEAR_START.M && g.S === null;
+    const reset = trainSolvable(g)
+      ? '（轮子挪乱了，随时可以按铜板右下角的「复」钮，让它们回到开局的位置。）'
+      : '眼下三枚轮子互相顶死了。先按铜板右下角的「复」钮：大轮、中轮退回原位，小齿轮落回手里。';
     return [
-      '右侧（白虎面）是一组轮系：左下是曲柄轴，右边那枚大轮连着白虎门。力要一齿一齿地传过去。',
-      '眼下大轮和中轮摆成了一条走不通的岔路。先把中轮拖到左上角的闲桩上，腾出地方。',
-      '大轮拖到主动轮右上方的桩；中轮拖到右边从动轮左上方的桩；小齿轮（先在物品栏选中）补在两者之间靠下的那根桩。',
+      '右侧（白虎面）是一组轮系：左下是带方孔的主动轮，右边那枚连着白虎门的是从动轮。力要一齿一齿地传过去。',
+      fresh ? '眼下大轮（最大那枚）和中轮摆成了一条走不通的岔路。先把中轮拖到左上角的闲桩上，腾出地方。' : `${reset}开局时大轮（最大那枚）和中轮摆成一条走不通的岔路：先把中轮拖到左上角的闲桩上，腾出地方。`,
+      `${fresh ? '' : '从开局起：'}大轮拖到主动轮右上方的桩；中轮拖到右边从动轮左上方的桩；小齿轮（先在物品栏选中）补在两者之间靠下的那根桩。`,
       '轮系接通后，在物品栏选中曲柄，点左下的方孔装上，再拖着柄绕圈摇。',
     ];
+  }
   if (!s.has('got_key') || !s.has('got_jadeA')) return ['白虎龛里有一把钥匙和半块玉，都取走。'];
   if (!s.has('seal_back'))
     return ['背面（玄武面）还没动过。点按龟甲，每点一下转一格。', '让金色的蛇纹从左边的玄武门一路接到右边的蛇睛。接通的甲片会亮起来。', '一种走法：从西片进，经西北、东北，折回中片，再走西南、东南，由东片出。'];
@@ -67,6 +75,11 @@ async function boot(): Promise<void> {
   const hud = new Hud();
   const state = new State();
   const hasSave = state.load();
+  // ?mute：开局就静音（自动化验收反复刷新页面时不出声）
+  if (new URLSearchParams(location.search).has('mute')) {
+    sfx.setMuted(true);
+    hud.setMuted(true);
+  }
   // 物品表里已经没有的物品（改版删掉的）不进物品栏，免得读档崩
   state.items = state.items.filter((id) => id in ITEMS);
 
@@ -105,6 +118,9 @@ async function boot(): Promise<void> {
   buildLevel3(ctx, room);
   if (ctx.seals.count() === 4) ctx.seals.onAll?.(true);
   ctx.restoring = false;
+  // 第一关的机位按屏幕宽窄重新构图（竖屏手机）；stage 自己的 resize 先跑，相机视角已是新的
+  fitL1Views(ctx);
+  window.addEventListener('resize', () => fitL1Views(ctx));
 
   // ---- 界面接线 ----
   rig.onChange.push((v) => {

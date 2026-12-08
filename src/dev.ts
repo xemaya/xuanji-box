@@ -164,6 +164,10 @@ export function installDev(ctx: Ctx, run: (sec: number) => Promise<void>) {
   /**
    * 美术基准截图：把眼下这一帧缩成 1024 宽的 webp，存到 docs/art/shots/<set>/<name>.webp（只在 npm run dev 下有效）。
    * 截之前先 resize 到 1024×768（横）或 375×812（竖），免得构图和基准对不上。
+   *
+   * 只截得到 canvas：3D 画面，加上页面上别的可见 canvas（寻星盘这类）按原位叠上去。
+   * HTML 叠层——窥管圆窗、准星、读数牌、字幕、物品栏——都不在图里。
+   * 读数、准星长在 HUD 上的机关（第二关正极、量星），验收第 2、5 道要用浏览器整页截图（docs/ACCEPTANCE.md）。
    */
   const shot = async (set: string, name: string) => {
     await run(0.1);
@@ -173,7 +177,19 @@ export function installDev(ctx: Ctx, run: (sec: number) => Promise<void>) {
     const off = document.createElement('canvas');
     off.width = W;
     off.height = H;
-    off.getContext('2d')!.drawImage(cv, 0, 0, W, H);
+    const g = off.getContext('2d')!;
+    g.drawImage(cv, 0, 0, W, H);
+    const box = cv.getBoundingClientRect();
+    const k = W / box.width;
+    for (const c of document.querySelectorAll<HTMLCanvasElement>('canvas')) {
+      if (c === cv || !c.width || !c.height) continue;
+      const r = c.getBoundingClientRect();
+      const st = getComputedStyle(c);
+      if (!r.width || !r.height || st.visibility === 'hidden' || st.display === 'none' || c.closest('.hidden')) continue;
+      g.globalAlpha = +st.opacity || 1;
+      g.drawImage(c, (r.left - box.left) * k, (r.top - box.top) * k, r.width * k, r.height * k);
+    }
+    g.globalAlpha = 1;
     const blob = await new Promise<Blob | null>((r) => off.toBlob(r, 'image/webp', 0.9));
     if (!blob) return '截图失败';
     const res = await fetch(`/__shot?set=${encodeURIComponent(set)}&name=${encodeURIComponent(name)}`, { method: 'POST', body: blob });

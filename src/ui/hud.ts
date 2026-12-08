@@ -38,6 +38,8 @@ export class Hud {
   onItem: ((id: string) => void) | null = null;
   onMute: ((m: boolean) => void) | null = null;
   onRestart: (() => void) | null = null;
+  /** 只改按钮的样子（?mute 开局静音时用），不触发 onMute */
+  setMuted: (m: boolean) => void = () => {};
   onExamineClose: (() => void) | null = null;
 
   constructor() {
@@ -60,10 +62,14 @@ export class Hud {
       mute.classList.toggle('off', muted);
       this.onMute?.(muted);
     };
+    this.setMuted = (m: boolean) => {
+      muted = m;
+      mute.classList.toggle('off', m);
+    };
     const restart = el('button', 'btn round', '↺');
     restart.title = '重新开始';
     restart.onclick = () => {
-      if (confirm('清除进度，从头再来？')) this.onRestart?.();
+      if (confirm('清除全部进度，从头再来？')) this.onRestart?.();
     };
     tools.append(hint, mute, restart);
     this.inv = el('div', 'inv');
@@ -107,7 +113,10 @@ export class Hud {
         menu.append(c);
       }
       const n = el('button', 'title-btn', hasSave ? '重 新 开 匣' : '启 匣');
-      n.onclick = () => go('new');
+      // 有存档时「重新开匣」会清掉所有关的进度：和右上角的重开钮一样先问一句
+      n.onclick = () => {
+        if (!hasSave || confirm('清除全部进度，从头再来？')) go('new');
+      };
       menu.append(n);
     });
   }
@@ -288,7 +297,10 @@ export class Hud {
     if (document.querySelector('.again')) return;
     const bar = el('div', 'again');
     const b = el('button', 'btn', '↺ 再启一匣');
-    b.onclick = () => this.onRestart?.();
+    // 就挨着「下一关」：误点一下会清空所有关的进度，先问一句
+    b.onclick = () => {
+      if (confirm('清除全部进度，从头再来？')) this.onRestart?.();
+    };
     bar.append(b);
     if (next) {
       const n = el('button', 'btn next', next.label);
