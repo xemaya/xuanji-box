@@ -60,11 +60,11 @@ body {
 
 .chrome.dim .inv,
 .chrome.dim .back,
-.chrome.dim .tools,
-.chrome.dim .lens-btn {
+.chrome.dim .tools {
   opacity: 0.25;
   pointer-events: none;
 }
+/* 察看时镜钮照样能按：拿到眼前的东西也要能举镜照（第二关：镜照璇玑） */
 
 .hidden {
   display: none !important;
@@ -810,16 +810,136 @@ body.lens-on .paper .hid {
   position: absolute;
   left: 18px;
   bottom: 18px;
-  width: min(250px, 31vmin);
-  height: min(250px, 31vmin);
+  width: min(300px, 38vmin);
+  height: min(300px, 38vmin);
   pointer-events: none;
   border-radius: 50%;
+}
+
+/* 第二关「星盘」：小盘展开到圆窗正中 */
+.finder.big {
+  left: 50%;
+  top: 50%;
+  bottom: auto;
+  width: 84vmin;
+  height: 84vmin;
+  transform: translate(-50%, -50%);
+  z-index: 2;
 }
 
 /* 寻星盘可以点：点哪儿，窥管转到哪儿 */
 .sight.on .finder {
   pointer-events: auto;
   cursor: pointer;
+}
+
+/* 第二关窥管里的机钮：转仪、定极、定始、两枚刻度轮、记（右侧一列，镜钮上面） */
+.l2-bar {
+  position: absolute;
+  right: 20px;
+  bottom: 104px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.sight.on .l2-bar {
+  pointer-events: auto;
+}
+
+/* 窥管外不只是看不见，读屏和页面文字里也不该有这几枚机钮 */
+.sight:not(.on) .l2-bar,
+.sight:not(.on) .l2-read {
+  visibility: hidden;
+}
+
+.l2-bar button {
+  font: inherit;
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  padding: 8px 10px 8px 14px;
+  color: #f0cf88;
+  background: rgba(20, 14, 8, 0.82);
+  border: 1px solid rgba(214, 170, 92, 0.55);
+  border-radius: 3px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.l2-bar button:hover {
+  border-color: rgba(240, 207, 136, 0.9);
+  box-shadow: 0 0 14px rgba(255, 190, 90, 0.2);
+}
+
+.l2-bar button:active {
+  transform: translateY(1px);
+}
+
+.l2-dial {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.l2-dial b {
+  font-weight: normal;
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  color: rgba(240, 207, 136, 0.75);
+}
+
+.l2-dial button {
+  width: 38px;
+  padding: 6px 0;
+  letter-spacing: 0;
+  text-align: center;
+}
+
+/* 读数：刻度轮的现值 */
+.l2-read {
+  position: absolute;
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  font-size: 16px;
+  letter-spacing: 0.25em;
+  color: #f0cf88;
+  background: rgba(20, 14, 8, 0.7);
+  border: 1px solid rgba(214, 170, 92, 0.4);
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .l2-bar {
+    right: 12px;
+    bottom: 96px;
+    gap: 8px;
+  }
+  /* 手指点得中：竖屏手机上不小于四十来像素 */
+  .l2-bar button {
+    font-size: 13px;
+    min-height: 42px;
+    padding: 6px 8px 6px 11px;
+  }
+  .l2-dial button {
+    width: 44px;
+  }
+  /* 竖屏：靠左贴底，让开右下角的镜钮（居中时长读数压在镜钮底下） */
+  .l2-read {
+    top: auto;
+    bottom: 26px;
+    left: 12px;
+    transform: none;
+    padding: 6px 10px;
+    font-size: 12px;
+    letter-spacing: 0.12em;
+  }
 }
 
 /* 竖屏：圆窗下面是字幕和镜钮的地方，寻星盘挪到圆窗上面的空处 */

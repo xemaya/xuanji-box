@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
+import { jadeL2 } from './level2/tex2';
 
 export interface ItemDef {
   id: string;
@@ -11,7 +12,7 @@ export interface ItemDef {
   build(m: Mats): THREE.Object3D;
 }
 
-function paperSheet(m: Mats): THREE.Object3D {
+function paperSheet(m: Mats, lines = true): THREE.Object3D {
   const g = new THREE.Group();
   const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.9, 8, 1), m.paper);
   // 一点纸的弧度
@@ -19,13 +20,43 @@ function paperSheet(m: Mats): THREE.Object3D {
   for (let i = 0; i < pos.count; i++) pos.setZ(i, Math.sin((pos.getX(i) / 0.62 + 0.5) * Math.PI) * 0.03);
   sheet.geometry.computeVertexNormals();
   g.add(sheet);
-  const lines = new THREE.MeshBasicMaterial({ color: 0x2a1c12, transparent: true, opacity: 0.75 });
-  for (let i = 0; i < 6; i++) {
-    const l = new THREE.Mesh(new THREE.PlaneGeometry(0.012, 0.5 + ((i * 37) % 20) / 100), lines);
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0x2a1c12, transparent: true, opacity: 0.75 });
+  for (let i = 0; i < (lines ? 6 : 0); i++) {
+    const l = new THREE.Mesh(new THREE.PlaneGeometry(0.012, 0.5 + ((i * 37) % 20) / 100), lineMat);
     l.position.set(0.22 - i * 0.088, 0.1 - ((i * 13) % 10) / 100, 0.035);
     g.add(l);
   }
   return shadowed(g);
+}
+
+/** 写了字的纸：竖排、自右向左，淡朱界栏。抽屉里一眼看得出是一页簿子，不是一张白纸 */
+function textSheet(m: Mats, body: string): THREE.Object3D {
+  const g = paperSheet(m, false);
+  const c = document.createElement('canvas');
+  c.width = 620;
+  c.height = 900;
+  const x = c.getContext('2d')!;
+  const cols = body.split('\n').map((l) => [...l.replace(/[，。「」、；：]/g, '')]);
+  const colW = 62;
+  const x0 = c.width - 70;
+  x.strokeStyle = 'rgba(150,52,32,0.55)';
+  x.lineWidth = 2;
+  x.strokeRect(36, 50, c.width - 72, c.height - 100);
+  for (let i = 1; i < cols.length; i++) {
+    x.beginPath();
+    x.moveTo(x0 + colW / 2 - i * colW, 50);
+    x.lineTo(x0 + colW / 2 - i * colW, c.height - 50);
+    x.stroke();
+  }
+  x.fillStyle = 'rgba(34,22,14,0.9)';
+  x.font = `44px ${FONT_SEAL}`;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  cols.forEach((col, i) => col.forEach((ch, k) => x.fillText(ch, x0 - i * colW, 92 + k * 58)));
+  const sheet = g.children[0] as THREE.Mesh;
+  const ink = new THREE.Mesh(sheet.geometry, new THREE.MeshStandardMaterial({ map: canvasTex(c), transparent: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false }));
+  g.add(ink);
+  return g;
 }
 
 /** 星钥：齿高可调。teeth 组挂在 userData 上给察看层和钥孔用 */
@@ -323,37 +354,120 @@ export function buildEwer(m: Mats): THREE.Object3D {
 }
 
 /** 玉衡：八棱青玉管，两端包金；一侧的棱面上刻着字（要转过来才看得见） */
-export const YUHENG_TEXT = '冬至子时角南一星';
+/** 玉衡管身的刻字（不加标点，九字一行）。读给人听时用 YUHENG_READ */
+export const YUHENG_TEXT = '昏斗杓在子是夜夜半';
+export const YUHENG_READ = '昏，斗杓在子；是夜夜半';
 export function buildYuheng(m: Mats): THREE.Object3D {
   const g = new THREE.Group();
   const L = 1.7;
-  const R = 0.1;
-  const mat = m.jadeTube;
+  const R = 0.125;
+  // 奖励物要全场细节最高（ART）：谷纹青玉、两端錾花包金箍、目端联珠金盏
+  const mat = jadeL2(m.jadeTube, [1, 3]);
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(R, R, L, 8, 1, true), mat);
   barrel.rotation.z = Math.PI / 2;
   barrel.rotation.x = Math.PI / 8; // 让一个棱面正对 ±Z
   g.add(barrel);
+  // 包金：旧金色、哑一点（亮金在端详灯下会泛成两团光）
+  // 包金带一层旧：借铜贴图的麻点与锈当底，金色压在上面，不是一块干净的 CG 黄金（G3 美术复审）
+  const gilt = m.gold.clone();
+  gilt.map = m.bronze.map;
+  gilt.bumpMap = m.bronze.map;
+  gilt.bumpScale = 1.2;
+  gilt.color = new THREE.Color(2.3, 1.85, 1.15);
+  gilt.roughness = 0.38;
   for (const s of [-1, 1]) {
-    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.14, R * 1.14, 0.12, 8, 1, true), m.gold);
-    ferrule.rotation.z = Math.PI / 2;
-    ferrule.rotation.x = Math.PI / 8;
-    ferrule.position.x = s * (L / 2 - 0.06);
+    // 箍：两道凸棱夹一圈联珠
+    const ferrule = lathe(
+      [
+        [R * 1.04, 0],
+        [R * 1.17, 0.008],
+        [R * 1.19, 0.022],
+        [R * 1.1, 0.03],
+        [R * 1.1, 0.1],
+        [R * 1.19, 0.108],
+        [R * 1.17, 0.122],
+        [R * 1.04, 0.13],
+      ],
+      gilt,
+      40,
+    );
+    // lathe 的轴是 +Z：转到 ±X
+    ferrule.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2;
+    ferrule.position.x = s * (L / 2 - 0.135);
     g.add(ferrule);
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2;
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), gilt);
+      bead.position.set(s * (L / 2 - 0.07), Math.cos(a) * R * 1.12, Math.sin(a) * R * 1.12);
+      g.add(bead);
+    }
+    // 管口一道细金线压住玉
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(R * 1.02, 0.008, 6, 32), gilt);
+    lip.rotation.y = Math.PI / 2;
+    lip.position.x = s * (L / 2 - 0.15);
+    g.add(lip);
   }
   const cup = lathe(
     [
       [0.07, 0],
-      [0.17, 0.045],
-      [0.19, 0.08],
-      [0.165, 0.08],
+      [0.115, 0.012],
+      [0.12, 0.026],
+      [0.17, 0.05],
+      [0.19, 0.075],
+      [0.2, 0.088],
+      [0.185, 0.096],
+      [0.165, 0.086],
       [0.08, 0.035],
     ],
-    m.gold,
-    28,
+    gilt,
+    36,
   );
   cup.rotation.y = -Math.PI / 2;
   cup.position.x = -L / 2;
   g.add(cup);
+  const tail = lathe(
+    [
+      [0.06, 0],
+      [0.125, 0.01],
+      [0.13, 0.03],
+      [0.11, 0.045],
+      [0.06, 0.05],
+    ],
+    gilt,
+    36,
+  );
+  tail.rotation.y = Math.PI / 2;
+  tail.position.x = L / 2;
+  g.add(tail);
+  // 正面（+Z）棱面：一行错金星度刻，五度一长划——像量过天的尺
+  {
+    const tc = document.createElement('canvas');
+    tc.width = 1024;
+    tc.height = 64;
+    const tx = tc.getContext('2d')!;
+    tx.strokeStyle = '#fff';
+    for (let i = 0; i <= 60; i++) {
+      const x = 40 + (i * (tc.width - 80)) / 60;
+      const long = i % 5 === 0;
+      tx.lineWidth = long ? 4 : 2.5;
+      tx.beginPath();
+      tx.moveTo(x, 6);
+      tx.lineTo(x, long ? 46 : 26);
+      tx.stroke();
+    }
+    tx.lineWidth = 2;
+    tx.beginPath();
+    tx.moveTo(40, 6);
+    tx.lineTo(tc.width - 40, 6);
+    tx.stroke();
+    const fw = 2 * R * Math.sin(Math.PI / 8);
+    const ticks = new THREE.Mesh(
+      new THREE.PlaneGeometry(L - 0.42, fw * 0.7),
+      new THREE.MeshStandardMaterial({ map: canvasTex(tc), color: 0xe9c070, metalness: 0.8, roughness: 0.35, transparent: true, depthWrite: false }),
+    );
+    ticks.position.z = R * Math.cos(Math.PI / 8) + 0.002;
+    g.add(ticks);
+  }
   // 刻字：贴在背面（-Z）那个棱面上
   const c = document.createElement('canvas');
   c.width = 1024;
@@ -593,16 +707,16 @@ export const ITEMS: Record<string, ItemDef> = {
       title: '观星簿 · 残页',
       // 八行：竖持手机上正好一页放得下，不用横向拖
       body: `此仪不观今夜，观所定之时之天。
-先正其极：衡与轴并，望北辰居中。
-次定其时：节气、时辰，
-各归金针之下，两环自合。
-而后游衡：斗杓东指，
-循柄而下，先大角，后角宿。
-所寻之星，诸图不载，唯镜中可见。
-何时何处，已刻于衡身。`,
+先正其极：北辰何在，问诸璇玑。
+极在其不动处。
+次定其时。两环既合，镜中有记。
+而后游衡。太史公曰「杓携龙角」，
+宿以角始，星以度志。
+所寻之星，诸图不载，
+唯镜中可见。`,
       sign: '观星者 记',
     },
-    build: paperSheet,
+    build: (m) => textSheet(m, ITEMS.page.note!.body),
   },
   seg2: {
     id: 'seg2',

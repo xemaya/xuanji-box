@@ -26,7 +26,7 @@ const GLYPHS = [
 const GLYPH_OFFSET = [0, 5, 8];
 
 // 透光镜下的星图（顶面局部坐标：x 向右，y 向匣后）
-const DIPPER: { p: [number, number]; name: string }[] = [
+export const DIPPER: { p: [number, number]; name: string }[] = [
   { p: [0.475, 0.399], name: '天枢' },
   { p: [0.659, 0.553], name: '天璇' },
   { p: [0.84, 0.25], name: '天玑' },
@@ -35,7 +35,7 @@ const DIPPER: { p: [number, number]; name: string }[] = [
   { p: [0.86, -0.58], name: '开阳' },
   { p: [0.74, -1.02], name: '摇光' },
 ];
-const DIPPER_LINES: [number, number][] = [
+export const DIPPER_LINES: [number, number][] = [
   [0, 1],
   [1, 2],
   [2, 3],

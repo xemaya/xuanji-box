@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { buildJadeDisc } from '../items';
 import { box, canvasTex, FONT_SEAL, fretCanvas, inlay, lathe, shadowed } from '../mats';
+import { CHEN, LV_SHORT } from './logic';
+import { jadeL2, useL2Tex } from './tex2';
 
 /**
  * 案旁高几上的浑仪。结构照着传世浑仪简化：
  *   水趺（十字底座，带水槽与四根螺柱）→ 四根云龙柱 → 六合仪（地平环 + 子午双环，固定）
- *   → 极轴上套着三辰仪（节气环、时辰环）→ 最里面是四游仪（璇玑）与玉衡（窥管）。
+ *   → 极轴上套着定时两环（外环十二律、内环十二辰，和第一关匣顶中环、外环同一套字）→ 最里面是四游仪（璇玑）与玉衡（窥管）。
  * 本文件只管造型和「把某个量摆到某个值」；谁能动、何时动，在 level2.ts。
  *
  * 局部坐标：+Y 朝上，-Z 是仪器的「北」（北辰的方位）。这个世界里东在 -X、西在 +X（跟着匣子的青龙/白虎走）。
@@ -29,11 +31,13 @@ const ARM_LEN = 2.45;
 /** 金针在极轴架里的方位角（自局部 +Z 起，向 +X 偏） */
 export const POINTER_AT = Math.PI / 6;
 
-export const JIEQI = ['冬至', '小寒', '大寒', '立春', '雨水', '惊蛰', '春分', '清明', '谷雨', '立夏', '小满', '芒种', '夏至', '小暑', '大暑', '立秋', '处暑', '白露', '秋分', '寒露', '霜降', '立冬', '小雪', '大雪'];
-export const SHICHEN = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
 
-/** 平环：躺在 XY 平面里、法线朝 Z 的扁环 */
-function band(rIn: number, rOut: number, thick: number, mat: THREE.Material): THREE.Mesh {
+/**
+ * 平环：躺在 XY 平面里、法线朝 Z 的扁环。
+ * face：两个大面换成环带贴图（l2_band：外沿云纹、中间素地、内沿刻度），UV 按极坐标绕一圈——
+ * G3 美术评审说环面平、哑、像大理石；第一关的铜都有纹、有亮边。
+ */
+function band(rIn: number, rOut: number, thick: number, mat: THREE.Material, face?: THREE.Material): THREE.Mesh {
   const s = new THREE.Shape();
   s.absarc(0, 0, rOut, 0, Math.PI * 2, false);
   const h = new THREE.Path();
@@ -43,7 +47,25 @@ function band(rIn: number, rOut: number, thick: number, mat: THREE.Material): TH
   g.translate(0, 0, -thick / 2);
   const uv = g.attributes.uv;
   for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) / 2.4 + 0.5, uv.getY(k) / 2.4 + 0.5);
-  return shadowed(new THREE.Mesh(g, mat));
+  if (!face) return shadowed(new THREE.Mesh(g, mat));
+  // 大面另做：ExtrudeGeometry 的大面是 earcut 三角化的，三角形跨得很开，极坐标 UV 一插值就把贴图抹成一圈圈「木纹」。
+  // 换成 RingGeometry 的规整网格（接缝处顶点本来就重复），u 绕一圈 n 段（贴图 4:1，每段长约环宽 4 倍），v 从内沿到外沿
+  g.groups = g.groups.filter((gr) => gr.materialIndex === 1);
+  const m = shadowed(new THREE.Mesh(g, [face, mat]));
+  const width = rOut - rIn;
+  const n = Math.max(3, Math.round((Math.PI * (rIn + rOut)) / (4 * width)));
+  const TH = 192;
+  const PH = 2;
+  const cg = new THREE.RingGeometry(rIn, rOut, TH, PH);
+  const cuv = cg.attributes.uv;
+  for (let i = 0; i <= PH; i++) for (let j = 0; j <= TH; j++) cuv.setXY(i * (TH + 1) + j, (j / TH) * n, i / PH);
+  for (const sz of [1, -1]) {
+    const lid = shadowed(new THREE.Mesh(cg, face));
+    lid.position.z = sz * (thick / 2 + 0.012);
+    if (sz < 0) lid.rotation.y = Math.PI;
+    m.add(lid);
+  }
+  return m;
 }
 
 /**
@@ -184,59 +206,59 @@ function scaleTexture(): THREE.CanvasTexture {
   return t;
 }
 
-/** 龙首：朝 +X，头顶平着好托环 */
-function dragonHead(skin: THREE.Material, gold: THREE.Material, at: THREE.Vector3): THREE.Group {
+/** 龙首：朝 +X，头顶平着好托环。角、鬃、须都是扫出来的弯管，不用圆锥拼（G3 美术评审：球拼的头、刺猬似的金刺） */
+function dragonHead(skin: THREE.Material, trim: THREE.Material, eye: THREE.Material, at: THREE.Vector3): THREE.Group {
   const h = new THREE.Group();
   h.position.copy(at);
   const blob = (r: number, sx: number, sy: number, sz: number, x: number, y: number, z: number, mat = skin) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), mat);
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 16), mat);
     m.scale.set(sx, sy, sz);
     m.position.set(x, y, z);
     h.add(m);
     return m;
   };
-  blob(0.17, 1.15, 0.86, 0.95, 0, 0, 0); // 颅
-  blob(0.12, 1.5, 0.72, 0.85, 0.24, -0.03, 0); // 吻
-  blob(0.035, 1, 1, 1, 0.4, 0.025, 0.045); // 鼻
-  blob(0.035, 1, 1, 1, 0.4, 0.025, -0.045);
-  const jaw = blob(0.1, 1.6, 0.36, 0.8, 0.2, -0.13, 0); // 下颌，微张
-  jaw.rotation.z = -0.22;
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const strand = (pts: THREE.Vector3[], r0: number, r1: number, mat: THREE.Material, segs = 24) => {
+    const c = new THREE.CatmullRomCurve3(pts);
+    const m = new THREE.Mesh(sweep(c, segs, 8, (t) => THREE.MathUtils.lerp(r0, r1, t)), mat);
+    h.add(m);
+    return m;
+  };
+  blob(0.17, 1.1, 0.84, 0.95, 0, 0, 0); // 颅
+  blob(0.12, 1.55, 0.66, 0.82, 0.25, -0.02, 0); // 上吻
+  blob(0.07, 1.6, 0.5, 1.2, 0.33, 0.035, 0); // 吻背一道棱
+  // 鼻：两团往上卷的鼻翼
   for (const s of [-1, 1]) {
-    blob(0.036, 1, 1, 1, 0.1, 0.075, s * 0.125, gold); // 目
-    blob(0.05, 1.5, 0.5, 0.7, 0.08, 0.125, s * 0.11); // 眉棱
-    // 角：贴着环底向后伸
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.42, 8), gold);
-    horn.position.set(-0.2, 0.1, s * 0.1);
-    horn.rotation.set(s * -0.25, 0, 1.45);
-    h.add(horn);
-    const tine = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.16, 6), gold);
-    tine.position.set(-0.22, 0.06, s * 0.17);
-    tine.rotation.set(s * -1.0, 0, 1.2);
-    h.add(tine);
-    // 须：从吻边飘出去的一缕
-    const whisker = new THREE.Mesh(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3([new THREE.Vector3(0.36, -0.03, s * 0.08), new THREE.Vector3(0.5, -0.02, s * 0.17), new THREE.Vector3(0.52, -0.14, s * 0.26), new THREE.Vector3(0.42, -0.24, s * 0.3)]),
-        16,
-        0.012,
-        6,
-      ),
-      gold,
-    );
-    h.add(whisker);
+    const nose = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.013, 8, 16, Math.PI * 1.4), trim);
+    nose.position.set(0.41, 0.04, s * 0.045);
+    nose.rotation.set(0, s * 0.4, 0.6);
+    h.add(nose);
+  }
+  // 下颌张开，口里一条卷舌
+  const jaw = blob(0.1, 1.55, 0.34, 0.78, 0.2, -0.15, 0);
+  jaw.rotation.z = -0.38;
+  strand([V(0.12, -0.1, 0), V(0.26, -0.13, 0), V(0.36, -0.08, 0), V(0.38, -0.02, 0)], 0.022, 0.008, trim, 16);
+  for (const s of [-1, 1]) {
+    // 目：金珠、黑瞳，眉棱压在上面
+    blob(0.036, 1, 1, 1, 0.1, 0.07, s * 0.125, trim);
+    blob(0.017, 1, 1, 0.5, 0.125, 0.075, s * 0.152, eye);
+    blob(0.055, 1.6, 0.48, 0.72, 0.08, 0.125, s * 0.11);
+    // 角：从眉后起，贴着环底往后弯，梢上翘；中段分一叉
+    strand([V(-0.06, 0.12, s * 0.08), V(-0.24, 0.17, s * 0.12), V(-0.44, 0.15, s * 0.16), V(-0.58, 0.22, s * 0.2)], 0.034, 0.006, trim);
+    strand([V(-0.3, 0.16, s * 0.13), V(-0.36, 0.24, s * 0.17), V(-0.42, 0.27, s * 0.21)], 0.016, 0.004, trim, 12);
+    // 须：从吻边飘出去，卷一圈
+    strand([V(0.36, -0.03, s * 0.08), V(0.5, -0.02, s * 0.18), V(0.54, -0.14, s * 0.27), V(0.46, -0.24, s * 0.3), V(0.4, -0.18, s * 0.33)], 0.012, 0.004, trim, 28);
     // 牙
-    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.06, 6), gold);
-    fang.position.set(0.33, -0.085, s * 0.06);
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.07, 6), trim);
+    fang.position.set(0.33, -0.08, s * 0.06);
     fang.rotation.z = Math.PI;
     h.add(fang);
-  }
-  // 鬃：脑后一排
-  for (let k = 0; k < 4; k++) {
-    const mane = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 4), gold);
-    mane.scale.set(1, 1, 0.3);
-    mane.position.set(-0.16 - k * 0.035, -0.02 - k * 0.075, 0);
-    mane.rotation.z = 1.9 + k * 0.12;
-    h.add(mane);
+    // 腮后的鬃：几缕往后飘的火焰形
+    for (let k = 0; k < 4; k++) {
+      const y0 = 0.04 - k * 0.07;
+      const z0 = s * (0.13 + 0.01 * k);
+      strand([V(-0.1, y0, z0), V(-0.26, y0 - 0.02, z0 + s * 0.05), V(-0.4, y0 + 0.03, z0 + s * 0.04), V(-0.5 - 0.03 * k, y0 - 0.04, z0 + s * 0.08)], 0.03, 0.004, skin, 20);
+    }
   }
   return shadowed(h);
 }
@@ -266,8 +288,12 @@ export interface Armillary {
   /** 四根螺柱的高度（0..6）→ 螺柱、浮标、水面、整体的歪斜 */
   /** rot：四个旋钮此刻的转角（拧到一半时带着余量）；不给就按格数摆 */
   setLevel(h: number[], wet: number, rot?: number[]): void;
-  /** 罩住节气环、时辰环的一圈（当「凑近定时」的点击区） */
+  /** 罩住两环的一圈（当「凑近定时」的点击区） */
   timeZone: THREE.Mesh;
+  /** 跨在两环上的金针框（点它推合两环） */
+  pointer: THREE.Group;
+  /** 推合之后的刻缝与镜下合符 */
+  seam: THREE.Group;
   /** 极轴出地的角度（弧度） */
   setPolar(phi: number): void;
   setDate(angle: number): void;
@@ -292,6 +318,11 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const mats = { ...ctx.mats, bronze, gold };
   /** 时辰环：鎏金，和外面那道青铜的节气环一眼分得开 */
   const gilt = new THREE.MeshStandardMaterial({ map: bronze.map, color: new THREE.Color(1.5, 1.12, 0.52), metalness: 1, roughness: 0.46 });
+  // 环面：AI 环带贴图（兼作凹凸），贴图没到之前就是原来的铜
+  const ringFace = bronze.clone();
+  useL2Tex(ringFace, 'l2_band', { bump: 0.5 });
+  const ringFaceGilt = gilt.clone();
+  useL2Tex(ringFaceGilt, 'l2_band', { bump: 0.5 });
   const root = new THREE.Group();
   root.position.copy(ARM_POS);
   root.rotation.y = northYaw;
@@ -299,7 +330,12 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
 
   // ---------- 高几 ----------
   const TABLE = 6.6;
-  const slab = box(TABLE, 0.3, TABLE, mats.woodDark, 0.04);
+  // 案面：清漆反的是冷的月光，红木会泛紫（G3 美术评审）。漆薄一点、底色偏红褐，回到第一关那种深红木
+  const topMat = (mats.woodDark as THREE.MeshPhysicalMaterial).clone();
+  topMat.color = new THREE.Color(0.6, 0.41, 0.29);
+  topMat.clearcoat = 0.22;
+  topMat.clearcoatRoughness = 0.5;
+  const slab = box(TABLE, 0.3, TABLE, topMat, 0.04);
   slab.position.y = -0.15;
   root.add(slab);
   for (const sx of [-1, 1])
@@ -362,9 +398,15 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const base = new THREE.Group();
   root.add(base);
   const BH = 0.34;
-  const beamNS = box(0.9, BH, 5.4, mats.bronze, 0.04);
+  // 十字臂面上铸云水纹（AI 贴图 l2_shuifu：水趺，取「水」）
+  const waveNS = mats.bronze.clone();
+  const waveEW = mats.bronze.clone();
+  // AI 图在 art/process.py 里套过暖铜色阶（原图偏青灰）
+  useL2Tex(waveNS, 'l2_shuifu', { repeat: [0.5, 3], bump: 2.2 });
+  useL2Tex(waveEW, 'l2_shuifu', { repeat: [3, 0.5], bump: 2.2 });
+  const beamNS = box(0.9, BH, 5.4, waveNS, 0.04);
   beamNS.position.y = BH / 2;
-  const beamEW = box(5.4, BH, 0.9, mats.bronze, 0.04);
+  const beamEW = box(5.4, BH, 0.9, waveEW, 0.04);
   beamEW.position.y = BH / 2;
   base.add(beamNS, beamEW);
   const boss = lathe(
@@ -549,7 +591,16 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   dragonMat.map.needsUpdate = true;
   dragonMat.bumpMap = scaleTexture();
   dragonMat.bumpScale = 1.6;
-  dragonMat.roughness = 0.46;
+  dragonMat.roughness = 0.55;
+  // 全金属 + 细鳞凹凸会把冷的环境光反成一身锡灰；降一点金属度、压暖底色，龙才是铜的
+  dragonMat.metalness = 0.75;
+  dragonMat.color.setRGB(1.35, 0.95, 0.55);
+  // AI 贴图 l2_dragon（铜鳞，颜色 + 凹凸同一张）；没到之前用程序化的鳞
+  useL2Tex(dragonMat, 'l2_dragon', { repeat: [2, 12], bump: 0.5 });
+  // 鳍、爪、角、须：旧金色，不是亮金——满身亮金刺像刺猬
+  const finMat = mats.gold.clone();
+  finMat.color.multiplyScalar(0.62);
+  finMat.roughness = 0.5;
   const RING_Y = CY - BH - 0.05; // 地平环的底面
   const UP = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < 4; i++) {
@@ -572,7 +623,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     const P = new THREE.Vector3();
     const T = new THREE.Vector3();
     const O = new THREE.Vector3();
-    const FINS = 34;
+    const FINS = 24;
     for (let k = 0; k < FINS; k++) {
       const t = 0.06 + (k / (FINS - 1)) * 0.86;
       curve.getPointAt(t, P);
@@ -582,7 +633,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
       const out = O.clone();
       O.addScaledVector(T, -0.55).normalize();
       const size = 0.55 + 0.45 * Math.sin(Math.PI * (k / (FINS - 1)));
-      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.12, 4), mats.gold);
+      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.1, 4), finMat);
       fin.quaternion.setFromUnitVectors(UP, O);
       // 鳍面顺着身子：把鳍的扁面转到与切线共面
       const tl = T.clone().applyQuaternion(fin.quaternion.clone().invert());
@@ -612,13 +663,13 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
         const back = c === 3;
         const dir = back ? new THREE.Vector3(-0.5, -0.8, 0) : new THREE.Vector3(0.75, -0.6, (c - 1) * 0.5);
         dir.normalize();
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.1, 6), mats.gold);
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.1, 6), finMat);
         claw.quaternion.setFromUnitVectors(UP, dir);
         claw.position.copy(wrist).addScaledVector(dir, 0.085);
         g.add(claw);
       }
     }
-    g.add(dragonHead(dragonMat, mats.gold, new THREE.Vector3(2.2, RING_Y - 0.17, 0)));
+    g.add(dragonHead(dragonMat, finMat, mats.bronzeDark, new THREE.Vector3(2.2, RING_Y - 0.17, 0)));
     // 尾梢压着一朵云
     const cloud = lathe(
       [
@@ -643,7 +694,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const sphere = new THREE.Group();
   sphere.position.y = CY - BH;
   tiltG.add(sphere);
-  const horizon = band(2.08, 2.44, 0.1, mats.bronze);
+  const horizon = band(2.08, 2.44, 0.1, mats.bronze, ringFace);
   horizon.rotation.x = Math.PI / 2;
   sphere.add(horizon);
   // 地平环上的十二支
@@ -653,7 +704,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   hz.position.y = 0.068;
   sphere.add(hz);
   for (const sx of [-1, 1]) {
-    const m = band(2.14, R_MERID + 0.02, 0.055, mats.bronze);
+    const m = band(2.14, R_MERID + 0.02, 0.055, mats.bronze, ringFace);
     m.rotation.y = Math.PI / 2;
     m.position.x = sx * 0.075;
     sphere.add(m);
@@ -678,56 +729,42 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   }
 
   const S = 2.1;
-  const lensDecal = (c: HTMLCanvasElement, y: number, parent: THREE.Object3D) => {
-    const m = flatDecal(c, S, ctx.lens.glowMat(canvasTex(c), 0x8fe9ff, 2.0));
-    m.position.y = y;
-    parent.add(m);
-    ctx.lens.add(m);
-  };
 
-  // 节气环：赤道面里一道宽环，外带一道斜出的黄道环和一道二分环
+  // 律环（外）：赤道面里一道宽环，带一道二分环。
+  // 旧版的黄道环删了：它从「冬至」那半圈斜过去，是指路（H15）
   const dateRing = new THREE.Group();
   axisG.add(dateRing);
-  const dBand = band(1.78, 2.0, 0.07, mats.bronze);
+  const dBand = band(1.78, 2.0, 0.07, mats.bronze, ringFace);
   dBand.rotation.x = Math.PI / 2;
   dateRing.add(dBand);
-  // 黄道环：冬至点在赤道以南。这一头压在环面底下，正对着两环看时，「冬至」前后的字不会被它盖住；
-  // 收细一点，另外半圈压着字的地方也还读得出
-  const ecl = band(1.85, 1.93, 0.04, mats.bronzeDark);
-  ecl.rotation.x = Math.PI / 2 + 0.41;
-  dateRing.add(ecl);
-  // 二分环：过两极与春分、秋分，正好在黄道与赤道相交的地方把三道环铆在一起。
-  // （不用二至环：它从「冬至」那一格正上方跨过去，对好的时候恰恰挡住金针框）
+  // 二分环：过两极，把环撑住
   const colure = band(1.83, 1.95, 0.045, mats.bronzeDark);
   dateRing.add(colure);
-  const dC = ringCanvas(S, 1.89, [], 10, { ticks: [24, 1.81, 1.97] });
+  const dC = ringCanvas(S, 1.89, [], 10, { ticks: [12, 1.81, 1.97] });
   const dTicks = flatDecal(dC, S, goldInlay(dC));
   dTicks.position.y = 0.05;
   dateRing.add(dTicks);
-  const jq = ringCanvas(S, 1.89, JIEQI, 40, { along: true });
+  // 十二律的简称（黄 大 太 夹……），字形与第一关匣顶中环一样
+  const jq = ringCanvas(S, 1.89, LV_SHORT, 84);
   const jqGold = flatDecal(jq, S, goldInlay(jq, 0.7));
   jqGold.position.y = 0.056;
   dateRing.add(jqGold);
-  const jqM = flatDecal(jq, S, ctx.lens.glowMat(canvasTex(jq), 0x8fe9ff, 2.0));
-  jqM.position.y = 0.062;
-  dateRing.add(jqM);
-  ctx.lens.add(jqM);
 
-  // 时辰环
+  // 辰环（内）
   const hourRing = new THREE.Group();
   axisG.add(hourRing);
-  const hBand = band(1.5, 1.74, 0.07, gilt);
+  const hBand = band(1.5, 1.74, 0.07, gilt, ringFaceGilt);
   hBand.rotation.x = Math.PI / 2;
   hourRing.add(hBand);
   const hC = ringCanvas(S, 1.62, [], 10, { ticks: [12, 1.52, 1.72] });
   const hTicks = flatDecal(hC, S, goldInlay(hC));
   hTicks.position.y = 0.05;
   hourRing.add(hTicks);
-  const sc = ringCanvas(S, 1.62, SHICHEN, 84);
+  const sc = ringCanvas(S, 1.62, CHEN, 84);
   const scGold = flatDecal(sc, S, goldInlay(sc, 0.7));
   scGold.position.y = 0.056;
   hourRing.add(scGold);
-  lensDecal(sc, 0.062, hourRing);
+  // 环上的大字不进镜下层：举镜时只有刻缝里的合符亮，不被二十四个大字抢了眼
   // 两道环各套一圈看不见的粗环，好抓
   for (const [ring, r] of [
     [dateRing, 1.89],
@@ -769,8 +806,69 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   inner.rotation.x = Math.PI / 2;
   inner.position.set(0, PY, 1.33);
   pointer.add(inner);
+  // 框里是空的：点框中间也要算点到金针框（不然点到下面的环上）
+  const hit = box(0.474, 0.05, 0.62, new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.set(0, PY, 1.75);
+  hit.castShadow = hit.receiveShadow = false;
+  pointer.add(hit);
   pointer.rotation.y = POINTER_AT;
   axisG.add(pointer);
+  // 推合之后两环相接处的刻缝（一道细金线），和刻缝里只在镜下显形的合符（H6）
+  const seam = new THREE.Group();
+  seam.rotation.y = POINTER_AT;
+  seam.visible = false;
+  axisG.add(seam);
+  {
+    // 刻缝：两环相接那一圈（半径 1.76），金针框左右各露出一段细金线
+    const sMat = mats.gold.clone();
+    sMat.emissive = new THREE.Color(0xffc45a);
+    sMat.emissiveIntensity = 1.8;
+    const SEAM_R = 1.76;
+    const HALF = (26 * Math.PI) / 180;
+    const slitGeo = new THREE.TorusGeometry(SEAM_R, 0.013, 6, 64, HALF * 2);
+    slitGeo.rotateX(Math.PI / 2);
+    slitGeo.rotateY(-(Math.PI / 2 - HALF));
+    const slit = new THREE.Mesh(slitGeo, sMat);
+    slit.position.y = 0.05;
+    seam.add(slit);
+    // 合符：只在镜下显形的两列竖字，跨在两环上。框左一列「入角三度」、框右一列「去极百一度」；
+    // 放在 ±15°：环上的大字每 30° 一个（推合时两环的大字对齐），这里正好是空当
+    const N = 2048;
+    const c = document.createElement('canvas');
+    c.width = c.height = N;
+    const g = c.getContext('2d')!;
+    const U = N / (2 * S);
+    g.translate(N / 2, N / 2);
+    g.fillStyle = '#fff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const CH = 0.118;
+    g.font = `600 ${Math.round(CH * U)}px ${FONT_SEAL}`;
+    // 描一圈边，字画粗一点：镜下要一眼读得出
+    g.strokeStyle = '#fff';
+    g.lineWidth = Math.round(CH * U * 0.05);
+    g.lineJoin = 'round';
+    const D2R = Math.PI / 180;
+    const column = (text: string, phi: number) => {
+      const chars = [...text];
+      const r0 = SEAM_R + ((chars.length - 1) / 2) * CH * 1.05;
+      chars.forEach((ch, k) => {
+        const r = r0 - k * CH * 1.05; // 从外往里读
+        g.save();
+        g.translate(Math.sin(phi) * r * U, Math.cos(phi) * r * U);
+        g.rotate(Math.PI - phi); // 字头朝外
+        g.strokeText(ch, 0, 0);
+        g.fillText(ch, 0, 0);
+        g.restore();
+      });
+    };
+    column('入角三度', 15 * D2R);
+    column('去极百一度', -15 * D2R);
+    const m = flatDecal(c, S, ctx.lens.glowMat(canvasTex(c), 0x8fe9ff, 1.5));
+    m.position.y = 0.07;
+    seam.add(m);
+    ctx.lens.add(m);
+  }
   {
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= 12; i++) {
@@ -796,9 +894,9 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const four = new THREE.Group();
   four.visible = false;
   axisG.add(four);
-  const ringA = band(1.24, 1.36, 0.07, mats.bronze);
+  const ringA = band(1.24, 1.36, 0.07, mats.bronze, ringFace);
   four.add(ringA);
-  const ringB = band(1.14, 1.24, 0.055, mats.bronze);
+  const ringB = band(1.14, 1.24, 0.055, mats.bronze, ringFace);
   ringB.rotation.y = Math.PI / 2;
   four.add(ringB);
   const decG = new THREE.Group();
@@ -819,7 +917,8 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   tube.visible = false;
   decG.add(tube);
   const TL = 2.9;
-  const tubeMat = mats.jadeTube.clone();
+  // 和玉衡物件同一种谷纹青玉
+  const tubeMat = jadeL2(mats.jadeTube, [1, 5]);
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, TL, 8, 1, true), tubeMat);
   tube.add(shadowed(barrel));
   for (const sy of [-1, 1]) {
@@ -864,6 +963,8 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     eye,
     coreZone,
     timeZone,
+    pointer,
+    seam,
     dateRing,
     hourRing,
     jade,
