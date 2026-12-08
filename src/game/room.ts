@@ -11,8 +11,6 @@ export interface Room {
   props: THREE.Group;
   /** 压信的铜镇尺（第三关：它是漏箭的一截） */
   weight: THREE.Group;
-  /** 案头那摞书最上面的一册（第四关：它就是《卧游册》，进关后由第四关自己的书顶替） */
-  topBook: THREE.Group;
   /**
    * 夜色之外的另一层调子（第三关：夜深、烛短、天明）：各路光的倍率、四壁的色调、
    * 烛烧掉了多少（0..1）。改完调 applyMood()。
@@ -141,10 +139,8 @@ export function buildRoom(ctx: Ctx): Room {
   scene.add(props);
   // 线装书一摞
   const covers = [0x1e2c3e, 0x2e3a2c, 0x3a2420];
-  let topBook!: THREE.Group;
   covers.forEach((col, i) => {
     const b = new THREE.Group();
-    if (i === 2) topBook = b;
     const cover = box(1.9, 0.16, 1.35, new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 }), 0.01);
     const pages = box(1.84, 0.12, 1.3, new THREE.MeshStandardMaterial({ color: 0xcdbb94, roughness: 0.95 }));
     pages.position.x = 0.04;
@@ -333,7 +329,6 @@ export function buildRoom(ctx: Ctx): Room {
     sky,
     props,
     weight,
-    topBook,
     mood,
     applyMood: apply,
     setNight(k: number) {

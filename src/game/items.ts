@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
-import { artBookmark, artFigure, VERMILION } from './level4/paper';
 
 export interface ItemDef {
   id: string;
@@ -472,17 +471,6 @@ function segmentItem(m: Mats, hours: string[], finial: boolean): THREE.Object3D 
   return g;
 }
 
-/** 书签：朱笺一条，顶上立着剪出来的行人 */
-function buildWalkerItem(): THREE.Object3D {
-  const g = new THREE.Group();
-  const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.62), new THREE.MeshStandardMaterial({ map: canvasTex(artBookmark(0.2, 0.62)), roughness: 0.85, side: THREE.DoubleSide }));
-  strip.position.y = -0.3;
-  const fig = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.44), new THREE.MeshStandardMaterial({ map: canvasTex(artFigure(VERMILION)), alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide }));
-  fig.position.y = 0.22;
-  g.add(strip, fig);
-  return g;
-}
-
 export const ITEMS: Record<string, ItemDef> = {
   letter: {
     id: 'letter',
@@ -621,12 +609,6 @@ export const ITEMS: Record<string, ItemDef> = {
     name: '漏箭·中截',
     desc: '压过师父那封信的铜镇尺。月光底下，尺面浮出两个字——「子」「丑」，两头各有一道榫口。这是漏箭的一截。',
     build: (m) => segmentItem(m, ['子', '丑'], false),
-  },
-  walker: {
-    id: 'walker',
-    name: '朱笺行人',
-    desc: '夹在《卧游册》里的书签：一条朱笺，顶上剪着个戴斗笠、拄杖的行人，脚下留着一截纸榫——像是要插在什么地方。',
-    build: () => buildWalkerItem(),
   },
   seg3: {
     id: 'seg3',

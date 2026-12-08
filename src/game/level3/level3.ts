@@ -312,9 +312,9 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     moonSpot.intensity = 7.2 * mk;
     (moonShaft.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.075 * mk;
     sunSpot.visible = sunShaft.visible = dawn > 0.01;
-    sunSpot.intensity = 22 * dawn * sunPower;
+    sunSpot.intensity = 22 * dawn;
     dawnFill.intensity = 1.5 * dawn;
-    stage.grade.uniforms.uWarm.value = dawn * warm;
+    stage.grade.uniforms.uWarm.value = dawn;
     stage.grade.uniforms.uVignette.value = 1 - 0.35 * dawn;
     (sunShaft.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.16 * dawn;
 
@@ -696,11 +696,9 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       T = shown = 6;
       dawn = 1;
       trail.visible = false;
-      // 进了第四关：天亮这件事留着，终幕的机位和按钮不要了
-      if (state.has('l4_start')) return;
       hud.setChrome(false);
       rig.snap('dawnStay');
-      hud.setEnded(nextLevel);
+      hud.setEnded();
       return;
     }
     state.set('l3_finale');
@@ -721,27 +719,10 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     await tween(10, (k) => (dawn = k), ease.inOutSine);
     sfx.finale();
     await wait(2.2);
-    const pick = await hud.ending(['漏箭走到了「卯」。铜人的手，停在那枚小小的日轮底下。', '师父用一座浑仪留住了那一夜，又用一座漏刻，把它还给了天亮。', '烛早就短了。窗外的光一寸一寸爬上书案，', '停在案头那摞书上——最上面一册里，露着半枚书签。'], { title: '漏 刻', stay: '留 在 这 个 清 晨', next: '第 四 关 · 卧 游' });
+    await hud.ending(['漏箭走到了「卯」。铜人的手，停在那枚小小的日轮底下。', '师父用一座浑仪留住了那一夜，又用一座漏刻，把它还给了天亮。', '烛早就短了。窗外的光一寸一寸爬上书案，', '停在案头那摞书上。'], { title: '漏 刻', stay: '留 在 这 个 清 晨' });
     void rig.go('dawnStay', 3.5);
     input.locked = false;
-    hud.setEnded(nextLevel);
-    if (pick === 'next') ctx.startL4?.();
-  };
-  const nextLevel = { label: '第四关 · 卧游 ›', go: () => ctx.startL4?.() };
-
-  // 第四关接手之后：晨光还在，只是那盏灯挪去照摊开的册页
-  let warm = 1;
-  let sunPower = 1;
-  ctx.l3 = {
-    aimSun(at, angle, power = 1) {
-      sunSpot.target.position.copy(at);
-      sunSpot.angle = angle;
-      sunPower = power;
-      placeShaft(sunShaft, SUN_FROM, at);
-    },
-    tone(w) {
-      warm = w;
-    },
+    hud.setEnded();
   };
 
   // =====================================================================
@@ -874,7 +855,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   if (state.has('got_seg2')) room.weight.visible = false;
   if (started()) {
     begin();
-    if (!state.has('l4_start')) carry();
+    carry();
   }
   if (state.has('l3_finale')) {
     void finale(true);

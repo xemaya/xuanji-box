@@ -4,59 +4,8 @@ import { addSubView, makeFacePanel, makePickup, makeSealDoor } from '../box';
 import type { Ctx } from '../ctx';
 import { buildJadeHalf } from '../items';
 import { canvasTex, disc, lathe } from '../mats';
+import { TILES, trace } from './logic';
 
-/**
- * 龟甲七片，尖顶六边形。边的编号 k 指向 k×60° 方向（0=东，逆时针）。
- * 0 号是中片，1..6 号是外圈、分别在中片的第 0..5 条边外。
- */
-export const TILES: { channels: [number, number][]; start: number }[] = [
-  { channels: [[1, 4]], start: 2 }, // 中
-  { channels: [[4, 0]], start: 1 }, // 东
-  { channels: [[3, 4], [0, 1]], start: 3 }, // 东北
-  { channels: [[4, 0]], start: 5 }, // 西北
-  { channels: [[3, 1]], start: 2 }, // 西（蛇从这片的西边入）
-  { channels: [[1, 0], [3, 4]], start: 4 }, // 西南
-  { channels: [[3, 1]], start: 1 }, // 东南
-];
-const SOURCE = { tile: 4, edge: 3 };
-const SINK = { tile: 1, edge: 0 };
-
-function neighbour(tile: number, edge: number): { tile: number; edge: number } | 'sink' | null {
-  if (tile === 0) return { tile: edge + 1, edge: (edge + 3) % 6 };
-  const k = tile - 1;
-  if (edge === (k + 3) % 6) return { tile: 0, edge: k };
-  if (edge === (k + 2) % 6) return { tile: ((k + 1) % 6) + 1, edge: (k + 5) % 6 };
-  if (edge === (k + 4) % 6) return { tile: ((k + 5) % 6) + 1, edge: (k + 1) % 6 };
-  if (tile === SINK.tile && edge === SINK.edge) return 'sink';
-  return null;
-}
-
-/** 纯逻辑：给定七片各自的转数，返回通了电的片与是否到尾 */
-export function trace(rot: number[]): { powered: Set<number>; done: boolean } {
-  const powered = new Set<number>();
-  let done = false;
-  const seen = new Set<string>();
-  const walk = (tile: number, inEdge: number) => {
-    const key = `${tile}:${inEdge}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    for (const [a, b] of TILES[tile].channels) {
-      // 顺时针转 rot 步后，原来在 a 的端口到了 a - rot
-      const ea = (((a - rot[tile]) % 6) + 6) % 6;
-      const eb = (((b - rot[tile]) % 6) + 6) % 6;
-      let out = -1;
-      if (ea === inEdge) out = eb;
-      else if (eb === inEdge) out = ea;
-      if (out < 0) continue;
-      powered.add(tile);
-      const n = neighbour(tile, out);
-      if (n === 'sink') done = true;
-      else if (n) walk(n.tile, n.edge);
-    }
-  };
-  walk(SOURCE.tile, SOURCE.edge);
-  return { powered, done };
-}
 
 /**
  * 玄武面（背面）：龟蛇相缠。转动七片龟甲，把蛇纹从玄武门一路接到右侧的蛇睛。

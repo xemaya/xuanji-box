@@ -5,74 +5,8 @@ import { addSubView, makeFacePanel, makePickup, makeSealDoor } from '../box';
 import type { Ctx } from '../ctx';
 import { buildCrank, buildJadeHalf, buildKey } from '../items';
 import { box, disc, gearGeometry, lathe, shadowed } from '../mats';
+import { FIXED, fits, GEAR_DEF, PEGS, solveTrain, type GearId, type PegId } from './logic';
 
-// 模数 0.04：节圆半径 = 0.02 × 齿数
-export const GEAR_DEF = {
-  D: { n: 10, r: 0.2 }, // 主动轮（曲柄轴）
-  O: { n: 15, r: 0.3 }, // 从动轮（连着门闩）
-  L: { n: 20, r: 0.4 },
-  M: { n: 15, r: 0.3 },
-  S: { n: 10, r: 0.2 }, // 缺的那枚小齿轮
-} as const;
-type GearId = keyof typeof GEAR_DEF;
-type PegId = 'A' | 'B' | 'C' | 'E' | 'P';
-
-export const FIXED: Record<'D' | 'O', [number, number]> = { D: [-1.0, -0.57], O: [1.0, -0.27] };
-export const PEGS: Record<PegId, [number, number]> = {
-  A: [-0.436, -0.365],
-  B: [0.108, -0.619],
-  C: [0.403, -0.215],
-  E: [-0.567, -0.82], // 岔路：能接上主动轮，却通不到头
-  P: [-1.1, 0.05], // 闲桩：只用来暂放
-};
-const MESH_EPS = 0.016;
-
-/** 纯逻辑：给定各齿轮所在的桩，返回与主动轮连通的齿轮集合及其父链 */
-export function solveTrain(place: Partial<Record<'L' | 'M' | 'S', PegId | null>>): { linked: Map<string, { parent: string; theta: number }>; reaches: boolean } {
-  const nodes: { id: string; x: number; y: number; r: number }[] = [
-    { id: 'D', x: FIXED.D[0], y: FIXED.D[1], r: GEAR_DEF.D.r },
-    { id: 'O', x: FIXED.O[0], y: FIXED.O[1], r: GEAR_DEF.O.r },
-  ];
-  for (const g of ['L', 'M', 'S'] as const) {
-    const p = place[g];
-    if (p) nodes.push({ id: g, x: PEGS[p][0], y: PEGS[p][1], r: GEAR_DEF[g].r });
-  }
-  const linked = new Map<string, { parent: string; theta: number }>();
-  const seen = new Set(['D']);
-  const queue = ['D'];
-  while (queue.length) {
-    const head = queue.shift();
-    const a = nodes.find((n) => n.id === head)!;
-    for (const b of nodes) {
-      if (seen.has(b.id)) continue;
-      const d = Math.hypot(b.x - a.x, b.y - a.y);
-      if (Math.abs(d - (a.r + b.r)) < MESH_EPS) {
-        seen.add(b.id);
-        linked.set(b.id, { parent: a.id, theta: Math.atan2(b.y - a.y, b.x - a.x) });
-        queue.push(b.id);
-      }
-    }
-  }
-  return { linked, reaches: seen.has('O') };
-}
-
-/** 这个齿轮放到这根桩上会不会和别的轮子打架 */
-export function fits(g: 'L' | 'M' | 'S', peg: PegId, place: Partial<Record<'L' | 'M' | 'S', PegId | null>>): boolean {
-  const [x, y] = PEGS[peg];
-  const r = GEAR_DEF[g].r;
-  const others: [number, number, number][] = [
-    [FIXED.D[0], FIXED.D[1], GEAR_DEF.D.r],
-    [FIXED.O[0], FIXED.O[1], GEAR_DEF.O.r],
-  ];
-  for (const o of ['L', 'M', 'S'] as const) {
-    if (o === g) continue;
-    const p = place[o];
-    if (!p) continue;
-    if (p === peg) return false;
-    others.push([PEGS[p][0], PEGS[p][1], GEAR_DEF[o].r]);
-  }
-  return others.every(([ox, oy, or]) => Math.hypot(ox - x, oy - y) >= r + or - MESH_EPS);
-}
 
 /**
  * 白虎面（右）：轮系。

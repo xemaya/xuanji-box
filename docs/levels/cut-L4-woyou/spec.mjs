@@ -1,0 +1,35 @@
+// 原第四关《卧游》（已砍）的依赖图，留作反例：求解器要能在动手之前就把它拦下来。
+// 砍掉的原因见同目录 POSTMORTEM.md。代码在 git 历史里（提交 4ec3fa8 的 src/game/level4/）。
+export default {
+  id: 'cut-L4',
+  name: '卧游（已砍）',
+  status: 'cut',
+  minutes: '6–10',
+  places: { stack: '书堆', p1: '渡', p2: '山', p3: '台' },
+  tools: ['item:lens'],
+  start: ['item:lens'],
+  knowledge: {
+    插缝: { how: '页上印着朱红脚印和一道缝' },
+    船在对岸: { how: '行人停在渡口；点册页他会说' },
+    梁云同纸: { how: '推梁时云跟着合上，同一页上看得见' },
+    月出桥合: { how: '桥头就刻着这四个字' },
+    日入而启: { how: '门楣上就写着这四个字' },
+    角南一星: { how: '同页的镜下批注：角宿之南，举镜自见', culture: '接回第二关的客星' },
+  },
+  steps: [
+    { id: 'open', at: 'stack', act: 'tap', gives: ['open:book'], say: '翻开册子' },
+    { id: 'mark', at: 'p1', act: 'take', needs: ['open:book'], gives: ['item:walker', 'know:插缝'], say: '拿书签' },
+    { id: 'slit', at: 'p1', act: 'use', needs: ['item:walker', 'know:插缝'], gives: ['open:walking'], say: '插行人' },
+    { id: 'boat', at: 'p1', act: 'pull', needs: ['open:walking'], mech: 'tab4', gives: ['open:aboard', 'know:船在对岸'], say: '拉船过来' },
+    { id: 'ferry', at: 'p1', act: 'pull', needs: ['open:aboard'], mech: 'tab4', gives: ['open:p1done'], say: '拉船回去' },
+    { id: 'flip1', at: 'p1', act: 'tap', needs: ['open:p1done'], gives: ['open:p2'], say: '翻页' },
+    { id: 'beam', at: 'p2', act: 'push', needs: ['open:p2'], mech: 'tab4', gives: ['open:crossed', 'know:梁云同纸'], say: '推梁过涧' },
+    { id: 'unbeam', at: 'p2', act: 'push', needs: ['open:crossed', 'know:梁云同纸'], mech: 'tab4', gives: ['open:p2done'], say: '收梁散云' },
+    { id: 'flip2', at: 'p2', act: 'tap', needs: ['open:p2done'], gives: ['open:p3'], say: '翻页' },
+    { id: 'moon', at: 'p3', act: 'twist', needs: ['open:p3', 'know:月出桥合'], mech: 'dial4', gives: ['open:moat'], say: '天轮转月' },
+    { id: 'readBridge', at: 'p3', act: 'look', needs: ['open:p3'], gives: ['know:月出桥合', 'know:日入而启', 'know:角南一星'], say: '桥头、门楣、批注的字' },
+    { id: 'dusk', at: 'p3', act: 'twist', needs: ['open:moat', 'know:日入而启'], mech: 'dial4', gives: ['open:top'], say: '天轮转霞' },
+    { id: 'stars', at: 'p3', act: 'twist', needs: ['open:top'], mech: 'dial4', gives: ['open:night'], say: '天轮转星' },
+    { id: 'guest', at: 'p3', act: 'lens', needs: ['open:night', 'item:lens', 'know:角南一星'], told: true, gives: ['goal'], say: '镜下点客星' },
+  ],
+};

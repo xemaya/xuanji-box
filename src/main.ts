@@ -15,7 +15,7 @@ import { buildRight } from './game/puzzles/right';
 import { buildTop } from './game/puzzles/top';
 import { buildLevel2, hints2 } from './game/level2/level2';
 import { buildLevel3, hints3 } from './game/level3/level3';
-import { buildLevel4, hints4 } from './game/level4/level4';
+import { ITEMS } from './game/items';
 import { buildRoom } from './game/room';
 import { installDev } from './dev';
 import { Hud } from './ui/hud';
@@ -67,6 +67,8 @@ async function boot(): Promise<void> {
   const hud = new Hud();
   const state = new State();
   const hasSave = state.load();
+  // 物品表里已经没有的物品（改版删掉的）不进物品栏，免得读档崩
+  state.items = state.items.filter((id) => id in ITEMS);
 
   const [tex] = await Promise.all([loadTextures((k) => hud.setLoading(k * 0.9)), fontsReady()]);
   const mats = makeMats(tex);
@@ -101,7 +103,6 @@ async function boot(): Promise<void> {
   buildTop(ctx, room);
   buildLevel2(ctx, room);
   buildLevel3(ctx, room);
-  buildLevel4(ctx, room);
   if (ctx.seals.count() === 4) ctx.seals.onAll?.(true);
   ctx.restoring = false;
 
@@ -111,7 +112,7 @@ async function boot(): Promise<void> {
   });
   hud.onBack = () => rig.back();
   hud.onItem = (id) => ctx.inv.click(id);
-  hud.onHint = () => (state.has('l4_start') ? hints4(ctx) : state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
+  hud.onHint = () => (state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
   hud.onMute = (m) => sfx.setMuted(m);
   hud.onRestart = () => {
     State.clear();
@@ -153,9 +154,8 @@ async function boot(): Promise<void> {
   // 每一关通关后停在它的终幕里；进了下一关就又是一局在玩的游戏
   const l2 = state.has('l2_start');
   const l3 = state.has('l3_start');
-  const l4 = state.has('l4_start');
-  const ended = (state.has('finale') && !l2) || (state.has('l2_finale') && !l3) || (state.has('l3_finale') && !l4) || state.has('l4_finale');
-  const home = l4 ? (state.has('l4_open') ? 'book4' : 'desk4') : l3 ? 'desk3' : l2 ? 'armil' : 'overview';
+  const ended = (state.has('finale') && !l2) || (state.has('l2_finale') && !l3) || state.has('l3_finale');
+  const home = l3 ? 'desk3' : l2 ? 'armil' : 'overview';
   if (!ended) rig.snap(hasSave ? home : 'intro');
   let onTitle = true;
   stage.onUpdate((dt, t) => {
@@ -227,7 +227,7 @@ async function boot(): Promise<void> {
     hud.say('拖动环视，滚轮远近；单击匣面凑近细看。案头还压着一封信。', 8);
   } else {
     input.locked = false;
-    hud.say(l4 ? '《卧游册》还在案头，等着你。' : l3 ? '漏刻还在案角滴着，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
+    hud.say(l3 ? '漏刻还在案角滴着，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
   }
 }
 

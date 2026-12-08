@@ -31,6 +31,9 @@ export const SEAL_ORDER: FaceId[] = ['left', 'right', 'back', 'front'];
 
 export const SAVE_KEY = 'xuanji-box-save-v1';
 const KEY = SAVE_KEY;
+/** 存档格式版本。2：砍掉了原第四关《卧游》——老存档里它留下的 flag 与物品在读档时清掉 */
+export const SAVE_VERSION = 2;
+const CUT_L4 = /^l4_|^got_walker$/;
 
 export class State {
   flags: Record<string, unknown> = {};
@@ -43,6 +46,11 @@ export class State {
       const d = JSON.parse(raw);
       this.flags = d.flags ?? {};
       this.items = d.items ?? [];
+      if ((d.v ?? 1) < 2) {
+        for (const k of Object.keys(this.flags)) if (CUT_L4.test(k)) delete this.flags[k];
+        this.items = this.items.filter((id: string) => id !== 'walker');
+        this.save();
+      }
       return Object.keys(this.flags).length > 0;
     } catch {
       return false;
@@ -51,7 +59,7 @@ export class State {
 
   save(): void {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ flags: this.flags, items: this.items }));
+      localStorage.setItem(KEY, JSON.stringify({ v: SAVE_VERSION, flags: this.flags, items: this.items }));
     } catch {
       /* 隐私模式下存不了就算了 */
     }
@@ -113,10 +121,4 @@ export interface Ctx {
   l2?: { dormant(): void };
   /** 进第三关 */
   startL3?: () => void;
-  /** 第三关留给第四关的把手：晨光那盏灯挪去照别处；tone 调整屏的暖意（1 = 终章时那么暖） */
-  l3?: { aimSun(at: THREE.Vector3, angle: number, power?: number): void; tone(warm: number): void };
-  /** 进第四关 */
-  startL4?: () => void;
-  /** 第四关的调试读数：天轮一共转了多少弧度 */
-  l4?: { dialTurn(): number };
 }

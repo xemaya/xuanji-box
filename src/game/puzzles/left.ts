@@ -4,13 +4,8 @@ import { addSubView, makeFacePanel, makePickup, makeSealDoor } from '../box';
 import type { Ctx } from '../ctx';
 import { buildCrank } from '../items';
 import { box, canvasTex, gearGeometry, shadowed, textCanvas } from '../mats';
+import { LOCK_RINGS as RINGS } from './logic';
 
-const RINGS: { chars: string[]; target: number; start: number }[] = [
-  { chars: ['日', '斗', '月', '风', '云', '天'], target: 1, start: 4 },
-  { chars: ['行', '落', '归', '转', '起', '照'], target: 3, start: 0 },
-  { chars: ['山', '河', '星', '花', '雪', '霜'], target: 2, start: 5 },
-  { chars: ['明', '沉', '开', '去', '移', '来'], target: 4, start: 1 },
-];
 const STEP = Math.PI / 3;
 
 /**

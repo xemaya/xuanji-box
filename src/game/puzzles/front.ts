@@ -6,8 +6,7 @@ import type { Ctx } from '../ctx';
 import { buildKey, buildLens, ITEMS, toothLen } from '../items';
 import { box, canvasTex, disc, FONT_SEAL, inlayText, lathe, shadowed } from '../mats';
 
-/** 钥齿的正解（0..3 四档）。只在透光镜下才能从锁里看到 */
-export const KEY_TARGET = [2, 0, 3, 1];
+import { KEY_TARGET } from './logic';
 
 /**
  * 朱雀面（正面）：

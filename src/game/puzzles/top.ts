@@ -7,13 +7,14 @@ import { INSET, YTOP, type Ctx } from '../ctx';
 import { buildJadeDisc } from '../items';
 import { box, canvasTex, FONT_KAI, FONT_SEAL, holedPanel, inlay, lathe, shadowed } from '../mats';
 import type { Room } from '../room';
+import { RING_START } from './logic';
 
 const RING_R: [number, number][] = [
   [0.42, 0.66],
   [0.68, 0.92],
   [0.94, 1.18],
 ];
-const START = [4, 7, 10];
+const START = RING_START;
 const STEP = Math.PI / 6;
 const S = 1.5; // 隐图画布覆盖 [-S, S]
 

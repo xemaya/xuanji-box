@@ -7,7 +7,9 @@
     "dev": "vite --port 5183 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5184",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "solve": "node --no-warnings tools/solver/run.mjs",
+    "shots": "python3 tools/art/compare.py"
   },
   "dependencies": {
     "three": "0.180.0"

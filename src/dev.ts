@@ -1,4 +1,4 @@
-import { SAVE_KEY, type Ctx } from './game/ctx';
+import { SAVE_KEY, SAVE_VERSION, type Ctx } from './game/ctx';
 
 /**
  * 验收用的工具，只在 ?play 下装上（挂在 window.__xj 上）。三件事，对应三类漏检：
@@ -83,7 +83,7 @@ export function installDev(ctx: Ctx, run: (sec: number) => Promise<void>) {
     cur = blank();
     // 等这一拍里跟着改的物品栏也落定了再录
     window.setTimeout(() => {
-      fixtures[k] = JSON.parse(JSON.stringify({ flags: state.flags, items: state.items }));
+      fixtures[k] = JSON.parse(JSON.stringify({ v: SAVE_VERSION, flags: state.flags, items: state.items }));
       try {
         localStorage.setItem(FIX_KEY, JSON.stringify(fixtures));
       } catch {
@@ -161,7 +161,27 @@ export function installDev(ctx: Ctx, run: (sec: number) => Promise<void>) {
     return rows;
   };
 
+  /**
+   * 美术基准截图：把眼下这一帧缩成 1024 宽的 webp，存到 docs/art/shots/<set>/<name>.webp（只在 npm run dev 下有效）。
+   * 截之前先 resize 到 1024×768（横）或 375×812（竖），免得构图和基准对不上。
+   */
+  const shot = async (set: string, name: string) => {
+    await run(0.1);
+    stage.step(1 / 60);
+    const W = 1024;
+    const H = Math.round((cv.height / cv.width) * W);
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = H;
+    off.getContext('2d')!.drawImage(cv, 0, 0, W, H);
+    const blob = await new Promise<Blob | null>((r) => off.toBlob(r, 'image/webp', 0.9));
+    if (!blob) return '截图失败';
+    const res = await fetch(`/__shot?set=${encodeURIComponent(set)}&name=${encodeURIComponent(name)}`, { method: 'POST', body: blob });
+    return res.ok ? await res.text() : `存盘失败 ${res.status}`;
+  };
+
   return {
+    shot,
     /** 已经录下的夹具（flag 名） */
     fixtures: () => Object.keys(fixtures),
     /** 跳到「刚立起某个 flag」时的真实存档 */
