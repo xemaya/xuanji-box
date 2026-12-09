@@ -6,12 +6,14 @@
  * 是从第一关写得偏乐观的 spec 算的；同一把尺子诚实复核第一关只有 2 个思考步，见 docs/levels/L1/reviews/calibration-spec-review.md。
  * 唯一高于第一关的是 culture ≥ 1：文化即解法是本作的立意（METHOD 四·2），第一关在这一项上不及格，不拿它当下限。
  * 步数只是下限。第一关让人惊艳的手感反馈、工具揭示、器物与结局，在 G3 / G5 把关（METHOD「第一关真正的长处」）。
+ * 2026-12-09 用户放宽：think 下限降到 1（复核后如实至少一个站得住的思考步），整张表改成参考——没过的项写明理由交关口评审，
+ * 不单凭它叫停；不为凑数加哑锁（docs/METHOD.md 一·b）。
  * 跑 `npm run solve -- L1` 可以复核。改门槛要在 docs/METHOD.md 里写明理由。
  * 最后五条是跨关检查（METHOD 第六节），比的是编号更小、没砍掉的那几关。
  */
 export const BAR = [
   { key: 'problems', test: (r) => r.problems.length === 0, want: '0 个结构问题', why: '解不开、死物、永远做不了的步骤' },
-  { key: 'think', test: (r) => r.think >= 2, want: '≥ 2', why: '要动脑的步数（aha + deduce）' },
+  { key: 'think', test: (r) => r.think >= 1, want: '≥ 1', why: '要动脑的步数（aha + deduce）；2026-12-09 放宽' },
   { key: 'thinkShare', test: (r) => r.thinkShare >= 0.15, want: '≥ 0.15', why: '除去拿东西，动脑的步骤占比' },
   { key: 'aha', test: (r) => r.aha >= 1, want: '≥ 1', why: '要把别处/镜下得来的线索带过来用、又试不出来的步骤' },
   { key: 'deduce', test: (r) => r.deduce >= 1, want: '≥ 1', why: '至少一个机关本身要推理（乱拨碰不对）' },

@@ -6,11 +6,13 @@
 ## 做关卡（新做、重做、大改）
 
 1. 先读上下文包，顺序见 [docs/WORKFLOW.md](docs/WORKFLOW.md) 第一节：WORKFLOW → METHOD → ART → WORLD → 上一关 HANDOFF → 本关 LOG。
-2. 按 WORKFLOW 的关口走。**G1 设计、G3 垂直切片 + 美术、G5 验收这三道要停下来交给用户，用户点头才往下。**
+2. 按 WORKFLOW 的关口走。**G1 设计、G3 垂直切片 + 美术、G5 验收这三道要停下来交给关口评审（主 session 的 Claude，见 WORKFLOW 第三节），
+   评审通过才往下；G5 之后停下来交给用户试玩验收，用户点头才做 G6。**（用户 2026-12-09 定：中间阶段由 Claude 评，用户只在最后亲手玩。）
 3. 设计、决定、进度写进 `docs/levels/L<n>/`（LOG.md、DESIGN.md、spec.mjs），不要只留在对话里。
    对话被压缩过（出现摘要）之后，先重读本关 LOG.md 和 DESIGN.md，以文件为准。
 4. 新的一关从一个新 session 开始。用 `/goal` 时目标只写到下一道关口（`/goal 做到 G1 关口`）。
-5. 门槛：`npm run solve -- L<n>` 全过（思考量）；`npm run shots -- L<n>` 越界有理由、对照图用户看过（画面）。
+5. 门槛：`npm run solve -- L<n>` 是参考，没过的项写明理由（思考量；2026-12-09 用户放宽，见 METHOD 一·b：至少一个站得住的思考步、没有坏卡、手感好，
+   不为凑数加哑锁）；`npm run shots -- L<n>` 越界有理由、对照图关口评审看过（画面）。
    修试玩反馈只降摩擦，不降思考量（METHOD 三）。
 
 ## 风格边界（用户定的）
