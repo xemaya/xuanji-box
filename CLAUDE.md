@@ -6,6 +6,7 @@
 ## 做关卡（新做、重做、大改）
 
 1. 先读上下文包，顺序见 [docs/WORKFLOW.md](docs/WORKFLOW.md) 第一节：WORKFLOW → METHOD → ART → WORLD → 上一关 HANDOFF → 本关 LOG。
+   **先看 [docs/STATUS.md](docs/STATUS.md)**：各关在哪、谁在做、并行做关时哪些文件是别人的、共用的开发服务器和浏览器存档。
 2. 按 WORKFLOW 的关口走。**G1 设计、G3 垂直切片 + 美术、G5 验收这三道要停下来交给关口评审（主 session 的 Claude，见 WORKFLOW 第三节），
    评审通过才往下；G5 之后停下来交给用户试玩验收，用户点头才做 G6。**（用户 2026-12-09 定：中间阶段由 Claude 评，用户只在最后亲手玩。）
 3. 设计、决定、进度写进 `docs/levels/L<n>/`（LOG.md、DESIGN.md、spec.mjs），不要只留在对话里。

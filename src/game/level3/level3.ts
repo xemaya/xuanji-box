@@ -536,6 +536,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     dormant() {
       lamp.intensity = 0;
       rim.intensity = 0;
+      fin.dormant();
       if (rig.override) rig.override = null;
     },
   };

@@ -17,6 +17,8 @@ const GradeShader = {
     uVignette: { value: 1 },
     /** 晨光：整屏回暖、提亮（第三关天亮） */
     uWarm: { value: 0 },
+    /** 透光镜只染镜心一圈（第四关：镜外保留晨光的暖色），0 = 整屏染（前三关） */
+    uLensMask: { value: 0 },
     uAspect: { value: 1 },
   },
   vertexShader: /* glsl */ `
@@ -25,7 +27,7 @@ const GradeShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime, uLens, uFade, uVignette, uAspect, uWarm;
+    uniform float uTime, uLens, uFade, uVignette, uAspect, uWarm, uLensMask;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
@@ -46,10 +48,12 @@ const GradeShader = {
       vec3 cool = mix(vec3(l), col, 0.35) * vec3(0.42, 0.78, 0.95);
       float ripple = 0.5 + 0.5 * sin(r * 34.0 - uTime * 1.6);
       cool += vec3(0.0, 0.035, 0.05) * ripple * smoothstep(0.75, 0.25, r) * 0.35;
-      col = mix(col, cool, uLens * 0.82);
+      float lm = mix(1.0, smoothstep(0.5, 0.3, r), uLensMask);
+      col = mix(col, cool, uLens * mix(0.82, 0.45, uLensMask) * lm);
       // 镜缘的亮环
       float rim = smoothstep(0.62, 0.74, r) * smoothstep(0.92, 0.74, r);
-      col += vec3(0.05, 0.22, 0.3) * rim * uLens * 0.5;
+      float rimL = mix(rim, smoothstep(0.27, 0.32, r) * smoothstep(0.42, 0.32, r), uLensMask);
+      col += vec3(0.05, 0.22, 0.3) * rimL * uLens * mix(0.5, 0.18, uLensMask);
 
       // 晨光
       col = mix(col, col * vec3(1.5, 1.2, 0.86) + vec3(0.045, 0.028, 0.012), uWarm);

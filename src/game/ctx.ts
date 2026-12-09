@@ -152,4 +152,6 @@ export interface Ctx {
   startL3?: () => void;
   /** 第三关留给第四关的把手：小样回到一件安静的陈设 */
   l3?: { dormant(): void };
+  startL4?: () => void;
+  l4?: { dormant(): void };
 }

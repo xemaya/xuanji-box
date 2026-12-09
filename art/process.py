@@ -42,6 +42,15 @@ def plain(name, size, q=88):
 
 # paper.webp 不走这里：由 paper.py 程序化生成（帘纹 + 短纤维），见该文件
 # 第二关（G3）：水趺云水纹、龙鳞、九宫盘天盘、铜牌
+def cropped(name, size, m=0.14, q=88):
+    # AI 图四边常带一道框：裁掉边再缩放，平铺时才不见框线
+    im = Image.open(os.path.join(raw, name + '.png')).convert('RGB')
+    w, h = im.size
+    im = im.crop((int(w * m), int(h * m), int(w * (1 - m)), int(h * (1 - m)))).resize(size, Image.LANCZOS)
+    im.save(os.path.join(out, name + '.webp'), 'WEBP', quality=q)
+    print(name, 'cropped', size)
+
+
 def bronzed(name, size, keep=0.25, gain=1.25):
     """AI 出的锈铜偏青灰：按明暗套一条暖铜色阶（暗处褐、亮处金），保留一点原图的锈色，和第一关的铜件同一个调子"""
     im = Image.open(os.path.join(raw, name + '.png')).convert('RGB').resize(size, Image.LANCZOS)
@@ -102,6 +111,15 @@ JOBS = {
     'l3_bucket': lambda: plain('l3_bucket', (1024, 1024)),
     'l3_inkscreen': lambda: plain('l3_inkscreen', (1024, 1024)),
     'l3_drum': lambda: bronzed('l3_drum', (1024, 1024), gain=1.7),
+    # 第四关（G3）：赤质旧漆、车厢云纹板、车场石板、轮毂
+    'l4_lacquer': lambda: cropped('l4_lacquer', (1024, 1024)),
+    'l4_panel': lambda: plain('l4_panel', (1024, 1024)),
+    'l4_stone': lambda: plain('l4_stone', (1024, 1024)),
+    'l4_wheel': lambda: medallion('l4_wheel', 1024),
+    'l4_oldlac': lambda: cropped('l4_oldlac', (1024, 1024)),
+    'l4_sand': lambda: cropped('l4_sand', (1024, 1024), 0.08),
+    'l4_plinth': lambda: seamless_h('l4_plinth', (1024, 256)),
+    'l4_bronze': lambda: cropped('l4_bronze', (1024, 1024), 0.08),
 }
 
 args = sys.argv[1:]

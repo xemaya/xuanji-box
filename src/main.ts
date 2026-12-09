@@ -15,6 +15,7 @@ import { buildRight } from './game/puzzles/right';
 import { buildTop } from './game/puzzles/top';
 import { buildLevel2, hints2 } from './game/level2/level2';
 import { buildLevel3, hints3 } from './game/level3/level3';
+import { buildLevel4, hints4 } from './game/level4/level4';
 import { ITEMS } from './game/items';
 import { LEVELS, levelParam, writeLevelSave } from './game/levelSaves';
 import { GEAR_START, KEY_TARGET, trainSolvable, type PegId } from './game/puzzles/logic';
@@ -168,6 +169,7 @@ async function boot(): Promise<void> {
   buildTop(ctx, room);
   buildLevel2(ctx, room);
   buildLevel3(ctx, room);
+  buildLevel4(ctx, room);
   if (ctx.seals.count() === 4) ctx.seals.onAll?.(true);
   ctx.restoring = false;
   // 第一关的机位按屏幕宽窄重新构图（竖屏手机）；stage 自己的 resize 先跑，相机视角已是新的
@@ -182,7 +184,7 @@ async function boot(): Promise<void> {
   // 过场、补间里锁着输入：退后钮、镜钮和 Esc、右键一样不响应（终章的镜头不会被拉走）
   hud.canAct = () => !input.locked;
   hud.onItem = (id) => ctx.inv.click(id);
-  hud.onHint = () => (state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
+  hud.onHint = () => (state.has('l4_start') ? hints4(ctx) : state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
   hud.onMute = (m) => sfx.setMuted(m);
   hud.onRestart = () => {
     State.clear();
@@ -228,8 +230,9 @@ async function boot(): Promise<void> {
   // 每一关通关后停在它的终幕里；进了下一关就又是一局在玩的游戏
   const l2 = state.has('l2_start');
   const l3 = state.has('l3_start');
-  const ended = (state.has('finale') && !l2) || (state.has('l2_finale') && !l3) || state.has('l3_finale');
-  const home = l3 ? 'desk3' : l2 ? 'armil' : 'overview';
+  const l4 = state.has('l4_start');
+  const ended = (state.has('finale') && !l2) || (state.has('l2_finale') && !l3) || (state.has('l3_finale') && !l4) || state.has('l4_finale');
+  const home = l4 ? (state.has('l4_lu') && !state.has('l4_finale') ? 'dock4' : 'yard4') : l3 ? 'desk3' : l2 ? 'armil' : 'overview';
   if (!ended) rig.snap(hasSave ? home : 'intro');
   let onTitle = true;
   stage.onUpdate((dt, t) => {
@@ -305,6 +308,7 @@ async function boot(): Promise<void> {
     // 选关：存档停在上一关的终幕，这里替玩家点一下「下一关」
     if (jump === 2) ctx.startL2?.();
     else if (jump === 3) ctx.startL3?.();
+    else if (jump === 4) ctx.startL4?.();
     return;
   }
   hud.setChrome(true);
@@ -318,7 +322,7 @@ async function boot(): Promise<void> {
     hud.say(`拖动环视，${ZOOM_WORD}；单击匣面凑近细看。案头还压着一封信。`, 8);
   } else {
     input.locked = false;
-    hud.say(l3 ? '条案上的水运仪象台小样，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
+    hud.say(l4 ? '指南车停在窗下的矮榻上，等着你。' : l3 ? '条案上的水运仪象台小样，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
   }
 }
 

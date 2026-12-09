@@ -24,6 +24,10 @@ export interface Interactable {
   onDragStart?: (ctx: DragCtx) => void;
   onDrag?: (ctx: DragCtx) => void;
   onDragEnd?: (ctx: DragCtx) => void;
+  /** 鼠标停上去 / 移开 */
+  onHover?: (on: boolean) => void;
+  /** 兜底点区：射线上没有别的可操作物时才轮到它（放大的抓取面，不挡别的东西） */
+  fallback?: boolean;
 }
 
 interface Zone {
@@ -228,6 +232,7 @@ export class Input {
 
   private pick(): { ia: Interactable; hit: THREE.Intersection; obj: THREE.Object3D } | null {
     const hits = this.ray.intersectObjects(this.targets, true);
+    let spare: { ia: Interactable; hit: THREE.Intersection; obj: THREE.Object3D } | null = null;
     for (const hit of hits) {
       let o: THREE.Object3D | null = hit.object;
       // 祖先链上有任何一层不可见，就当它不存在
@@ -237,10 +242,14 @@ export class Input {
       // 可操作物可以套着可操作物（匣顶小仪里的三环）：里层不响应时，轮到外层
       for (; o; o = o.parent) {
         const ia = o.userData.ia as Interactable | undefined;
-        if (ia && this.viewActive(ia)) return { ia, hit, obj: o };
+        if (ia && this.viewActive(ia)) {
+          if (!ia.fallback) return { ia, hit, obj: o };
+          spare ??= { ia, hit, obj: o };
+          break;
+        }
       }
     }
-    return null;
+    return spare;
   }
 
   private pickZone(): Zone | null {
@@ -336,7 +345,7 @@ export class Input {
       if (d.moved) d.ia.onDrag?.(d.ctx);
     } else if (this.grab) {
       this.grab.move(dx, dy);
-    } else {
+    } else if (this.rig.current.orbit !== false) {
       this.rig.orbit(dx, dy);
     }
   }
@@ -371,14 +380,24 @@ export class Input {
     }
   }
 
+  private hovered: Interactable | null = null;
+  private setHovered(ia: Interactable | null): void {
+    if (ia === this.hovered) return;
+    this.hovered?.onHover?.(false);
+    this.hovered = ia;
+    ia?.onHover?.(true);
+  }
+
   private hover(e: PointerEvent): void {
     const el = this.stage.canvas;
     if (this.overlayHandler || this.rig.busy || this.grab) {
       el.style.cursor = this.grab ? 'grab' : '';
+      this.setHovered(null);
       return;
     }
     this.setRay(e, this.stage.camera);
     const p = this.pick();
+    this.setHovered(p ? p.ia : null);
     if (p) {
       el.style.cursor = p.ia.cursor ?? 'pointer';
       return;

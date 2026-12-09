@@ -10,6 +10,8 @@ export interface ViewDef {
   dist: number;
   /** 玩家可在基准姿态附近转动的幅度（弧度）；Infinity = 自由环绕 */
   yawRange?: number;
+  /** false = 左键拖空白处不转镜头（规划用的固定机位；滚轮远近照旧） */
+  orbit?: boolean;
   pitchMin?: number;
   pitchMax?: number;
   distMin?: number;

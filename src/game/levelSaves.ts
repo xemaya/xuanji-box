@@ -1,5 +1,6 @@
 import { SAVE_KEY, SAVE_VERSION, State } from './ctx';
 import { CLOCK_TARGET, isLevel, L2_FLAG, L2_SAVE, luoshuSolved } from './level2/logic';
+import { DATE_TARGET, GUA_TARGET, L3_FLAG, L3_SAVE, potsSolved, syncSolved, xiaoxiSolved } from './level3/logic';
 import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles/logic';
 
 /**
@@ -16,6 +17,7 @@ export const LEVELS = [
   { n: 1, label: '第一关', name: '璇玑匣' },
   { n: 2, label: '第二关', name: '玉衡' },
   { n: 3, label: '第三关', name: '水运' },
+  { n: 4, label: '第四关', name: '指南' },
 ] as const;
 
 /** ?level= 的值 → 关号；不认识的当没给 */
@@ -104,10 +106,40 @@ const L2_DONE: Save = {
   items: ['lens', 'page'],
 };
 
+// 第三关的解
+const POTS = [6, 4, 2];
+const SYNC = [0, 0, 1, 1] as const;
+const SEATS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+/** 第三关通关：小样走到平旦、晨光照上案面；手里是透光镜和钞本（卦牌都归了座） */
+const L3_DONE: Save = {
+  flags: {
+    ...L2_DONE.flags,
+    [L3_FLAG.start]: true,
+    [L3_FLAG.book]: true,
+    [L3_FLAG.diary]: true,
+    [L3_FLAG.calendar]: true,
+    [L3_FLAG.poem]: true,
+    [L3_SAVE.gua]: [...GUA_TARGET],
+    [L3_FLAG.gua]: true,
+    [L3_FLAG.tiles]: true,
+    [L3_SAVE.pots]: [...POTS],
+    [L3_FLAG.pots]: true,
+    [L3_SAVE.sync]: [...SYNC],
+    [L3_FLAG.sync]: true,
+    [L3_SAVE.seats]: [...SEATS],
+    [L3_FLAG.xiaoxi]: true,
+    [L3_SAVE.date]: [...DATE_TARGET],
+    [L3_FLAG.date]: true,
+    [L3_FLAG.finale]: true,
+  },
+  items: ['lens', 'chaoben'],
+};
+
 /** 把存档写成「第 n 关开局前」：第一关清档，后面的关写上一关刚通关的存档 */
 export function writeLevelSave(n: number): void {
   if (n <= 1) return State.clear();
-  const s = n === 2 ? L1_DONE : L2_DONE;
+  const s = n === 2 ? L1_DONE : n === 3 ? L2_DONE : L3_DONE;
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, flags: s.flags, items: s.items }));
   } catch {
@@ -122,6 +154,9 @@ if (import.meta.env.DEV) {
     !trace(SHELL).done && '龟甲',
     !isLevel(SCREWS) && '螺柱',
     !luoshuSolved(LUOSHU) && '九宫',
+    !potsSolved(POTS) && '星壶',
+    !syncSolved(SYNC) && '对时',
+    !xiaoxiSolved(SEATS) && '卦牌',
   ].filter(Boolean);
   if (bad.length) console.error(`levelSaves：通关存档里的${bad.join('、')}不再是解，照 logic.ts 改`);
 }

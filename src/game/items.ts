@@ -830,4 +830,38 @@ export const ITEMS: Record<string, ItemDef> = {
       return shadowed(g);
     },
   },
+  // ---- 第四关（指南）
+  shiche: {
+    id: 'shiche',
+    name: '试车记',
+    desc: '车场书几上那卷书，卷面是师父的一页试车记。',
+    note: {
+      title: '试车记',
+      body: `平旦试车。
+校于午，挂鼓车。
+仙人在辕右，鼓四。
+右轮落，折，仙人背辕，鼓四。
+止于台门，下撑。`,
+      sign: '师 记',
+    },
+    build: (m) => textSheet(m, ITEMS.shiche.note!.body),
+  },
+  xia: {
+    id: 'xia',
+    name: '铜辖',
+    desc: '一枚小小的铜辖，卡在卷轴的轴头里。一头圆帽，一根细杆——像是插在什么轴上的。',
+    build: (m) => {
+      const g = new THREE.Group();
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 12), m.bronze);
+      rod.rotation.z = Math.PI / 2;
+      g.add(rod);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), m.bronze);
+      head.position.x = 0.38;
+      g.add(head);
+      const eye = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.01, 8, 16), m.bronzeDark);
+      eye.position.x = -0.37;
+      g.add(eye);
+      return shadowed(g);
+    },
+  },
 };

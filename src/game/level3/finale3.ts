@@ -161,6 +161,7 @@ export function setupFinale(
     if (sunShaft.visible) (sunShaft.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
   });
 
+  const nextLevel = { label: '第四关 · 指南 ›', go: () => ctx.startL4?.() };
   const ready = () => has(L3_FLAG.sync) && has(L3_FLAG.xiaoxi) && has(L3_FLAG.date);
   const finale = async () => {
     state.set(L3_FLAG.finale);
@@ -196,15 +197,17 @@ export function setupFinale(
     await tween(10, (k) => applyDawn(k), ease.inOutSine);
     sfx.finale();
     await wait(2.2);
-    await hud.ending(
+    const pick = await hud.ending(
       // 一行别太长：1024×768 下长行贴着左边缘被裁（冷玩第二轮）
       ['机轮走到「寅」，木人举起一块小牌：地天泰。', '一阳来复，三阳开泰。', '师父在冬至的夜半做成它，插上止轮签，', '让它等到今天才走。', '烛早就短了。窗棂发白，', '第一缕晨光照上案面。'],
-      { title: '水 运', stay: '留 在 这 个 清 晨' },
+      { title: '水 运', stay: '留 在 这 个 清 晨', next: '第 四 关 · 指 南' },
     );
-    void rig.go('dawnStay3', 3.5);
+    hud.setEnded(nextLevel);
     input.locked = false;
     busy.on = false;
-    hud.setEnded();
+    // 直接进下一关就不再拉「留下来」的镜头（和第二关一样）
+    if (pick === 'next') ctx.startL4?.();
+    else void rig.go('dawnStay3', 3.5);
   };
 
   /** 十二个牌座都放了牌（对不对不说：合门才验） */
@@ -242,7 +245,14 @@ export function setupFinale(
       applyDawn(1);
       hud.setChrome(false);
       rig.snap('dawnStay3');
-      hud.setEnded();
+      hud.setEnded(nextLevel);
+    },
+    /** 第四关接手：第三关的晨光（日斑、光柱）收掉，第四关自己有窗下的晨光 */
+    dormant: () => {
+      sunSpot.visible = sunShaft.visible = false;
+      sunSpot.intensity = 0;
+      dawnFill.intensity = 0;
+      stage.grade.uniforms.uWarm.value = 0;
     },
   };
 }
