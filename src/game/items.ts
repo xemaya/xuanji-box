@@ -666,13 +666,14 @@ export const ITEMS: Record<string, ItemDef> = {
   },
   jadeA: {
     id: 'jadeA',
-    name: '玉珏·左',
+    name: '玉珏·右',
     desc: '半块青玉，断口参差。似乎还有另一半。',
+    // side=1 画的是右半璧（缺口朝左）
     build: (m) => buildJadeHalf(m, 1),
   },
   jadeB: {
     id: 'jadeB',
-    name: '玉珏·右',
+    name: '玉珏·左',
     desc: '半块青玉，断口参差。似乎还有另一半。',
     build: (m) => buildJadeHalf(m, -1),
   },

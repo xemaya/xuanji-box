@@ -132,6 +132,26 @@ export class Inventory {
     return m;
   }
 
+  /** 察看、缩略图用完的模型：每次都是新建的几何体和贴图，释放掉；ctx.mats 里共用的材质、贴图不动 */
+  private disposeModel(root: THREE.Object3D): void {
+    const { tex, ...mats } = this.ctx.mats;
+    const shared = new Set<unknown>([...Object.values(mats), ...Object.values(tex)]);
+    const texKeys = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap', 'alphaMap', 'aoMap'] as const;
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh && !(o as THREE.Line).isLine && !(o as THREE.Points).isPoints) return;
+      mesh.geometry?.dispose();
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (!m || shared.has(m)) continue;
+        for (const k of texKeys) {
+          const t = (m as unknown as Record<string, THREE.Texture | null | undefined>)[k];
+          if (t && !shared.has(t)) t.dispose();
+        }
+        m.dispose();
+      }
+    });
+  }
+
   /** 用主渲染器把模型拍成一张小图 */
   private thumb(id: string): string {
     const key = id === 'key' ? `key:${this.keyTeeth.join('')}` : id;
@@ -170,6 +190,7 @@ export class Inventory {
     renderer.setClearAlpha(prevAlpha);
     renderer.shadowMap.enabled = prevShadow;
     rt.dispose();
+    this.disposeModel(model);
     const cv = document.createElement('canvas');
     cv.width = cv.height = size;
     const g = cv.getContext('2d')!;
@@ -259,6 +280,7 @@ export class Inventory {
       ex.root.scale.setScalar(s0 * (1 - k * 0.6));
     }).then(() => {
       this.exGroup.remove(ex.root);
+      this.disposeModel(ex.root);
       this.dim.visible = this.examining !== null;
     });
   }

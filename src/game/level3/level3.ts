@@ -34,7 +34,8 @@ const POEM_R = '冬至子之半天心无改移一阳初动处万物未生时';
 const POEM_L = '玄酒味方淡大音声正希此言如不信更请问庖羲';
 const POEM_NOTE = {
   title: '冬至吟',
-  body: '冬至子之半，天心无改移。\n一阳初动处，万物未生时。\n玄酒味方淡，大音声正希。\n此言如不信，更请问庖羲。',
+  // 整首都是镜下才显的字：包成隐墨（⟦⟧），举着镜读是亮的。普通字在镜下是压暗的，以前整首诗反而最暗
+  body: '⟦冬至子之半，天心无改移。⟧\n⟦一阳初动处，万物未生时。⟧\n⟦玄酒味方淡，大音声正希。⟧\n⟦此言如不信，更请问庖羲。⟧',
   sign: '邵雍',
 };
 
@@ -432,7 +433,8 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   for (const p of xy.pillars)
     input.add(p, {
       views: ['ge'],
-      enabled: active,
+      // 时牌机位里楹柱被屋檐挡着，射线却穿得过去：点屋檐会出楹柱的话、举镜时还弹出楹联
+      enabled: () => active() && rig.current.id !== 'shipai',
       onClick: () => {
         if (ctx.lensOn) readPoem();
         else hud.say('一对楹柱，彩漆剥落得斑斑驳驳，只剩些云头莲瓣。', 4);
@@ -527,7 +529,17 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   if (sc.gateOpen) void openGate(true);
   if (started()) {
     begin();
-    carry();
+    // 后面的关卡已经接手了物品栏，就别再按这一关的清单筛了（否则在第四关里刷新会把第四关的东西筛掉）
+    if (!has('l4_start')) carry();
   }
-  if (has(L3_FLAG.finale)) fin.restore();
+  // 第四关已经开始：第三关的结局不再摆出来（和第二关一样）
+  if (has(L3_FLAG.finale) && !has('l4_start')) fin.restore();
+  /** 第三关留给第四关的把手：小样成了一件安静的陈设，第三关的补光收掉（晨光留不留由第四关定） */
+  ctx.l3 = {
+    dormant() {
+      lamp.intensity = 0;
+      rim.intensity = 0;
+      if (rig.override) rig.override = null;
+    },
+  };
 }

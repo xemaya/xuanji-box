@@ -449,7 +449,19 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   // 金线画在槽的外半段：浮标来回都在龙身遮不到的地方
   const MARK_Z = 0.3;
   const DRY_Z = [0.3, -0.24, 0.2, -0.3];
-  const channel = (alongZ: boolean, sign: number) => {
+  // 每一头槽沿靠螺柱处刻一个方位字：提示按「子位那一头」点名螺柱，场上得看得到这个字
+  const dirCanvas = (ch: string) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `200px ${FONT_SEAL}`;
+    g.fillText(ch, 128, 132);
+    return c;
+  };
+  const channel = (alongZ: boolean, sign: number, name: string) => {
     const g = new THREE.Group();
     const len = 1.62;
     const bed = box(0.26, 0.02, len, chanMat);
@@ -481,6 +493,10 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     motto.scale.x = 0.25;
     motto.position.set(0.315, BH + 0.003, 0);
     g.add(motto);
+    const dc = dirCanvas(name);
+    const dir = flatDecal(dc, 0.13, goldInlay(dc, 0.6));
+    dir.position.set(-0.315, BH + 0.003, 0.42);
+    g.add(dir);
     g.position.set(alongZ ? 0 : sign * 1.5, 0, alongZ ? sign * 1.5 : 0);
     // 槽的局部 +Z 一律朝外：浮标往高的一头跑，就是往 +Z 跑
     if (!alongZ) g.rotation.y = (sign * Math.PI) / 2;
@@ -489,7 +505,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     return g;
   };
   // 顺序与螺柱一致：子、酉、午、卯
-  const chans = SCREW_DIR.map(([dx, dz]) => channel(dx === 0, dx === 0 ? dz : dx));
+  const chans = SCREW_DIR.map(([dx, dz], i) => channel(dx === 0, dx === 0 ? dz : dx, SCREW_NAME[i]));
   // 中池（绕着中柱的一圈）
   const pool = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.62, 48), waterMat);
   pool.rotation.x = -Math.PI / 2;
@@ -764,6 +780,10 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const scGold = flatDecal(sc, S, goldInlay(sc, 0.7));
   scGold.position.y = 0.056;
   hourRing.add(scGold);
+  // 刻度、字的贴花是盖住整个圆盘的方形平面：射线打在透明处也算点中了环（点璧心、点中间空白，环会跳格）。
+  // 贴花不接射线，点环只靠环带本身和下面那圈看不见的粗环
+  // 二分环也一样：它过两极，正好横穿璧心，点璧心会被它接住、外环跳格
+  for (const d of [dTicks, jqGold, hTicks, scGold, colure]) d.raycast = () => {};
   // 环上的大字不进镜下层：举镜时只有刻缝里的合符亮，不被二十四个大字抢了眼
   // 两道环各套一圈看不见的粗环，好抓
   for (const [ring, r] of [

@@ -64,6 +64,12 @@ body {
   opacity: 0.25;
   pointer-events: none;
 }
+/* 格子自己写了 pointer-events:auto，容器上的 none 管不住它：变暗、窥管里看不见的格子也会截走点击 */
+.chrome.dim .inv .slot,
+.chrome.dim .tools .btn,
+body.sighting .inv .slot {
+  pointer-events: none !important;
+}
 /* 察看时镜钮照样能按：拿到眼前的东西也要能举镜照（第二关：镜照璇玑） */
 
 .hidden {
@@ -327,6 +333,7 @@ body {
     opacity 0.5s,
     transform 0.5s;
   pointer-events: none !important;
+  z-index: 12;
 }
 
 .caption.show {
@@ -337,9 +344,12 @@ body {
 /* ---------- 提示 ---------- */
 .hint-box {
   position: absolute;
-  right: 22px;
+  /* 让到物品栏（右侧一列）左边：好几条提示正是叫玩家去点物品栏 */
+  right: 110px;
   top: 72px;
-  width: 300px;
+  width: min(300px, calc(100vw - 122px));
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
   padding: 14px 18px 16px;
   background: rgba(12, 9, 6, 0.92);
   border: 1px solid rgba(227, 187, 108, 0.45);
@@ -661,9 +671,11 @@ body.lens-on .paper .ink {
 
 #title .sub {
   margin: 22px 0 60px;
+  padding: 0 16px;
   font-size: 20px;
   letter-spacing: 0.5em;
   text-indent: 0.5em;
+  text-align: center;
   color: var(--gold-dim);
 }
 
@@ -717,6 +729,37 @@ body.lens-on .paper .ink {
   box-shadow: 0 0 26px rgba(255, 200, 110, 0.3);
 }
 
+/* 测试用的选关（开发版或 ?select）：压低一档，不和「续启」「重新开匣」抢 */
+.title-levels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  color: rgba(227, 187, 108, 0.45);
+  animation: notein 1s;
+}
+
+.title-level {
+  font-family: var(--kai);
+  font-size: 15px;
+  letter-spacing: 0.15em;
+  color: rgba(240, 207, 136, 0.8);
+  background: rgba(20, 14, 8, 0.4);
+  border: 1px solid rgba(227, 187, 108, 0.28);
+  padding: 6px 12px;
+  min-height: 36px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.title-level:hover {
+  background: rgba(227, 187, 108, 0.12);
+}
+
 #title .foot {
   position: absolute;
   bottom: 26px;
@@ -746,8 +789,9 @@ body.lens-on .paper .ink {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  padding-bottom: 7vh;
+  padding: 0 6vw 7vh;
   gap: 4px;
+  text-align: center;
   background: linear-gradient(transparent 28%, rgba(2, 3, 6, 0.6) 55%, rgba(2, 3, 6, 0.86));
   transition: opacity 1.4s;
   pointer-events: none !important;
@@ -806,8 +850,14 @@ body.lens-on .paper .ink {
   left: 22px;
   top: 20px;
   display: flex;
+  align-items: center;
   gap: 12px;
 }
+body:has(#title:not(.gone)) .again,
+body:has(#title:not(.gone)) .again-tip {
+  visibility: hidden;
+}
+
 
 .again .next {
   color: #f0cf88;
@@ -990,7 +1040,8 @@ body.lens-on .paper .ink {
   /* 手指点得中：竖屏手机上不小于四十来像素 */
   .l2-bar button {
     font-size: 13px;
-    min-height: 42px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 6px 8px 6px 11px;
   }
   .l2-dial button {
@@ -1139,6 +1190,10 @@ body.sighting .inv {
   .inv {
     --slot: 58px;
   }
+  .hint-box {
+    right: 88px;
+    width: min(300px, calc(100vw - 100px));
+  }
   .lens-btn {
     width: 64px;
     height: 64px;
@@ -1161,6 +1216,14 @@ body.sighting .inv {
 
 /* 窄屏（竖持手机）：信笺收紧，放不下时可左右拖 */
 @media (max-width: 520px) {
+  #title .sub {
+    font-size: 15px;
+    letter-spacing: 0.3em;
+    text-indent: 0.3em;
+  }
+  .ending p {
+    letter-spacing: 0.12em;
+  }
   .paper {
     height: min(54vh, 430px);
     padding: 30px 20px;
@@ -1191,6 +1254,11 @@ body.sighting .inv {
     top: 62px;
     bottom: 100px;
     gap: 6px;
+  }
+  .hint-box {
+    right: 82px;
+    top: 58px;
+    max-height: calc(100vh - 90px);
   }
   .lens-btn {
     width: 62px;

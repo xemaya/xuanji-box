@@ -189,7 +189,7 @@ export function setupXiaoxi(env: L3Env) {
       onClick: () => {
         if (!seats) {
           if (inv.held === L3_ITEM.tiles) lay();
-          else hud.say('十二个牌座空着。卦牌在物件栏里：拿起来，点门前的漆盘。', 3.5);
+          else hud.say('十二个牌座空着。卦牌在物品栏里：拿起来，点门前的漆盘。', 3.5);
           return;
         }
         if (held === null) {

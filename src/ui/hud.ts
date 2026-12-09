@@ -16,6 +16,21 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: 
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
+/** 触屏（手机、平板）：操作说明换成手指的说法 */
+export const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/** 「拖动环视 · 滚轮远近」的触屏版 */
+export const ZOOM_WORD = COARSE ? '双指远近' : '滚轮远近';
+
+const MUTE_KEY = 'xuanji-box-muted';
+/** 上次是不是关了声音（静音跟着浏览器走，刷新、续启都还是静音） */
+export function mutedPref(): boolean {
+  try {
+    return localStorage.getItem(MUTE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /** 所有 DOM 界面：标题、物品栏、镜钮、字幕、笺、察看说明、终幕 */
 export class Hud {
   private root: HTMLElement;
@@ -41,6 +56,10 @@ export class Hud {
   /** 只改按钮的样子（?mute 开局静音时用），不触发 onMute */
   setMuted: (m: boolean) => void = () => {};
   onExamineClose: (() => void) | null = null;
+  /** 玩家此刻能不能动手（过场、补间里锁着输入时，退后钮、镜钮不响应；代码自己收镜不受它管） */
+  canAct: () => boolean = () => true;
+  private muted = false;
+  private muteBtns: HTMLButtonElement[] = [];
 
   constructor() {
     this.root = document.getElementById('ui')!;
@@ -48,23 +67,18 @@ export class Hud {
     this.root.append(this.chrome);
 
     this.backBtn = el('button', 'btn back hidden', '<span>‹</span> 退后');
-    this.backBtn.onclick = () => this.onBack?.();
+    this.backBtn.onclick = () => {
+      if (this.canAct()) this.onBack?.();
+    };
     this.viewLabel = el('div', 'view-label');
     const tools = el('div', 'tools');
     const hint = el('button', 'btn round', '?');
     hint.title = '提示 (H)';
     hint.onclick = () => this.toggleHint();
-    const mute = el('button', 'btn round', '♪');
-    mute.title = '声音';
-    let muted = false;
-    mute.onclick = () => {
-      muted = !muted;
-      mute.classList.toggle('off', muted);
-      this.onMute?.(muted);
-    };
+    const mute = this.muteButton();
     this.setMuted = (m: boolean) => {
-      muted = m;
-      mute.classList.toggle('off', m);
+      this.muted = m;
+      for (const b of this.muteBtns) b.classList.toggle('off', m);
     };
     const restart = el('button', 'btn round', '↺');
     restart.title = '重新开始';
@@ -75,7 +89,9 @@ export class Hud {
     this.inv = el('div', 'inv');
     this.lensBtn = el('button', 'lens-btn hidden', '<i></i><span>镜</span>');
     this.lensBtn.title = '透光镜 (空格)';
-    this.lensBtn.onclick = () => this.onLens?.();
+    this.lensBtn.onclick = () => {
+      if (this.canAct()) this.onLens?.();
+    };
     this.caption = el('div', 'caption');
     this.hintBox = el('div', 'hint-box hidden');
     this.chrome.append(this.backBtn, this.viewLabel, tools, this.inv, this.lensBtn, this.hintBox);
@@ -88,6 +104,47 @@ export class Hud {
     this.examine = el('div', 'examine hidden');
     this.fadeEl = el('div', 'fade');
     this.root.append(this.note, this.examine, this.fadeEl);
+
+    // 提示框开着时点别处（画面、物品栏、退后）就收起：以前只有再按 ? 或 H 才收得起来
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.hintBox.classList.contains('hidden')) return;
+        const t = e.target as Node;
+        if (this.hintBox.contains(t) || hint.contains(t)) return;
+        this.hintBox.classList.add('hidden');
+      },
+      true,
+    );
+
+    if (COARSE) {
+      const foot = document.querySelector('#title .foot');
+      if (foot) foot.textContent = '拖动环视 · 单击近观 · 点「退后」返回';
+    }
+  }
+
+  /** 静音钮：顶栏一枚，通关后的常驻栏再一枚，两枚同步 */
+  private muteButton(): HTMLButtonElement {
+    const b = el('button', 'btn round', '♪');
+    b.title = '声音';
+    b.classList.toggle('off', this.muted);
+    b.onclick = () => {
+      this.muted = !this.muted;
+      for (const x of this.muteBtns) x.classList.toggle('off', this.muted);
+      try {
+        localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
+      } catch {
+        /* 存不了就只管这一局 */
+      }
+      this.onMute?.(this.muted);
+    };
+    this.muteBtns.push(b);
+    return b;
+  }
+
+  /** 顶栏（退后、物品栏、镜钮）眼下露着没有：通关后的常驻状态、过场里是收着的 */
+  get chromeShown(): boolean {
+    return !this.chrome.classList.contains('gone');
   }
 
   // ---------- 标题 ----------
@@ -96,7 +153,8 @@ export class Hud {
     if (bar) bar.style.width = `${Math.round(k * 100)}%`;
   }
 
-  title(hasSave: boolean): Promise<'new' | 'continue'> {
+  /** levels：测试用的选关钮（开发版或带 ?select 才给）；点了由调用方换页，标题页不收 */
+  title(hasSave: boolean, levels?: { label: string; name: string; go: () => void }[]): Promise<'new' | 'continue'> {
     return new Promise((resolve) => {
       const t = document.getElementById('title')!;
       t.classList.add('ready');
@@ -118,6 +176,19 @@ export class Hud {
         if (!hasSave || confirm('清除全部进度，从头再来？')) go('new');
       };
       menu.append(n);
+      if (levels?.length) {
+        const row = el('div', 'title-levels');
+        row.append(el('span', '', '选关'));
+        for (const lv of levels) {
+          const b = el('button', 'title-level', lv.label);
+          b.title = `${lv.label} · ${lv.name}（从上一关刚通关的存档进）`;
+          b.onclick = () => {
+            if (!hasSave || confirm(`选关会覆盖现在的进度，从${lv.label}开局。继续吗？`)) lv.go();
+          };
+          row.append(b);
+        }
+        menu.append(row);
+      }
     });
   }
 
@@ -307,14 +378,18 @@ export class Hud {
       n.onclick = () => next.go();
       bar.append(n);
     }
+    // 留在结局里时环境声一直响：静音钮也留一枚
+    bar.append(this.muteButton());
     this.root.append(bar);
-    const tip = el('div', 'again-tip', '拖动环视 · 滚轮远近');
+    const tip = el('div', 'again-tip', `拖动环视 · ${ZOOM_WORD}`);
     this.root.append(tip);
   }
 
   /** 撤掉通关后的常驻按钮（进下一关时） */
   clearEnded(): void {
-    document.querySelector('.again')?.remove();
+    const bar = document.querySelector('.again');
+    if (bar) this.muteBtns = this.muteBtns.filter((b) => !bar.contains(b));
+    bar?.remove();
     document.querySelector('.again-tip')?.remove();
     document.querySelector('.ending')?.remove();
     this.chrome.classList.remove('gone');

@@ -11,6 +11,20 @@ export class Sfx {
   private ambienceOn = false;
   muted = false;
 
+  /**
+   * Safari / iOS 只认用户手势里 resume 的 AudioContext：重开后跳过标题页时 init() 不在手势里，
+   * 声音会一直挂起。所以第一次点按、按键时再叫醒一次；切回前台（iOS 会把它打断）也叫醒一次。
+   */
+  wakeOnGesture(): void {
+    const wake = () => {
+      if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume();
+    };
+    for (const ev of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(ev, wake, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) wake();
+    });
+  }
+
   init(): void {
     if (this.ctx) {
       void this.ctx.resume();
@@ -328,8 +342,9 @@ export class Sfx {
     // 匣中隐约的擒纵声
     const tickLoop = () => {
       if (!this.ctx) return;
-      this.noise({ dur: 0.02, type: 'bandpass', freq: 2500, q: 5, vol: 0.012, send: 0.5 });
-      this.noise({ dur: 0.02, type: 'bandpass', freq: 1900, q: 5, vol: 0.009, send: 0.5, delay: 0.5 });
+      // 挂起时别往里排节点：叫醒之前排的只会越积越多
+      if (this.ctx.state === 'running') this.noise({ dur: 0.02, type: 'bandpass', freq: 2500, q: 5, vol: 0.012, send: 0.5 });
+      if (this.ctx.state === 'running') this.noise({ dur: 0.02, type: 'bandpass', freq: 1900, q: 5, vol: 0.009, send: 0.5, delay: 0.5 });
       window.setTimeout(tickLoop, 1000);
     };
     tickLoop();
@@ -339,6 +354,7 @@ export class Sfx {
     let last = 5;
     const playPhrase = () => {
       if (!this.ctx) return;
+      if (this.ctx.state !== 'running') return void window.setTimeout(playPhrase, 2500);
       const count = 1 + Math.floor(Math.random() * 3);
       let t = 0;
       for (let i = 0; i < count; i++) {

@@ -173,7 +173,9 @@ export function buildFront(ctx: Ctx): void {
         if ((k === 0 || k === 1) && b.open !== k) sfx.tick();
         setBolt(b, k);
       },
-      onDragEnd: () => {
+      onDragEnd: (c) => {
+        // 单击交给 onClick 拨：这里再起一段回弹会盖住拨动的动画（铜闩先顿一下再跳）
+        if (c.click) return;
         const to = b.open > 0.5 ? 1 : 0;
         const from = b.open;
         if (to !== (state.has(flag) ? 1 : 0)) sfx.click();
@@ -230,8 +232,8 @@ export function buildFront(ctx: Ctx): void {
         if (!free && Math.abs(knob.rotation.z) >= lim && Math.abs(before) < lim) sfx.deny();
         if (free && Math.abs(knob.rotation.z) >= Math.PI / 2 - 0.06) void openDrawer();
       },
-      onDragEnd: () => {
-        if (drawerOpen) return;
+      onDragEnd: (c) => {
+        if (drawerOpen || c.click) return;
         const from = knob.rotation.z;
         void tween(0.2, (k) => (knob.rotation.z = from * (1 - k)), ease.out);
       },
@@ -245,9 +247,11 @@ export function buildFront(ctx: Ctx): void {
   lens.scale.setScalar(0.85);
   lens.position.set(-0.5, -0.19, -0.7);
   tray.add(lens);
+  // 只在暗屉机位能拿：退回朱雀面时屉板挡在前面，点屉板会隔着板把它们拿走、抢掉进暗屉
+  const inDrawer = () => drawerOpen && ctx.rig.current.id === 'drawer';
   makePickup(ctx, lens, 'lens', {
     views: ['front'],
-    enabled: () => drawerOpen,
+    enabled: inDrawer,
     onPick: () => {
       hud.setLens(true, false);
       window.setTimeout(() => hud.say('按右下角的镜钮（或空格键）举起透光镜。', 6), 2800);
@@ -257,7 +261,7 @@ export function buildFront(ctx: Ctx): void {
   note.rotation.set(-Math.PI / 2, 0, 0.25);
   note.position.set(0.55, -0.2, -0.72);
   tray.add(note);
-  makePickup(ctx, note, 'note2', { views: ['front'], enabled: () => drawerOpen, onPick: () => ctx.inv.click('note2') });
+  makePickup(ctx, note, 'note2', { views: ['front'], enabled: inDrawer, onPick: () => ctx.inv.click('note2') });
 
   // 抽屉机位：俯看拉出来的屉
   ctx.rig.add({
@@ -389,6 +393,8 @@ export function buildFront(ctx: Ctx): void {
     views: ['front'],
     enabled: () => !state.has('seal_front') && !busy,
     onClick: async () => {
+      // 手里没拿着星钥：点铜牌先凑近看（提示说的「单击钥孔凑近看」）；凑近之后再点才说话、插钥
+      if (ctx.rig.current.id === 'front' && ctx.inv.held !== 'key') return void ctx.rig.go('keyhole');
       if (!ctx.inv.has('key')) {
         sfx.deny();
         hud.say(ctx.lensOn ? '镜中照见了锁里的机括——四根簧销，长短不一。' : '一个钥孔。还没有能配它的钥匙。');

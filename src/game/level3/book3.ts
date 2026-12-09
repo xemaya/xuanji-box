@@ -30,9 +30,12 @@ export function bookPages(): { label: string; title: string; body: string; sign?
         '十月廿三　雪。换天梯链三节。',
         '十一月初二　枢轮试水，斗斗皆匀。',
         '十一月初九　削黄杨十二牌。',
-        '⟦十一月十五日，冬至。夜半，小样初成，⟧',
+        // 隐墨一行不超过竖排一列放得下的字数：以前「初|成」「开|泰」被拆到两列
+        '⟦十一月十五日，冬至。⟧',
+        '⟦夜半，小样初成，⟧',
         '⟦月轮当空，圆如此镜。⟧',
-        '⟦一阳来复，待其走到平旦，当见开泰。⟧',
+        '⟦一阳来复，待其走到平旦，⟧',
+        '⟦当见开泰。⟧',
         '十一月十八　风。',
       ].join('\n'),
     },
@@ -46,7 +49,7 @@ export function bookPages(): { label: string; title: string; body: string; sign?
 }
 
 /**
- * 钞本：点物件栏里的钞本就翻开（几页、上面一排页签）。
+ * 钞本：点物品栏里的钞本就翻开（几页、上面一排页签）。
  * 翻到「历日 · 下」记 calendar（照读）；举着透光镜看「日录」记 diary（那一夜、开泰）。
  */
 export function setupBook(env: L3Env) {

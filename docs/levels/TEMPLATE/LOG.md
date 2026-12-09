@@ -18,9 +18,9 @@
 | 关口 | 日期 | 结果 | 附件 |
 |---|---|---|---|
 | G0 开工 | | | |
-| G1 设计 ★ | | | solve 输出、复核报告、评审报告 |
-| G2 逻辑底座 | | | |
-| G3 垂直切片 ★ | | | `_sheet-L<n>.webp`、评审报告 |
-| G4 铺开 | | | |
-| G5 验收 ★ | | | 交付单、冷玩报告 |
-| G6 收尾 | | | HANDOFF.md |
+| G1 设计 ★ | | | solve 输出、`reviews/G1-spec-review-r<轮>.md`、`reviews/G1-design-review-r<轮>.md` |
+| G2 逻辑底座 | | | `src/game/level<n>/logic.ts`、`logic.check.mjs` 全过 |
+| G3 垂直切片 ★ | | | `_sheet-L<n>.webp`、`reviews/G3-art-review.md` |
+| G4 铺开 | | | 每个机关的三态图 `reviews/mech/` |
+| G5 验收 ★ | | | `reviews/G5-acceptance.md`（交付单、冷玩报告） |
+| G6 收尾 | | | HANDOFF.md、README、WORLD、LESSONS |

@@ -403,6 +403,14 @@ export function buildTop(ctx: Ctx, room: Room): void {
     face.add(c);
     clamps.push(c);
   }
+  /** 四面龛里的东西：都取走了，才算这一面看完 */
+  const NICHE = ['got_crank', 'got_gear', 'got_key', 'got_jadeA', 'got_jadeB', 'got_note3'];
+  /** 机位往上找到它属于哪一面（总览自己就是总览） */
+  const faceRoot = (id: string): string => {
+    let v = ctx.rig.views.get(id);
+    while (v?.parent && v.parent !== 'overview') v = ctx.rig.views.get(v.parent);
+    return v?.id ?? id;
+  };
   const release = async (instant: boolean) => {
     free = true;
     const set = (k: number) => clamps.forEach((c) => c.position.set(Math.cos(c.userData.a) * (1.16 + 0.2 * k), Math.sin(c.userData.a) * (1.16 + 0.2 * k), 0.13 - 0.05 * k));
@@ -411,13 +419,19 @@ export function buildTop(ctx: Ctx, room: Room): void {
       return;
     }
     await wait(2.6);
+    // 最后开的那一面，龛里多半还有东西（朱雀龛的笺正是天盘的线索）：等取完、笺读完再把镜头带去天盘。
+    // 玩家自己先离开了这一面，就不拽镜头，只让匣顶响一声
+    const face = faceRoot(ctx.rig.current.id);
+    while (!NICHE.every((f) => state.has(f)) && faceRoot(ctx.rig.current.id) === face) await wait(0.3);
+    while (hud.noteOpen || ctx.inv.isExamining || input.locked || ctx.rig.busy) await wait(0.3);
+    const follow = faceRoot(ctx.rig.current.id) === face;
     input.locked = true;
-    await ctx.rig.go('top', 1.6);
+    if (follow) await ctx.rig.go('top', 1.6);
     sfx.latch();
     await tween(0.9, set, ease.inOut);
     sfx.clunk();
     input.locked = false;
-    hud.say('四象归位。天盘四角的铜扣退开了——三环可以转动。', 6);
+    hud.say(follow ? '四象归位。天盘四角的铜扣退开了——三环可以转动。' : '四象归位。匣顶「咔」的一声：天盘四角的铜扣退开了，三环可以转动。', 6);
   };
   seals.onAll = (instant) => void release(instant);
 

@@ -11,6 +11,8 @@ export interface DragCtx {
   dy: number;
   totalDx: number;
   totalDy: number;
+  /** 松手时：这一下算单击（之后紧跟着 onClick）。onDragEnd 据此别起和 onClick 打架的回弹动画 */
+  click?: boolean;
 }
 
 export interface Interactable {
@@ -124,6 +126,11 @@ export class Input {
   } | null = null;
   private pinch: { d: number } | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
+  /** 已经拉到最远之后还在往外滚的量（像素）：够了才退一级 */
+  private wheelPush = 0;
+  private wheelLast = 0;
+  /** 这一串滚动（含触控板的惯性）已经退过一级了：停手之前不再退 */
+  private wheelHold = false;
   /** 过场时锁住一切输入 */
   locked = false;
   /** 察看物品时由察看层接管 */
@@ -157,9 +164,27 @@ export class Input {
       'wheel',
       (e) => {
         e.preventDefault();
+        const now = performance.now();
+        const gap = now - this.wheelLast;
+        this.wheelLast = now;
+        if (gap > 250) this.wheelHold = false;
+        if (gap > 1000) this.wheelPush = 0;
         if (this.locked || this.overlayHandler) return;
-        const end = this.rig.zoom(Math.sign(e.deltaY) * 0.08);
-        if (end && this.rig.current.parent) this.rig.back();
+        // 按滚动量缩放，而不是每个事件固定 8%：触控板一秒几十个小事件，鼠标一格一个大事件
+        const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+        const end = this.rig.zoom(Math.max(-1, Math.min(1, px / 100)) * 0.08);
+        if (!end) {
+          if (px < 0) this.wheelPush = 0;
+          return;
+        }
+        // 拉到头之后再往外推一把（鼠标约两格）才退一级；退过之后，这一串滚动的余势不再连退
+        if (this.wheelHold || !this.rig.current.parent) return;
+        this.wheelPush += px;
+        if (this.wheelPush >= 160) {
+          this.wheelPush = 0;
+          this.wheelHold = true;
+          this.rig.back();
+        }
       },
       { passive: false },
     );
@@ -329,6 +354,7 @@ export class Input {
       return;
     }
     if (d.ia && d.ctx) {
+      d.ctx.click = click;
       d.ia.onDragEnd?.(d.ctx);
       if (click) d.ia.onClick?.(d.ctx);
       return;

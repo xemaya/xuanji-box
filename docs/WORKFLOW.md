@@ -37,9 +37,11 @@
 | 文件 | 什么时候写 | 写什么 |
 |---|---|---|
 | `LOG.md` | 开工起，每道关口、每个决定 | 现在在哪道关口、做了什么决定（和理由）、下一步、未决问题 |
-| `DESIGN.md` | G1 | 器物、文化内核、结局一幕、思考步表、依赖图、机关清单、美术计划 |
+| `DESIGN.md` | G1 | 器物、文化内核、结局一幕、思考步表、依赖图、诚实条件、机关清单、风险、和别的关的协调、美术计划 |
 | `spec.mjs` | G1 起，设计一改就跟着改 | 依赖图，给求解器 |
 | `HANDOFF.md` | G6 | 下一关从什么状态开局、带什么物品、留了哪些把手和伏笔 |
+| `logic.check.mjs` | G2 | 纯逻辑自检：直接 import 本关 `logic.ts`，断言答案唯一、提示第三档真能解、读档可见性这类事。仓库没有测试框架，`node docs/levels/L<n>/logic.check.mjs` 跑 |
+| `reviews/` | G1 起 | 独立代理的报告和验收记录，命名照第二关：`G1-spec-review-r<轮>.md`、`G1-design-review-r<轮>.md`、`G3-art-review.md`、`G5-acceptance.md`；三态图放 `reviews/mech/`。（第三关用的是 `round<轮>.md`、`art-G3.md`，旧文件不改名） |
 
 **文件是记忆，对话不是。** 一个决定在做出的当下就写进 LOG.md 或 DESIGN.md。
 对话会被压缩，压缩后的摘要不保证留下设计意图——原第四关的设计笔记就是这样丢的。
@@ -56,6 +58,8 @@ G0 开工 → G1 设计关口★ → G2 逻辑底座 → G3 垂直切片 + 美�
 ### G0 开工
 
 - 读完上下文包；复制 TEMPLATE 建好本关目录；LOG.md 写下「G0 完成」。
+- **先看上一关 LOG 的关口表走到了哪**：HANDOFF 是 G6 写的。上一关的 G6 一行还空着，它的 HANDOFF 可能是旧版的，
+  先和代码（上一关的 `logic.ts`、结局那一段）对一遍，对不上就停下来问用户，不要照着一份过时的交接开工。
 - **查交接契约好不好猜**：上一关 HANDOFF 交下来的值（时刻、方位、物品）如果会成为本关某一步的答案，先问它是不是最出名、
   最顺手会试的那个（第二关的「冬至·子」就是，五轮都绕不开）。是的话，在开工时就和上一关商量，别等 G1 复核才发现。
 - **相邻两关同时做（或重做）时**：编号小的一关拥有交接契约；契约、spec 里的 systems / pattern 一改，相邻关的跨关检查数字会跟着变，
@@ -66,7 +70,9 @@ G0 开工 → G1 设计关口★ → G2 逻辑底座 → G3 垂直切片 + 美�
 按 METHOD 第四节的 1–5 步设计，交给用户的东西：
 
 1. `DESIGN.md`：器物与选它的理由（对着 METHOD 四·1 的三条和否决清单）、文化内核那一句话、结局一幕、
-   思考步表（每步三行：线索从哪来 / 在哪兑现 / 为什么试不出来）、`npm run solve -- L<n> --mermaid` 的依赖图；
+   思考步表（每步三行：线索从哪来 / 在哪兑现 / 为什么试不出来）、`npm run solve -- L<n> --mermaid` 的依赖图、
+   **诚实条件**（复核认下 blind / told / sweep 时靠的前提，例如「卦轮只刻名、不刻爻画」「错了只卡错的那一盘，不给方向」；
+   写进 DESIGN，不能只写在 spec 注释里。G2、G3 照做，哪条做不到，对应那步的归类要改）；
 2. `npm run solve -- L<n>` 的完整输出，门槛全过（包括最后五条跨关检查：有关联、不雷同，METHOD 第六节）；
 3. **spec 复核代理**的报告（提示词见第五节）。复核指出 told / sweep / blind 写得不诚实的，先改 spec 再交；
    **复核判下来的数才算数**：求解器全过只说明 spec 自洽，关口记录里写复核后的思考步数。复核判掉 ≥ 2 个思考步的，改完再派一对新代理复核；
@@ -99,7 +105,9 @@ G0 开工 → G1 设计关口★ → G2 逻辑底座 → G3 垂直切片 + 美�
 
 - 每个机关的纯逻辑写进 `src/game/level<n>/logic.ts`：不碰 three、不碰 DOM（照 `src/game/puzzles/logic.ts`）；
 - 机关模型写进 `tools/solver/mechs.mjs`，数据从 logic.ts import——求解器算的就是玩家玩的那一份；
-- 存档 flag、`hints<n>()`、读档恢复的骨架先立起来。
+- 存档 flag、`hints<n>()`、读档恢复的骨架先立起来；
+- 写 `docs/levels/L<n>/logic.check.mjs`（照第二、三关的）：答案唯一、开局不是答案、提示第三档按它说的做真能解、
+  读档时 DESIGN 的诚实条件（什么时候看不见）都成立。`node docs/levels/L<n>/logic.check.mjs` 全过才进 G3，之后改 logic.ts 都再跑一次。
 
 ### G3 垂直切片 + 美术关口 ★
 
@@ -117,8 +125,10 @@ G0 开工 → G1 设计关口★ → G2 逻辑底座 → G3 垂直切片 + 美�
 
 ### G5 验收 ★
 
-1. 照 [ACCEPTANCE.md](ACCEPTANCE.md) 走完六道（自己冷走、`cost()`、手势、最弱项巡检、画面版式、交付单）；
-2. **冷玩代理**从上一关的真实结局存档开始玩一遍（提示词见第五节）；
+1. 照 [ACCEPTANCE.md](ACCEPTANCE.md) 走完第 0–7 道：第 0 道机器能验的（求解器、`logic.check.mjs`、shots、读档夹具、旧存档迁移）、
+   第 1 道自己冷走（填 `cost()` 表）、**第 2 道机关逐个过（每个机关在操作机位下初始 / 一半 / 做对三张图，一个机关都不能少）**、
+   第 3 道手势、第 4 道最弱项巡检、第 5 道画面版式、第 6 道交付单、第 7 道冷玩代理；
+2. 第 7 道的**冷玩代理**从上一关的真实结局存档开始玩一遍（准备步骤和提示词见第五节）；
 3. 最终的 `npm run solve -- L<n>` 和 `npm run shots -- L<n>`；
 4. 交付单交给用户，**写明没把握的地方**；有已知短板就说「不该交」，而不是带着它交。
 
@@ -127,7 +137,7 @@ G0 开工 → G1 设计关口★ → G2 逻辑底座 → G3 垂直切片 + 美�
 - `HANDOFF.md`：给下一关；
 - `WORLD.md`：这件器物标成已用，故事线往前推一格，新埋的伏笔记下；
 - `LESSONS.md`：只加**以后每一关都用得上**的经验，标上关卡号；只跟这一关有关的细节留在本关目录；
-- README：关卡简介、操作、流程（剧透）各加一段；
+- README：关卡简介、操作、流程（剧透）各加一段，「结构」「美术」两节跟着改（新文件、新贴图）；
 - LOG.md 写「完成」。提交与推送只在用户要求时做。
 
 ---
@@ -186,8 +196,26 @@ G0 开工 → G1 设计关口★ → G2 逻辑底座 → G3 垂直切片 + 美�
 
 ### 冷玩（G5）
 
-先由主代理把浏览器存档设成上一关通关时的真实存档（`localStorage['xuanji-box-save-v1'] = fixtures['<上一关>_finale']`），
-开好 `http://localhost:5183/`（**不带 `?play`**），再派代理：
+先由主代理把浏览器停在**上一关通关时的真实存档**上，再派代理。上一关的结局 flag：第一关是 `finale`，第二关 `l2_finale`，
+第三关 `l3_finale`（以后各关 `l<n>_finale`）。下面用 `<结局>` 代指它。
+
+1. **确认有夹具。** 夹具只在 `?play` 下真玩到那一步时自动录下，存在**那个页面所在 origin** 的 `localStorage['xuanji-box-fixtures']` 里，不进仓库。
+   `npm run dev` 起来后，在 `http://localhost:5183/?play&mute` 的控制台跑 `__xj.fixtures()`：列表里有 `<结局>` 就往下走；
+   没有，就在这个页面把前面几关真玩到上一关结局，让它录下来。不要手写存档（ACCEPTANCE 第 0 道）。
+   来不及真玩的话，可以用选关 `?mute&level=<n>` 直接进本关（上一关的通关存档在 `src/game/levelSaves.ts`，进关走游戏自己的路径，
+   只是跳过了上一关的结局和标题页），交付单里写明。
+2. **在构建产物上跑**（默认做法）。别的 session 同时在改代码时，dev server 的热更新隔几十秒整页刷新一次，
+   代理的点击会落在标题页的「重新开匣」上，存档被清掉（LESSONS 六·21）。构建产物不热更新：
+   - `npm run build && npm run preview`（默认 5184 端口；被占了 Vite 会换一个，以终端打印的地址为准）。
+   - 端口不同就是另一个 origin，读不到 5183 录下的夹具，要搬过去。在 5183 的页面控制台跑
+     `JSON.stringify(JSON.parse(localStorage['xuanji-box-fixtures'])['<结局>'])`，得到一串存档文字；
+   - 打开 preview 的页面，在控制台跑 `localStorage.setItem('xuanji-box-save-v1', '<上一步那串>')`，再打开 `http://localhost:5184/?mute`（端口以 preview 打印的为准；**不带 `?play`**）。
+   - 确定没有别的 session 在改代码时，也可以留在 dev server 上：在 `?play` 页跑 `__xj.load('<结局>')`（写进存档并刷新），再打开 `http://localhost:5183/?mute`。
+3. 页面应当停在标题页，有「续 启」。`?mute` 让游戏一开局就静音，反复刷新也不出声。
+4. 浏览器面板在后台时动画被节流、演出不走（LESSONS 六·21）。拿不到前台的话，第三关的做法是：开 `?play` 页（跳过标题，从结局画面起），
+   只许代理跑 `await __xj.run(2)` 推时钟，别的 JS 一律不许。这偏离了下面的提示词，交付单里写明。
+
+然后派代理：
 
 > 你是第一次玩这个解谜游戏的玩家。浏览器里已经开着游戏（标题页，有存档），点「续启」开始，然后进入下一关。
 > 规则：只能看屏幕、用鼠标点击 / 拖动 / 滚轮、按键盘；**不许**运行 JavaScript，**不许**读任何代码或文档文件。
@@ -203,13 +231,16 @@ G0 开工 → G1 设计关口★ → G2 逻辑底座 → G3 垂直切片 + 美�
 
 ## 六、工具速查
 
+环境：Node ≥ 22.18（求解器、`logic.check.mjs` 直接 import `.ts`）；Python 3 + Pillow（带 WebP 支持）+ numpy（`npm run shots`、`art/*.py`）。
+
 | 命令 | 用途 |
 |---|---|
 | `npm run solve` | 所有关卡的思考量对照表 |
 | `npm run solve -- L<n>` | 一关的详细报告 + 门槛判定（不过线退出码 1） |
 | `npm run solve -- L<n> --mermaid` | 依赖图，贴进 DESIGN.md |
 | `XJ_NOCACHE=1 npm run solve …` | 不用缓存重算。平时机关穷举按源码哈希缓存在 `node_modules/.cache/xuanji-solver/`，只改 spec 时一次零点几秒 |
-| `npm run shots -- L<n>` | 截图对第一关的七项统计 + 对照图 |
+| `node docs/levels/L<n>/logic.check.mjs` | 本关纯逻辑自检（G2 写，改 logic.ts 后再跑） |
+| `npm run shots -- L<n>` | 截图对第一关的七项统计 + 对照图（要 Python 3 + Pillow、numpy：`python3 -m pip install pillow numpy`） |
 | `python3 tools/art/compare.py --all` | 所有关卡并排的对照图 |
 | `__xj.shot(set, name)` | `?play` 下截当前画面存盘（只在 `npm run dev` 下） |
 | `__xj.fixtures() / load(flag) / cost() / sloppy()` | 验收工具，见 ACCEPTANCE.md |

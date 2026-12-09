@@ -58,7 +58,7 @@ t('读档：旧存档取过玉衡就当屉已开', () => {
 t('提示：每一处三档，顺序对', () => {
   const run = (flags, screws) => L.hintsL2((f) => flags.includes(f), screws);
   assert.equal(run([]).length, 3);
-  assert.match(run(['l2_water'], L.SCREW_START)[2], /「子」位这一头高了 3 格/);
+  assert.match(run(['l2_water'], L.SCREW_START)[2], /刻着「子」的那一头高了 3 格/);
   assert.match(run(['l2_water', 'l2_level'])[0], /纵横十五/);
   const F = ['l2_water','l2_level','l2_luoshu','got_yuheng','got_page','l2_core','l2_tube'];
   assert.match(run(F)[0], /先正其极/);

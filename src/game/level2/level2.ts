@@ -9,8 +9,9 @@ import { canvasTex, lathe, shadowed, twistGlyph, type Mats } from '../mats';
 import { DIPPER, DIPPER_LINES } from '../puzzles/top';
 import type { Room } from '../room';
 import { SKY_LAYER } from '../sky';
+import { COARSE } from '../../ui/hud';
 import { buildArmillary, POINTER_AT, SCREW_DIR } from './armillary';
-import { CHEN, CLOCK_START, clockCloses, CRANK_STEP, hintsL2, isLevel as levelOf, L2_FLAG, L2_SAVE, litLines, LUOSHU_LINES, LUOSHU_START, luoshuSolved, LV, measureResult, poleSet, SCREW_MAX, SCREW_START, sceneFromFlags, swapTiles, VIEW_RADIUS } from './logic';
+import { CHEN, CLOCK_START, CLOCK_TARGET, clockCloses, CRANK_STEP, hintsL2, isLevel as levelOf, L2_FLAG, L2_SAVE, litLines, LUOSHU_LINES, LUOSHU_START, luoshuSolved, LV, measureResult, poleSet, FOLLOW_DEG, POLE_MARK_RADIUS, SCREW_MAX, SCREW_START, sceneFromFlags, swapTiles, VIEW_RADIUS } from './logic';
 import { buildLuoshu, tileRest } from './luoshu';
 
 /**
@@ -224,12 +225,7 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   const candleBase = () => (started() ? 22 * (1 + 0.6 * night) : 0);
 
   // ---------- 浑仪案角的水壶 ----------
-  // 旧存档里的砚滴就是它
-  if (state.has('got_dropper')) state.set('got_ewer');
-  if (state.items.includes('dropper')) {
-    state.items = state.items.map((i) => (i === 'dropper' ? 'ewer' : i));
-    state.save();
-  }
+  // 旧存档里的砚滴就是它（换名在 State.load 里做，要赶在 main.ts 滤掉物品表里没有的物品之前）
   const ewer = buildEwer(mats);
   // 进关机位下的左手案角：空着的一块案面，不会被字幕压住；壶嘴朝着水趺
   ewer.position.set(-2.35, 0, 2.35);
@@ -312,7 +308,8 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   input.addZone(board.zone, 'armilBoard', 'armilBase', started);
   input.addZone(board.zone, 'armilBoard', 'armilDrawer', started);
 
-  input.addZone(arm.timeZone, 'armilTime', 'armilCore', () => active() && !state.has('l2_time'));
+  // 推合之后也进得去：合符要能读第二次（点金针框凑近刻缝）
+  input.addZone(arm.timeZone, 'armilTime', 'armilCore', () => active());
 
   // 调色终道的整屏明暗，走游戏时钟
   const fadeTo = (v: number, dur: number) => {
@@ -723,7 +720,8 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
 
   input.add(arm.coreZone, {
     views: ['armilCore'],
-    enabled: () => active() && !state.has('l2_tube'),
+    // 只在璇玑机位本身：定时子机位里它罩在两环前面，会抢走点环上的字
+    enabled: () => active() && !state.has('l2_tube') && rig.current.id === 'armilCore',
     onClick: () => {
       if (!state.has('l2_core')) {
         if (!ctx.inv.has('xuanji')) {
@@ -773,6 +771,11 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  四、定时两环：外环十二律、内环十二辰；推合金针框才验（H6、H15）；推合后再点金针框凑近刻缝
   // =====================================================================
+  // 旧版第二关的存档：有 l2_time（旧意思是拨到冬至子时）却没有两环的新键。两环既然已合，就摆在黄钟·子
+  if (state.has(L2_FLAG.time) && state.get<number | null>(L2_SAVE.lv, null) === null && state.get<number | null>(L2_SAVE.chen, null) === null) {
+    state.flags[L2_SAVE.lv] = CLOCK_TARGET[0];
+    state.set(L2_SAVE.chen, CLOCK_TARGET[1]);
+  }
   const steps = { lv: state.get<number>(L2_SAVE.lv, CLOCK_START[0]), chen: state.get<number>(L2_SAVE.chen, CLOCK_START[1]) };
   /** 两环转动不带天：推合之前是今夜，推合之后是黄钟·子那一夜 */
   const theta = () => (state.has(L2_FLAG.time) ? 0 : NOW_THETA);
@@ -846,8 +849,13 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
         par.updateWorldMatrix(true, false);
         const local = par.worldToLocal(c.point.clone()).sub(ring.position);
         // 和 angleAround 同一个量法：绕 AX（y），从 REF（z）量到 AX×REF（x）
+        // 离环心太近的点（璧心、中间空白）不算点在环上：角度在那儿没意义
+        if (Math.hypot(local.x, local.z) < 1.3) return;
         const a = Math.atan2(local.x, local.z);
-        void setRing(which, mod(Math.round((a - ring.rotation.y) / RING_STEP), 12));
+        const s = mod(Math.round((a - ring.rotation.y) / RING_STEP), 12);
+        // 点到的就是框里那个字：多半是想点金针框（框中间的点击板有三成多被环带先接住）
+        if (s === under(ring)) return void framePress();
+        void setRing(which, s);
       },
     });
   };
@@ -889,13 +897,22 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     input.locked = false;
     pushing = false;
   };
+  /** 点金针框：没合就推合，合了就凑近刻缝 */
+  const framePress = () => {
+    if (!state.has(L2_FLAG.time)) void pushRings();
+    else seamView();
+  };
   input.add(arm.pointer, {
     views: ['armilTime'],
     enabled: () => active(),
-    onClick: () => {
-      if (!state.has(L2_FLAG.time)) void pushRings();
-      else seamView();
-    },
+    onClick: framePress,
+  });
+  // 推合之后回到两环跟前：说一句怎么再读刻缝（只说怎么看，不说读出什么）
+  let toldSeam = false;
+  rig.onChange.push((v) => {
+    if (v.id !== 'armilTime' || toldSeam || !active() || !state.has(L2_FLAG.time) || state.has(L2_FLAG.finale)) return;
+    toldSeam = true;
+    hud.say('两环已经推合。点金针框，凑近看相接处的刻缝。', 5);
   });
   /** 凑近刻缝：机位对准金针框下面那一段缝，顺着极轴看下去 */
   const seamView = () => {
@@ -1116,7 +1133,8 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
       // 缓动中按下的机钮，转到了再办（冷玩：刚点完星盘就按「定极」，没反应也没字幕）
       const f = afterSlew;
       afterSlew = null;
-      f?.();
+      // 转的途中已经退出窥管了：排着的机钮作废（否则终章会在窥管外开始，圆窗一直盖在结局上）
+      if (sighting) f?.();
     });
   };
   let afterSlew: (() => void) | null = null;
@@ -1165,9 +1183,11 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   const bar = document.createElement('div');
   bar.className = 'l2-bar';
   chart.parentElement!.append(bar);
-  const btn = (label: string, fn: () => void) => {
+  /** tip：鼠标停在机钮上时的用途说明（试玩反馈：看着提示也不知道这排机钮各管什么） */
+  const btn = (label: string, tip: string, fn: () => void) => {
     const b = document.createElement('button');
     b.textContent = label;
+    b.title = tip;
     b.addEventListener('pointerdown', (e) => e.stopPropagation());
     b.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1185,9 +1205,10 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   readout.className = 'l2-read';
   bar.parentElement!.append(readout);
   /** 刻度轮：按住连拧 */
-  const dial = (label: string, fn: (d: number) => void) => {
+  const dial = (label: string, tip: string, fn: (d: number) => void) => {
     const w = document.createElement('span');
     w.className = 'l2-dial';
+    w.title = tip;
     w.innerHTML = `<b>${label}</b>`;
     for (const d of [-1, 1]) {
       const b = document.createElement('button');
@@ -1213,7 +1234,7 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     return w;
   };
 
-  const told = { crank: false, free: false, time: false };
+  const told = { crank: false, follow: false, free: false, time: false, measure: false };
   let cranking = false;
   const crankOnce = async () => {
     if (cranking) return;
@@ -1221,13 +1242,18 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     input.locked = true;
     // 摇之前准星里（视野之内）最靠近正中的那颗亮星，在玉片上留个印
     let marked = false;
+    // 它就在准星正中（FOLLOW_DEG 以内）：摇完窥管跟着它走，不用每格都自己把它找回来（试玩反馈）。
+    // 准星停在空处（比如北辰绕着转的那个圆心）时没有星在正中，不跟
+    let follow: (typeof bright)[number] | null = null;
     if (!state.has(L2_FLAG.pole)) {
       const b = nearestBright(aim, VIEW_RADIUS);
       if (b) {
-        marks.push(b.d.clone().applyQuaternion(skyQ(_q)));
+        const w = b.d.clone().applyQuaternion(skyQ(_q));
+        marks.push(w);
         while (marks.length > MARK_MAX) marks.shift();
         saveMarks();
         marked = true;
+        if (sep(w, dirOf(gsy, gsp, _g)) < FOLLOW_DEG * D2R) follow = b;
       }
     }
     sfx.gear();
@@ -1236,13 +1262,25 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     crank = (crank + 1) % 8;
     state.set(L2_SAVE.crank, crank);
     applyTheta();
+    if (follow) {
+      // 黑着的时候直接落到它的新位置上，不走缓动（亮起来时它已经在准星正中，印子在它原来的地方）
+      const w = follow.d.clone().applyQuaternion(skyQ(_q));
+      sy = gsy = gsy + wrapPi(Math.atan2(-w.x, -w.z) - gsy);
+      sp = gsp = clamp(Math.asin(clamp(w.y, -1, 1)), -86 * D2R, 86 * D2R);
+      // 每帧那段只在目标和现值有差时才摆准星；两个一起改了，要自己摆一次
+      poseAim();
+      state.set(L2_SAVE.aim, [gsy, gsp]);
+    }
     drawMarks();
     await wait(0.18);
     sfx.clunk(0.4);
     await fadeTo(1, 0.25);
     input.locked = false;
     cranking = false;
-    if (marked && !told.crank) {
+    if (follow && !told.follow) {
+      told.follow = told.crank = true;
+      hud.say('转仪一格。窥管跟着准星正中那颗星转了过去；它原来的位置，在玉片上留了个印。', 6);
+    } else if (marked && !told.crank) {
       told.crank = true;
       hud.say('转仪一格。方才准星里那颗星的位置，在玉片上留了个印。', 5);
     }
@@ -1251,7 +1289,10 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     if (state.has(L2_FLAG.pole)) return;
     if (!poleSet(toPlane(aim))) {
       sfx.deny();
-      hud.say('极未正。', 2.5);
+      // 只说印够不够，不给方向、不给距离（H4）：玩家分得清是印还没攒够，还是圆心没点准
+      const near = marks.filter((m) => sep(m, aim) < POLE_MARK_RADIUS * D2R).length;
+      if (near < 3) hud.say('极未正。准星这一带，玉片上还没几个印。', 3.5);
+      else hud.say('极未正。', 2.5);
       return;
     }
     input.locked = true;
@@ -1267,6 +1308,7 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     gphi = PHI;
     drawMarks();
     refreshBar();
+    introBar();
     await wait(1.4);
     hud.setSight(sighting, false);
     input.locked = false;
@@ -1312,21 +1354,24 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     const a = raFrom(l, jiaoL);
     return [d * Math.cos(a), d * Math.sin(a)];
   };
-  const bBig = btn('星盘', () => setBigChart(!chart.classList.contains('big')));
-  const bCrank = btn('转仪', () => void crankOnce());
-  const bPole = btn('定极', () => void setPole());
-  const bOrigin = btn('定始', setOrigin);
-  const dRu = dial('赤道', (d) => {
+  const bBig = btn('星盘', '展开或收起寻星盘；点盘上哪儿，窥管就转到哪儿', () => setBigChart(!chart.classList.contains('big')));
+  const bCrank = btn('转仪', '摇一格，天转一个半时辰；准星里那颗星的位置在玉片上留个印，准星正对着它时窥管跟着它走', () => void crankOnce());
+  const bPole = btn('定极', '把极轴定在准星所指的地方', () => void setPole());
+  const bOrigin = btn('定始', '把「始」针拨到准星里那颗星上：入宿度从它量起', setOrigin);
+  const dRu = dial('赤道', '入宿度：从「始」针那颗星往东量，拧到哪儿窥管转到哪儿', (d) => {
     const r = reading();
     aimAt(mod(Math.round(r.ru) + d, 365), Math.round(r.quji));
+    // 准星也存下：读档时准星只从 aim 恢复（以前拧完刷新，准星回到拧之前）
+    state.set(L2_SAVE.aim, [gsy, gsp]);
     saveDials();
   });
-  const dQuji = dial('去极', (d) => {
+  const dQuji = dial('去极', '去极度：从天极量起，拧到哪儿窥管转到哪儿', (d) => {
     const r = reading();
     aimAt(Math.round(r.ru), clamp(Math.round(r.quji) + d, 1, 181));
+    state.set(L2_SAVE.aim, [gsy, gsp]);
     saveDials();
   });
-  const bRecord = btn('记', record);
+  const bRecord = btn('记', '记下准星所指的这颗星', record);
   void bCrank;
   const refreshBar = () => {
     const pole = state.has(L2_FLAG.pole);
@@ -1335,6 +1380,19 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     readout.style.display = pole ? '' : 'none';
   };
   refreshBar();
+  /** 机钮第一次露面时挨个亮一下（触屏上没有悬停说明，至少看得出有哪几样、在哪儿） */
+  const introduced = new Set<HTMLElement>();
+  const introBar = () => {
+    let i = 0;
+    for (const e of [bBig, bCrank, bPole, bOrigin, dRu, dQuji, bRecord]) {
+      if (introduced.has(e) || e.style.display === 'none') continue;
+      introduced.add(e);
+      e.animate(
+        [{ boxShadow: '0 0 0 0 rgba(255, 214, 140, 0)' }, { boxShadow: '0 0 16px 3px rgba(255, 214, 140, 0.85)' }, { boxShadow: '0 0 0 0 rgba(255, 214, 140, 0)' }],
+        { duration: 650, delay: 400 + i++ * 300, easing: 'ease-in-out' },
+      );
+    }
+  };
 
   /** 圆窗是按短边画的：竖屏时把纵向视角放大，让圆窗里看到的天和横屏一样宽 */
   const applySightFov = () => {
@@ -1386,15 +1444,21 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     await fadeTo(1, 0.5);
     input.locked = false;
     if (!state.has('l2_pole')) {
-      if (!told.free) hud.say('拖动游衡；点角上的星盘，窥管就转过去，右边「星盘」能把它展开。「转仪」一格转三个时辰，「定极」把极轴定在准星所指。', 8);
+      if (!told.free) hud.say(`拖动游衡；点角上的星盘，窥管就转过去，右边「星盘」能把它展开。「转仪」一格转一个半时辰，「定极」把极轴定在准星所指。${COARSE ? '' : '鼠标停在机钮上，看它管什么。'}`, 9);
       told.free = true;
     } else if (!state.has('l2_time')) {
       hud.say('窥管里还是今夜的天。玉衡所刻的那一夜还没定——退出去，点球上那两道刻着字的环。', 7);
+    } else if (!state.has(L2_FLAG.found) && !told.measure) {
+      // 量星这几样机钮只在这里第一次露面：讲清各管什么，不讲从哪颗星量、量几度
+      told.measure = true;
+      hud.say('「定始」把「始」针拨到准星里那颗星上；「赤道」「去极」两枚刻度轮从它量起，拧到哪儿窥管就转到哪儿；量到了，按「记」。', 9);
     }
+    introBar();
   };
   const leaveSight = () => {
     if (!sighting) return;
     sighting = false;
+    afterSlew = null;
     setBigChart(false);
     rig.override = null;
     input.grab = null;
@@ -1441,14 +1505,16 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   }
 
   // 点玉衡（或它的目盏）凑上去望
+  // 定时、刻缝机位里不接：玉衡目端那颗看不见的抓取球会盖住辰环上的字，点字却进了窥管
+  const notAtRings = () => rig.current.id !== 'armilTime' && rig.current.id !== 'armilSeam';
   input.add(arm.tube, {
     views: ['armil'],
-    enabled: () => active() && state.has('l2_tube'),
+    enabled: () => active() && state.has('l2_tube') && notAtRings(),
     onClick: () => void enterSight(),
   });
   input.add(arm.core, {
     views: ['armilCore'],
-    enabled: () => active() && state.has('l2_tube'),
+    enabled: () => active() && state.has('l2_tube') && notAtRings(),
     onClick: () => void enterSight(),
   });
 

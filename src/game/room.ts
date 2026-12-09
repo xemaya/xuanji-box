@@ -247,6 +247,8 @@ export function buildRoom(ctx: Ctx): Room {
     } else {
       ctx.input.add(letter, {
         views: ['overview'],
+        // 只在总览、案头机位能拿：各面的近观里，射线会穿过匣子点到后面案上的信，抢掉点匣面
+        enabled: () => ctx.rig.current.id === 'overview' || ctx.rig.current.id === 'desk',
         onClick: () => {
           ctx.input.remove(letter);
           letter.visible = false;
