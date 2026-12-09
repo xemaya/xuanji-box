@@ -35,15 +35,12 @@ t('正极：北辰摇一格还在视野里，离极 > 4° 的星一格就出视�
   const crit = L.VIEW_RADIUS / (2 * Math.sin(L.CRANK_STEP / 2));
   assert.ok(crit > 3.8 && crit < 4.0, `临界 ${crit}`);
 });
-t('正极：对准北辰按定极不对；三个印子的圆心就是天极', () => {
-  const bc = [L.BEICHEN_OFFSET * Math.cos(1), L.BEICHEN_OFFSET * Math.sin(1)];
-  assert.equal(L.poleSet(bc), false);
-  const c = L.circumcentre(bc, L.afterCrank(bc, 1), L.afterCrank(bc, 2));
-  assert.ok(L.poleSet(c));
-  // 印子是星的真实位置（自动留印），不带手误；手误在「目测把准星拖到圆心」——容差 POLE_TOL 内都算对
-  assert.ok(L.poleSet([0.4, -0.4]));
-  assert.equal(L.poleSet([0.5, 0.5]), false);
-  assert.equal(L.circumcentre([0,0],[1,1],[2,2]), null);
+t('正极：准星离北辰 BEICHEN_TOL 以内按定极就对（第二次改，用户定）', () => {
+  assert.ok(L.poleSet(0));
+  assert.ok(L.poleSet(L.BEICHEN_TOL));
+  assert.equal(L.poleSet(L.BEICHEN_TOL + 0.1), false);
+  // 北辰旁边最近的亮星也要分得开：真天极离北辰 2.5°，对准真天极的空处不算
+  assert.equal(L.poleSet(L.BEICHEN_OFFSET), false);
 });
 t('量星：始针在角上、度数对才是客星；否则按准星里有没有星回话', () => {
   assert.equal(L.measureResult(true, 3, 101, true), 'guest');

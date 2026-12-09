@@ -12,6 +12,7 @@ import { setupDate } from './date3';
 import { setupBook } from './book3';
 import { setupFinale } from './finale3';
 import { buildFuxiScreen, buildXiaoyang, columnCanvas } from './xiaoyang';
+import { buildL3Table, L3_TABLE, onTable } from './station3';
 
 /**
  * 第三关《水运》：案角的水运仪象台小样（设计见 docs/levels/L3/DESIGN.md，纯逻辑在 ./logic.ts）。
@@ -20,12 +21,12 @@ import { buildFuxiScreen, buildXiaoyang, columnCanvas } from './xiaoyang';
  * 平水、对时、卦牌、时牌、日录、结局只有形，G4 接上。
  */
 
-/** 小样在案上的位置：案右前角，旧漏刻那一带，正面朝左前方转一点 */
-const XY_POS = new THREE.Vector3(6.35, 0, 2.55);
+/** 小样、砚屏、钞本在第三关自己的条案上（station3.ts）；数是旧布局（书案右前角）的，onTable 整套平移过去 */
+const XY_POS = onTable(6.35, 0, 2.55);
 const XY_YAW = -0.32;
-const FUXI_POS = new THREE.Vector3(3.05, 0, 4.55);
+const FUXI_POS = onTable(3.05, 0, 4.55);
 const FUXI_YAW = 0.12;
-const BOOK_POS = new THREE.Vector3(1.75, 0, 4.75);
+const BOOK_POS = onTable(1.75, 0, 4.75);
 /** 这一关带进来的东西 */
 const L3_KEEP = ['lens'];
 
@@ -68,6 +69,9 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  器物
   // =====================================================================
+  const table3 = buildL3Table(ctx);
+  // 条案左后角一支烛：暖烛冷月（ART），也让条案一眼看得出是另一处
+  const candle3 = room.addCandle(L3_TABLE.x - 4.6, L3_TABLE.z - 2.3, 1.9, 26);
   const xy = buildXiaoyang(ctx);
   xy.root.position.copy(XY_POS);
   xy.root.rotation.y = XY_YAW;
@@ -167,14 +171,6 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   bookHit.position.y = 0.2;
   book.add(bookHit);
 
-  // 案右的那卷书挡着小样的座，挪到小样身后去
-  for (const o of room.props.children) {
-    if (Math.abs(o.position.x - 6.6) < 0.05 && Math.abs(o.position.z - 0.9) < 0.05) {
-      o.position.set(-8.3, o.position.y, -4.3);
-      o.rotation.y = 0.2;
-    }
-  }
-
   // 小样自己的补光：主光照不到案右角（ART：不压全场的光，给它一盏局部灯）
   const lamp = new THREE.SpotLight(0xffc890, 0, 22, 0.42, 0.7, 1.6);
   lamp.position.copy(W(new THREE.Vector3(1.5, 8.5, 6.5)));
@@ -193,7 +189,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  机位
   // =====================================================================
-  const deskView = rig.add({ id: 'desk3', parent: null, target: new THREE.Vector3(4.1, 1.9, 2.4), yaw: 0.34, pitch: 0.36, dist: 15.5, yawRange: Infinity, pitchMin: 0.12, pitchMax: 1.2, distMin: 8.5, distMax: 19 });
+  const deskView = rig.add({ id: 'desk3', parent: null, target: onTable(4.1, 1.9, 2.4), yaw: 0.34, pitch: 0.36, dist: 15.5, yawRange: Infinity, pitchMin: 0.12, pitchMax: 1.2, distMin: 8.5, distMax: 19 });
   rig.add({ id: 'xy', parent: 'desk3', target: W(xy.at.whole), yaw: XY_YAW + 0.2, pitch: 0.2, dist: 9.6, yawRange: 0.8, pitchMin: 0.02, pitchMax: 0.8, distMin: 5, distMax: 11, label: '水运仪象台' });
   rig.add({ id: 'water', parent: 'xy', target: W(xy.at.water), yaw: XY_YAW + 0.16, pitch: 0.52, dist: 4.9, yawRange: 0.6, pitchMin: 0.05, pitchMax: 0.9, distMin: 2.6, distMax: 6, label: '水路' });
   rig.add({ id: 'gate', parent: 'water', target: W(xy.at.gate), yaw: XY_YAW + 0.04, pitch: 0.06, dist: 2.3, yawRange: 0.45, pitchMin: -0.15, pitchMax: 0.5, distMin: 1.4, distMax: 3, label: '天池闸' });
@@ -211,7 +207,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     const p = window.innerWidth / window.innerHeight < 0.85;
     if (p === portrait) return;
     portrait = p;
-    deskView.target.set(p ? 5.2 : 4.1, p ? 1.6 : 1.9, p ? 2.4 : 2.4);
+    deskView.target.copy(onTable(p ? 5.2 : 4.1, p ? 1.6 : 1.9, 2.4));
     deskView.yaw = p ? 0.5 : 0.34;
     deskView.pitch = p ? 0.5 : 0.36;
     deskView.dist = p ? 19 : 15.5;
@@ -467,6 +463,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   const STEP = Math.PI / 4;
   stage.onUpdate((dt, t) => {
     xy.root.visible = has('l2_start') || started();
+    table3.visible = candle3.visible = xy.root.visible;
     fuxi.root.visible = started();
     book.visible = started() && !has(L3_FLAG.book);
     if (!started()) return;
@@ -519,7 +516,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       await fadeTo(1, 1.6);
       input.locked = false;
       sfx.pluck(1318.5, 0.12, 0.2);
-      hud.say('星空散去。案角那具水运仪象台小样里，「嗒」——一滴水落进了枢轮的水斗。然后，就再没有第二滴。', 9);
+      hud.say('星空散去。旁边条案上那具水运仪象台小样里，「嗒」——一滴水落进了枢轮的水斗。然后，就再没有第二滴。', 9);
     })();
   };
 

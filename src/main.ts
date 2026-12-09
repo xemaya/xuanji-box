@@ -318,7 +318,7 @@ async function boot(): Promise<void> {
     hud.say(`拖动环视，${ZOOM_WORD}；单击匣面凑近细看。案头还压着一封信。`, 8);
   } else {
     input.locked = false;
-    hud.say(l3 ? '案角的水运仪象台小样，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
+    hud.say(l3 ? '条案上的水运仪象台小样，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
   }
 }
 

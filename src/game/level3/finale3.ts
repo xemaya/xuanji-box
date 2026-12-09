@@ -3,6 +3,7 @@ import { ease, tween, wait } from '../../engine/tween';
 import type { Room } from '../room';
 import type { L3Env } from './env3';
 import { L3_FLAG, L3_SAVE } from './logic';
+import { onTable } from './station3';
 
 /** 窗棂：光斑里的那几道格子 */
 function latticeTex(): THREE.CanvasTexture {
@@ -99,9 +100,9 @@ export function setupFinale(
   const { state, input, hud, sfx, rig, stage } = ctx;
   const scene = stage.scene;
 
-  const SUN_FROM = new THREE.Vector3(-17, 13, 9);
+  const SUN_FROM = onTable(-17, 13, 9);
   // 晨光落在阁门前举牌的木人身上（地天泰），光斑的边扫过小样的座
-  const SUN_AT = new THREE.Vector3(4.9, 1.0, 3.15);
+  const SUN_AT = onTable(4.9, 1.0, 3.15);
   const cookie = latticeTex();
   const sunSpot = new THREE.SpotLight(0xffc48c, 0, 0, 0.13, 0.3, 0);
   sunSpot.position.copy(SUN_FROM);
@@ -131,8 +132,8 @@ export function setupFinale(
   dawnFill.position.copy(SUN_FROM);
   scene.add(dawnFill);
 
-  rig.add({ id: 'dawn3', parent: null, target: new THREE.Vector3(3.2, 0.6, 2.2), yaw: 0.18, pitch: 0.2, dist: 17, yawRange: Infinity });
-  rig.add({ id: 'dawnStay3', parent: null, target: new THREE.Vector3(3.6, 1.4, 2.2), yaw: 0.26, pitch: 0.34, dist: 15.5, yawRange: Infinity, pitchMin: 0.1, pitchMax: 1.2, distMin: 8, distMax: 20 });
+  rig.add({ id: 'dawn3', parent: null, target: onTable(3.2, 0.6, 2.2), yaw: 0.18, pitch: 0.2, dist: 17, yawRange: Infinity });
+  rig.add({ id: 'dawnStay3', parent: null, target: onTable(3.6, 1.4, 2.2), yaw: 0.26, pitch: 0.34, dist: 15.5, yawRange: Infinity, pitchMin: 0.1, pitchMax: 1.2, distMin: 8, distMax: 20 });
 
   // 天亮：从开始那一刻的样子一路过渡到清晨
   const m = room.mood;

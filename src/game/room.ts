@@ -17,6 +17,8 @@ export interface Room {
    */
   mood: { key: number; fill: number; hemi: number; moon: number; env: number; candle: number; burn: number; wall: THREE.Color; dust: number };
   applyMood(): void;
+  /** 在别处添一支烛（各关自己的位置上用），跟着 mood 一起明暗 */
+  addCandle(x: number, z: number, h: number, intensity: number): THREE.Group;
 }
 
 function flameTexture(): THREE.Texture {
@@ -130,6 +132,7 @@ export function buildRoom(ctx: Ctx): Room {
     g.add(light);
     scene.add(g);
     candles.push({ light, flame, wax, h, base: intensity, seed: Math.random() * 10 });
+    return g;
   };
   candle(-5.6, -2.4, 1.5, 34);
   candle(6.1, -3.1, 2.1, 26);
@@ -333,6 +336,11 @@ export function buildRoom(ctx: Ctx): Room {
     weight,
     mood,
     applyMood: apply,
+    addCandle(x: number, z: number, h: number, intensity: number) {
+      const g = candle(x, z, h, intensity);
+      apply();
+      return g;
+    },
     setNight(k: number) {
       night = k;
       apply();

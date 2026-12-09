@@ -112,22 +112,12 @@ export const VIEW_RADIUS = 3;
 /** 北辰离真天极的距离（度）：大于目测误差、小于「一格出视野」，三点分得开（H5；为可玩性定的尺度，见 DESIGN R5） */
 export const BEICHEN_OFFSET = 2.5;
 
-/** 「定极」认对的容差（度） */
-export const POLE_TOL = 0.6;
-
 /**
- * 摇「转仪」时，准星正对着的那颗亮星（离准星正中这么多度以内）会被窥管跟住：摇完窥管跟着它转过去，
- * 它原来的位置留在玉片上。试玩反馈：每摇一格都要自己再把北辰找回准星正中，没人说过这件事，看了提示也不会操作。
- * 要小于 BEICHEN_OFFSET：准星已经停在北辰绕着转的那个空处时，摇柄不能把它拽回北辰身上。
+ * 「定极」认对的容差：准星离北辰这么多度以内（度）。
+ * 第二次改（用户定，2026-12-09）：旧版「摇三格留印、求三点圆心」用户和冷玩都卡死——改成认出北辰、对准、定极。
+ * 认北辰（斗口延长）是这一步留下的思考；对准之后极轴自己偏到真天极（北辰不在极上，伏笔留在字幕里）。
  */
-export const FOLLOW_DEG = 1;
-
-/**
- * 「定极」错了，准星这一带（离准星这么多度以内）玉片上的印不到 3 个时，多说一句印还太少（只说印，不给方向、不给距离）。
- * 要盖住北辰绕的整个圆（直径 2 × BEICHEN_OFFSET）：跟着北辰摇的人准星就停在圆上，圆窗里只看得见身后一个印，
- * 算小了会一直说「没几个印」，越摇越糊涂。
- */
-export const POLE_MARK_RADIUS = 2 * VIEW_RADIUS;
+export const BEICHEN_TOL = 1;
 
 /** 天绕 centre 转 ang（弧度） */
 export function rotateAbout(p: Pt, centre: Pt, ang: number): [number, number] {
@@ -148,19 +138,9 @@ export function inView(star: Pt, aim: Pt): boolean {
   return Math.hypot(star[0] - aim[0], star[1] - aim[1]) <= VIEW_RADIUS;
 }
 
-/** 三点定圆心（玩家在玉片上点下的三个印子）；三点共线返回 null */
-export function circumcentre(a: Pt, b: Pt, c: Pt): [number, number] | null {
-  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
-  if (Math.abs(d) < 1e-9) return null;
-  const a2 = a[0] * a[0] + a[1] * a[1];
-  const b2 = b[0] * b[0] + b[1] * b[1];
-  const c2 = c[0] * c[0] + c[1] * c[1];
-  return [(a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d, (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d];
-}
-
-/** 按「定极」：准星离真天极够近才算对；错了只回「极未正」，不给方向、不给距离（H4） */
-export function poleSet(aim: Pt): boolean {
-  return Math.hypot(aim[0], aim[1]) <= POLE_TOL;
+/** 按「定极」：offBeichen 是准星离北辰的角距（度） */
+export function poleSet(offBeichen: number): boolean {
+  return offBeichen <= BEICHEN_TOL;
 }
 
 // =====================================================================
@@ -220,7 +200,7 @@ export const L2_SAVE = {
   lv: 'l2_lv', // 外环格
   chen: 'l2_chen', // 内环格
   aim: 'l2_aim', // 准星（窥管朝向，场景自己的坐标）
-  marks: 'l2_marks', // 玉片上的印子 Pt[]
+  marks: 'l2_marks', // 旧版玉片上的印子（已不用，旧存档里可能还有）
   dials: 'l2_dials', // [始针所在星的 id, 入宿度, 去极度]
   crank: 'l2_crank', // 转仪摇过几格（0..7）
 } as const;
@@ -271,7 +251,7 @@ export const SCREW_NAME = ['子', '酉', '午', '卯'];
  * 措辞是 G2 的骨架，G3 冷玩之后再改；第三档给到答案为止，前两档只指方向（METHOD：提示只降摩擦）。
  */
 /** poleMarks：玉片上离天极 5° 以内的印子有几个（跟上北辰了没有） */
-export function hintsL2(has: Has, screws?: readonly number[], poleMarks = 0): string[] {
+export function hintsL2(has: Has, screws?: readonly number[]): string[] {
   if (has(L2_FLAG.finale) || has(L2_FLAG.found)) return [];
 
   if (!has(L2_FLAG.level)) {
@@ -323,19 +303,12 @@ export function hintsL2(has: Has, screws?: readonly number[], poleMarks = 0): st
   if (!has(L2_FLAG.core)) return ['选中璇玑，点浑仪正中空着的那一重。'];
   if (!has(L2_FLAG.tube)) return ['玉衡是一支窥管，该从璇玑环心的玉璧里穿过去。选中它，点浑仪正中的璇玑。'];
 
-  // 正极分两段：先认出北辰（G5 冷玩四档用完还认不出，最后一档要给到做法）；跟上北辰之后，再求它绕着转的那个空处
-  if (!has(L2_FLAG.pole) && poleMarks === 0)
+  // 正极：认出北辰，对准，定极（第二次改，用户定：不再求圆心）
+  if (!has(L2_FLAG.pole))
     return [
       '残页说「先正其极：北辰何在，问诸璇玑」。仪里的星都没有名字——凑近浑仪正中，举镜照一照璇玑。',
       '镜下璇玑上是北斗，斗口两星那道亮线朝着璧心；第一关的朱雀笺也说「斗口所指，北辰居中」。窥管里按「星盘」展开盘面，金色的七颗点就是北斗。',
-      '星盘上找到北斗的勺子：勺口两颗星连起来，朝勺口外延长三倍多一点，那儿孤零零的一颗星就是北辰。点它，按「转仪」摇一格：窥管跟着它走，看它离开玉片上那个印有多远。',
-    ];
-  if (!has(L2_FLAG.pole))
-    return [
-      '「极在其不动处」：对着北辰摇了一格，它离开玉片上那个印了吗？',
-      '北辰绕着一个空处转。准星对着北辰接着摇，窥管会一直跟着它，每摇一格玉片上多一个印。摇过三四格，往印子那边拖一拖，看它们排成什么样。',
-      // 印子是北辰绕极转出来的：落在同一个圆上，三个印子只占一小段弧。极是这个圆的圆心，不是三个印子的正中（差约 2°，定不上）
-      '三个印子都落在同一个圆上——北辰就绕着这个圆的圆心转。准星挪到这个圆心上（印子只占了一小段弧，圆心在弧弯进去的那一侧，比三个印子的正中还要再往里），按「定极」。',
+      '星盘上找到北斗的勺子：勺口（离勺柄最远的那一边）两颗星连起来，朝勺口外延长三倍多一点，那儿孤零零的一颗星就是北辰。在星盘上点它，窥管转过去，再按「定极」。',
     ];
 
   if (!has(L2_FLAG.time))

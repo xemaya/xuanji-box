@@ -11,7 +11,7 @@ import type { Room } from '../room';
 import { SKY_LAYER } from '../sky';
 import { COARSE } from '../../ui/hud';
 import { buildArmillary, POINTER_AT, SCREW_DIR } from './armillary';
-import { CHEN, CLOCK_START, CLOCK_TARGET, clockCloses, CRANK_STEP, hintsL2, isLevel as levelOf, L2_FLAG, L2_SAVE, litLines, LUOSHU_LINES, LUOSHU_START, luoshuSolved, LV, measureResult, poleSet, FOLLOW_DEG, POLE_MARK_RADIUS, SCREW_MAX, SCREW_START, sceneFromFlags, swapTiles, VIEW_RADIUS } from './logic';
+import { CHEN, CLOCK_START, CLOCK_TARGET, clockCloses, CRANK_STEP, hintsL2, isLevel as levelOf, L2_FLAG, L2_SAVE, litLines, LUOSHU_LINES, LUOSHU_START, luoshuSolved, LV, measureResult, poleSet, SCREW_MAX, SCREW_START, sceneFromFlags, swapTiles } from './logic';
 import { buildLuoshu, tileRest } from './luoshu';
 
 /**
@@ -62,11 +62,7 @@ const poleWorld = () => poleDir;
 export function hints2(ctx: Ctx): string[] {
   const s = ctx.state;
   const has = (f: string) => s.has(f);
-  // 玉片上的印子存的是世界方向；天极在世界里不动（天绕它转），离它 5° 以内的印子就是跟着北辰留的
-  const pole = poleWorld();
-  const marks = s.get<number[][]>(L2_SAVE.marks, []) || [];
-  const near = pole ? marks.filter((m) => new THREE.Vector3(m[0], m[1], m[2]).angleTo(pole) < (5 * Math.PI) / 180).length : 0;
-  return hintsL2(has, s.get<number[]>(L2_SAVE.screws, SCREW_START), near);
+  return hintsL2(has, s.get<number[]>(L2_SAVE.screws, SCREW_START));
 }
 
 /** 镜照璇玑：第一关拼出的斗形（和匣顶同一份星位，top.ts 的 DIPPER），斗口两星之间一道短线，不画延长线、不标名 */
@@ -1017,39 +1013,48 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     gsy = gsy + wrapPi(Math.atan2(-w.x, -w.z) - gsy);
   };
 
-  // ---------- 玉片上的印子：摇柄前准星里那颗星的位置，留在窥管里不随天转 ----------
-  const marks: THREE.Vector3[] = (state.get<number[][]>(L2_SAVE.marks, []) || []).map((m) => new THREE.Vector3(m[0], m[1], m[2]));
-  const markTex = (() => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const g = c.getContext('2d')!;
-    g.strokeStyle = '#fff';
-    g.lineWidth = 6;
-    g.beginPath();
-    g.arc(32, 32, 22, 0, Math.PI * 2);
-    g.stroke();
-    // 只画空圈，不画圈心的点：带点的印子和「一颗星正待在自己的印里」分不出来，冷玩因此三次以为星没动
-    return canvasTex(c);
-  })();
-  const markMat = new THREE.SpriteMaterial({ map: markTex, color: new THREE.Color(0.55, 1.1, 0.8), transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, fog: false });
-  const markG = new THREE.Group();
-  scene.add(markG);
-  const MARK_MAX = 8;
-  const drawMarks = () => {
-    markG.clear();
-    // 定过极，印子就收了
-    if (state.has(L2_FLAG.pole)) return;
-    for (const m of marks) {
-      const s = new THREE.Sprite(markMat);
-      s.position.copy(C).addScaledVector(m, 20);
-      s.scale.setScalar(20 * Math.tan(0.28 * D2R));
-      s.layers.set(SKY_LAYER);
-      s.renderOrder = 12;
-      markG.add(s);
-    }
+  // ---------- 定极对了：北辰在窥管里点亮一下 ----------
+  // 第二次重做（用户定）：旧版「摇三格留印、求圆心」用户和冷玩都卡死，改成认出北辰、对准、定极，北辰点亮即成
+  const glowMat = new THREE.SpriteMaterial({
+    map: (() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const g = c.getContext('2d')!;
+      const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(0.18, 'rgba(255,236,190,0.9)');
+      grd.addColorStop(0.5, 'rgba(255,200,120,0.25)');
+      grd.addColorStop(1, 'rgba(255,190,110,0)');
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 128, 128);
+      return canvasTex(c);
+    })(),
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+  });
+  const beichenGlow = new THREE.Sprite(glowMat);
+  beichenGlow.layers.set(SKY_LAYER);
+  beichenGlow.renderOrder = 12;
+  beichenGlow.visible = false;
+  scene.add(beichenGlow);
+  /** 北辰此刻（含摇柄）的世界方向 */
+  const beichenNow = (out: THREE.Vector3) => out.copy(sky.beichen).applyQuaternion(skyQ(_q));
+  const lightBeichen = async () => {
+    beichenGlow.position.copy(C).addScaledVector(beichenNow(new THREE.Vector3()), 20);
+    beichenGlow.visible = true;
+    await tween(0.6, (k) => {
+      glowMat.opacity = k;
+      beichenGlow.scale.setScalar(20 * Math.tan((0.25 + 0.6 * k) * D2R));
+    }, ease.out);
+    await wait(1.6);
+    // 摇柄一转北辰就挪开了，光不跟着走：亮一阵就收
+    await tween(1.6, (k) => (glowMat.opacity = 1 - k));
+    beichenGlow.visible = false;
   };
-  drawMarks();
-  const saveMarks = () => state.set(L2_SAVE.marks, marks.map((m) => [m.x, m.y, m.z]));
 
   // ---------- 寻星盘：只有亮星点和「你在这里」（H1）。从天顶往下看，不以极为中心；不跟着摇柄转（H11） ----------
   const chart = hud.finder();
@@ -1234,65 +1239,33 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     return w;
   };
 
-  const told = { crank: false, follow: false, free: false, time: false, measure: false };
+  const told = { free: false, time: false, measure: false };
   let cranking = false;
+  /** 转仪只在定极之后露面：天绕极轴转一格（奖励，不是线索） */
   const crankOnce = async () => {
-    if (cranking) return;
+    if (cranking || !state.has(L2_FLAG.pole)) return;
     cranking = true;
     input.locked = true;
-    // 摇之前准星里（视野之内）最靠近正中的那颗亮星，在玉片上留个印
-    let marked = false;
-    // 它就在准星正中（FOLLOW_DEG 以内）：摇完窥管跟着它走，不用每格都自己把它找回来（试玩反馈）。
-    // 准星停在空处（比如北辰绕着转的那个圆心）时没有星在正中，不跟
-    let follow: (typeof bright)[number] | null = null;
-    if (!state.has(L2_FLAG.pole)) {
-      const b = nearestBright(aim, VIEW_RADIUS);
-      if (b) {
-        const w = b.d.clone().applyQuaternion(skyQ(_q));
-        marks.push(w);
-        while (marks.length > MARK_MAX) marks.shift();
-        saveMarks();
-        marked = true;
-        if (sep(w, dirOf(gsy, gsp, _g)) < FOLLOW_DEG * D2R) follow = b;
-      }
-    }
     sfx.gear();
     // 转的时候窥管遮光一下，不画连续星迹（H4）
     await fadeTo(0, 0.22);
     crank = (crank + 1) % 8;
     state.set(L2_SAVE.crank, crank);
     applyTheta();
-    if (follow) {
-      // 黑着的时候直接落到它的新位置上，不走缓动（亮起来时它已经在准星正中，印子在它原来的地方）
-      const w = follow.d.clone().applyQuaternion(skyQ(_q));
-      sy = gsy = gsy + wrapPi(Math.atan2(-w.x, -w.z) - gsy);
-      sp = gsp = clamp(Math.asin(clamp(w.y, -1, 1)), -86 * D2R, 86 * D2R);
-      // 每帧那段只在目标和现值有差时才摆准星；两个一起改了，要自己摆一次
-      poseAim();
-      state.set(L2_SAVE.aim, [gsy, gsp]);
-    }
-    drawMarks();
     await wait(0.18);
     sfx.clunk(0.4);
     await fadeTo(1, 0.25);
     input.locked = false;
     cranking = false;
-    if (follow && !told.follow) {
-      told.follow = told.crank = true;
-      hud.say('转仪一格。窥管跟着准星正中那颗星转了过去；它原来的位置，在玉片上留了个印。', 6);
-    } else if (marked && !told.crank) {
-      told.crank = true;
-      hud.say('转仪一格。方才准星里那颗星的位置，在玉片上留了个印。', 5);
-    }
   };
   const setPole = async () => {
     if (state.has(L2_FLAG.pole)) return;
-    if (!poleSet(toPlane(aim))) {
+    // 按准星要去的地方判：星盘上点了星、窥管还在转过去的路上就按「定极」，也算（实测：转过去要一两秒）
+    const goal = dirOf(gsy, gsp, new THREE.Vector3());
+    if (!poleSet(sep(goal, beichenNow(_g)) / D2R)) {
       sfx.deny();
-      // 只说印够不够，不给方向、不给距离（H4）：玩家分得清是印还没攒够，还是圆心没点准
-      const near = marks.filter((m) => sep(m, aim) < POLE_MARK_RADIUS * D2R).length;
-      if (near < 3) hud.say('极未正。准星这一带，玉片上还没几个印。', 3.5);
-      else hud.say('极未正。', 2.5);
+      // 准星里有星但不是北辰 / 准星里没星：只回这一句，不给方向
+      hud.say(nearestBright(goal, 0.6) ? '极未正：准星里这颗不是北辰。' : '极未正：准星里没有星。', 3);
       return;
     }
     input.locked = true;
@@ -1300,24 +1273,24 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     sfx.latch();
     sfx.bell(440, 0.16, 0.1, 3.5);
     hud.setSight(true, true);
+    void lightBeichen();
     // 准星吸到真天极上，极轴抬到这个仰角
     _g.copy(sky.pole);
     const y1 = Math.atan2(-_g.x, -_g.z);
     const p1 = Math.asin(clamp(_g.y, -1, 1));
     void slewTo(y1, p1, 0.5);
     gphi = PHI;
-    drawMarks();
     refreshBar();
     introBar();
     await wait(1.4);
     hud.setSight(sighting, false);
     input.locked = false;
     if (state.has(L2_FLAG.time)) {
-      hud.say('极轴咬住了。再摇转仪，天绕着准星转。销着玉衡的金销退了出去：它可以游动了。', 7);
+      hud.say('北辰亮了一下，极轴随即偏开一点，咬在它身旁的空处：天其实绕着那里转。销着玉衡的金销退了出去，它可以游动了；摇「转仪」，天绕着准星转。', 9);
       return;
     }
     // 不占 told.time：那是凑近两环时教「点金针框推合」的那一句，先定极的人也要听到（G5 冷玩第五轮：推合只在第三档提示里才知道）
-    hud.say('极轴咬住了，玉衡可以游动了。可窥管里还是今夜的天：残页说，「次定其时」。', 6);
+    hud.say('北辰亮了一下，极轴随即偏开一点，咬在它身旁的空处：天其实绕着那里转。玉衡可以游动了。可窥管里还是今夜的天：残页说，「次定其时」。', 9);
   };
   const setOrigin = () => {
     const b = nearestBright(aim, 0.6);
@@ -1347,16 +1320,9 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     sfx.deny();
     hud.say(res === 'charted' ? '此星图上有。' : '此处无星。从哪里起量的？', 3.5);
   };
-  /** 准星此刻所指 → 窥板切平面上的点（度，原点是真天极）：logic.ts 的 poleSet 用 */
-  const toPlane = (w: THREE.Vector3): [number, number] => {
-    const l = w.clone().applyQuaternion(skyQ(_qi).invert());
-    const d = sep(l, sky.pole) / D2R;
-    const a = raFrom(l, jiaoL);
-    return [d * Math.cos(a), d * Math.sin(a)];
-  };
   const bBig = btn('星盘', '展开或收起寻星盘；点盘上哪儿，窥管就转到哪儿', () => setBigChart(!chart.classList.contains('big')));
-  const bCrank = btn('转仪', '摇一格，天转一个半时辰；准星里那颗星的位置在玉片上留个印，准星正对着它时窥管跟着它走', () => void crankOnce());
-  const bPole = btn('定极', '把极轴定在准星所指的地方', () => void setPole());
+  const bCrank = btn('转仪', '摇一格，天绕极轴转一个半时辰', () => void crankOnce());
+  const bPole = btn('定极', '准星对准北辰，按它定下极轴', () => void setPole());
   const bOrigin = btn('定始', '把「始」针拨到准星里那颗星上：入宿度从它量起', setOrigin);
   const dRu = dial('赤道', '入宿度：从「始」针那颗星往东量，拧到哪儿窥管转到哪儿', (d) => {
     const r = reading();
@@ -1372,10 +1338,10 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     saveDials();
   });
   const bRecord = btn('记', '记下准星所指的这颗星', record);
-  void bCrank;
   const refreshBar = () => {
     const pole = state.has(L2_FLAG.pole);
     bPole.style.display = pole ? 'none' : '';
+    bCrank.style.display = pole ? '' : 'none';
     for (const e of [bOrigin, dRu, dQuji, bRecord]) e.style.display = pole ? '' : 'none';
     readout.style.display = pole ? '' : 'none';
   };
@@ -1407,7 +1373,37 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   });
   // 点星的像素大小和视角无关（three 的 sizeAttenuation 只按距离），窄视野里不用跟着缩
   sky.setSightScale(1.7);
+  /**
+   * 第一次进窥管要编译星空那一层的着色器、传星的贴图：实测卡两帧、各近一秒，全黑约三秒（2026-12-09 试玩）。
+   * 走到浑仪正中时先在一张小离屏图上按窥管的样子画一帧，把这笔账提前在空闲时付掉。
+   * 离屏图要和 composer 的一样（HalfFloat、多重采样）：着色器的变体跟着渲染目标走。
+   */
+  let warmed = false;
+  const warmSight = () => {
+    if (warmed) return;
+    warmed = true;
+    const run = () => {
+      const r = stage.renderer;
+      const rt = new THREE.WebGLRenderTarget(64, 64, { samples: 4, type: THREE.HalfFloatType });
+      const c = cam.clone();
+      c.layers.set(SKY_LAYER);
+      c.position.copy(C);
+      c.lookAt(_rd.copy(C).add(aim));
+      const prev = r.getRenderTarget();
+      r.setRenderTarget(rt);
+      r.render(scene, c);
+      r.setRenderTarget(prev);
+      rt.dispose();
+    };
+    const ric = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
+    if (ric) ric(run);
+    else setTimeout(run, 200);
+  };
+  rig.onChange.push((v) => {
+    if (v.id === 'armilCore' && state.has(L2_FLAG.core)) warmSight();
+  });
   const enterSight = async () => {
+    warmSight();
     if (sighting || rig.busy || input.locked) return;
     input.locked = true;
     ctx.inv.drop();
@@ -1444,7 +1440,7 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     await fadeTo(1, 0.5);
     input.locked = false;
     if (!state.has('l2_pole')) {
-      if (!told.free) hud.say(`拖动游衡；点角上的星盘，窥管就转过去，右边「星盘」能把它展开。「转仪」一格转一个半时辰，「定极」把极轴定在准星所指。${COARSE ? '' : '鼠标停在机钮上，看它管什么。'}`, 9);
+      if (!told.free) hud.say(`拖动游衡；点角上的星盘，窥管就转过去，右边「星盘」能把它展开。准星对准北辰，按「定极」。${COARSE ? '' : '鼠标停在机钮上，看它管什么。'}`, 9);
       told.free = true;
     } else if (!state.has('l2_time')) {
       hud.say('窥管里还是今夜的天。玉衡所刻的那一夜还没定——退出去，点球上那两道刻着字的环。', 7);
@@ -1494,7 +1490,6 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
       bright: () => bright.map((b) => ({ id: b.id, jiao: b.jiao })),
       aim: () => aim.clone(),
       reading: () => reading(),
-      marks: () => marks.length,
       crank: () => crank,
       ring: async (lv: number, chen: number) => {
         await setRing('lv', lv);
@@ -1675,7 +1670,7 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     await tween(4, (k) => (wheeling = k), ease.in);
     await wait(2.5);
     sfx.pluck(1318.5, 0.25);
-    const pick = await hud.ending(['玉衡所指，是一颗不在任何星图上的星。', '师父在那年冬至的夜半，见过它一次。', '他把那一夜留在了仪里，等一个肯抬头的人。', '案角的小仪象台里，「嗒」——第一滴水落进了枢轮的水斗。'], { title: '玉 衡', stay: '留 在 这 一 夜', next: '第 三 关 · 水 运' });
+    const pick = await hud.ending(['玉衡所指，是一颗不在任何星图上的星。', '师父在那年冬至的夜半，见过它一次。', '他把那一夜留在了仪里，等一个肯抬头的人。', '旁边条案上的小仪象台里，「嗒」——第一滴水落进了枢轮的水斗。'], { title: '玉 衡', stay: '留 在 这 一 夜', next: '第 三 关 · 水 运' });
     input.locked = false;
     hud.setEnded(nextLevel);
     // 直接进下一关就不再拉「留下来」的镜头：它和第三关开场的机位会互相抢
