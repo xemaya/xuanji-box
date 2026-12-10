@@ -129,6 +129,19 @@ export class Inventory {
   private buildModel(id: string): THREE.Object3D {
     const m = ITEMS[id].build(this.ctx.mats);
     if (id === 'key') setKeyTeeth(m, this.keyTeeth);
+    // 察看层、缩略图里的纸：察看层两盏灯直打，共用的纸材质亮成一片白，字读不出（第四关冷玩发现，各关的信、页都一样）。
+    // 只在这里换一份旧纸色的；放在场景里的纸还是共用材质
+    const paper = this.ctx.mats.paper;
+    let old: THREE.MeshStandardMaterial | null = null;
+    m.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || mesh.material !== paper) return;
+      if (!old) {
+        old = paper.clone();
+        old.color.multiplyScalar(0.42).lerp(new THREE.Color(0x8a6a44), 0.25);
+      }
+      mesh.material = old;
+    });
     return m;
   }
 

@@ -11,7 +11,8 @@ import { useL4Tex } from './tex4';
  *
  * 车厢里一整套（DESIGN「器物与位置」）：两只足轮各带一只立子轮（24 齿）；车厢前上两只小滑轮；
  * 左右小平轮（12 齿）挂在绳上、带铁坠子；中心大平轮（48 齿）、贯心轴，顶上木仙人。
- * 车厢盖是左右两扇，往两边掀开（贯心轴从中缝穿过）。
+ * 车厢后板是两扇对开的门（用户试玩第二批：原来从顶上揭盖，木仙人在顶上碍事；两侧被足轮挡着，只能从后面开）。
+ * 左扇里面刻着「左折，右小平轮落；右折，左小平轮落」，右扇里面一道备件槽，卡着记里鼓车的三齿旋风轮。
  *
  * 外形照碰撞框（诚实条件 1）：轮毂外沿到 ±CAR.halfW，车厢前后到 ±1.2，辕头到 1.2 + 1.8。
  */
@@ -24,10 +25,11 @@ const CAB = { hw: 0.78, hl: 1.12, y0: 0.55, y1: 2.05 };
 export const FIG_Y = 2.42;
 /** 辕头（握把）在本地的位置 */
 export const TIP = new THREE.Vector3(0, 1.62, CAR.front + CAR.shaftLen - 0.12);
-/** 小平轮挂好时的位置、掉落时躺在底板上的位置 */
+/** 小平轮：平时吊起（不咬），转弯时外侧那只落下、咬上大平轮 */
 const SW_X = 0.5;
 const SW_HUNG_Y = 1.5;
 const SW_HUNG_Z = 0.12;
+const SW_UP = 0.13;
 
 export interface CarParts {
   root: THREE.Group;
@@ -36,11 +38,17 @@ export interface CarParts {
   wheels: [THREE.Group, THREE.Group];
   /** 两只足轮的点击区（点了垫轫） */
   wheelHits: [THREE.Mesh, THREE.Mesh];
-  /** 车厢盖两扇（左、右），绕外沿的铰转 */
-  lids: [THREE.Group, THREE.Group];
-  lidHit: THREE.Mesh;
-  /** 车厢前板（铰在下沿，揭盖时放倒） */
-  frontDoor: THREE.Group;
+  /** 车厢后门两扇（左、右），铰在两边，往外对开 */
+  doors: [THREE.Group, THREE.Group];
+  doorHit: THREE.Mesh;
+  /** 门上两只铜环（绳绞住以后微亮：看这里） */
+  doorRings: THREE.Mesh[];
+  /** 右扇备件槽里那只三齿轮（拿走就藏） */
+  spare: THREE.Object3D;
+  spareHit: THREE.Mesh;
+  /** 后门近观里点足轮 = 往那边试折（左、右）；悬停时亮一只弯箭头 */
+  testHits: [THREE.Mesh, THREE.Mesh];
+  testSigns: [THREE.Sprite, THREE.Sprite];
   /** 木仙人（绕贯心轴转；本地 +Z 是引臂） */
   figure: THREE.Group;
   figureHit: THREE.Mesh;
@@ -57,15 +65,16 @@ export interface CarParts {
   /** 车撑：辕下一根撑木，平时收着 */
   stand: THREE.Group;
   standHit: THREE.Mesh;
-  /** 车厢里：大平轮、立子轮（两只）、小平轮（两只）、绳（两根）、坠子（两只）、小平轮点击区、绳点击区 */
+  /** 车厢里：大平轮、立子轮（两只）、小平轮（两只）、绳（两根）、两只挂钩的点击区、绳交叉处的结 */
   inner: {
     big: THREE.Mesh;
     lizi: [THREE.Mesh, THREE.Mesh];
     small: [THREE.Group, THREE.Group];
-    smallHits: [THREE.Mesh, THREE.Mesh];
+    hookHits: [THREE.Mesh, THREE.Mesh];
+    ropeHit: THREE.Mesh;
     cords: [THREE.Mesh, THREE.Mesh];
-    cordHits: [THREE.Mesh, THREE.Mesh];
     hooks: [THREE.Vector3, THREE.Vector3];
+    knot: THREE.Mesh;
   };
   /** 本地点 → 世界（车在哪就跟到哪） */
   at: { cabin: THREE.Vector3; figure: THREE.Vector3; tip: THREE.Vector3; inside: THREE.Vector3 };
@@ -95,10 +104,184 @@ export function bronzeMat(k = 1): THREE.MeshStandardMaterial {
 }
 
 /** 一圈齿轮：水平放（齿面朝上） */
-function flatGear(teeth: number, r: number, t: number, mat: THREE.Material, hole = 0.04): THREE.Mesh {
+function flatGear(teeth: number, r: number, t: number, mat: THREE.Material, hole = 0.04, rust = 0): THREE.Mesh {
   const g = gearGeometry(teeth, r, t, hole);
+  // rust > 0：铸铜的齿根锈、齿尖亮（材质要开 vertexColors）。gearGeometry 的齿根、齿顶半径照它自己的算法
+  if (rust > 0) {
+    const add = Math.min(0.04, r * 0.22);
+    patina(g, r - add * 1.1, r + add, 'xy', rust, teeth);
+  }
   g.rotateX(-Math.PI / 2);
   return new THREE.Mesh(g, mat);
+}
+
+/** 正面看的齿轮（XY 平面，厚度沿 Z）：n 齿、齿根半径 r0、齿顶半径 r1、齿顶占一齿的 top */
+export function spurGeometry(n: number, r0: number, r1: number, t: number, top = 0.32, hole = 0.02): THREE.BufferGeometry {
+  const sh = new THREE.Shape();
+  const step = (Math.PI * 2) / n;
+  const pts: [number, number][] = [];
+  if (n <= 4) {
+    // 三齿的旋风轮：三只圆鼓鼓的大齿（像三瓣），齿间一道窄谷（主 session 评审：原来的梯形齿看着像一颗四角星）
+    const N = n * 40;
+    for (let k = 0; k < N; k++) {
+      const a = (k / N) * Math.PI * 2;
+      let ph = ((a + step / 2) % step) / step * 2 - 1; // 齿心 0，齿谷 ±1
+      ph = Math.min(1, Math.abs(ph) / 0.86);
+      pts.push([r0 + (r1 - r0) * Math.pow(Math.cos((ph * Math.PI) / 2), 0.55), a]);
+    }
+  } else
+    for (let i = 0; i < n; i++) {
+      const a = i * step;
+      const flank = (step * (1 - top)) / 4;
+      pts.push([r0, a - step / 2], [r0, a - step * top / 2 - flank], [r1, a - step * top / 2], [r1, a + step * top / 2], [r0, a + step * top / 2 + flank]);
+    }
+  pts.forEach(([r, a], i) => (i ? sh.lineTo(Math.cos(a) * r, Math.sin(a) * r) : sh.moveTo(Math.cos(a) * r, Math.sin(a) * r)));
+  sh.closePath();
+  if (hole > 0) {
+    const h = new THREE.Path();
+    h.absarc(0, 0, hole, 0, Math.PI * 2, true);
+    sh.holes.push(h);
+  }
+  // 轮缘、齿边一道倒角（铸件磨过的边，高光落在上面）
+  const bv = Math.min(0.009, t * 0.22, (r1 - r0) * 0.16);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: t, bevelEnabled: true, bevelSize: bv, bevelThickness: bv, bevelSegments: 2, curveSegments: 6 });
+  g.translate(0, 0, -t / 2);
+  return g;
+}
+
+const slotDark = new THREE.MeshStandardMaterial({ color: 0x1a120a, metalness: 0.6, roughness: 0.6 });
+/**
+ * 铸铜齿轮的颜色（乘在材质色上，材质要开 vertexColors）：齿根一圈暗绿褐的锈、齿尖磨亮；正反两面一点厚薄不匀。
+ * 主 session 评审：原来的齿轮像一张平涂的黄铜片，比第一关的铜差一档。plane：齿轮所在平面（xy 正面看，xz 平放）
+ */
+export function patina(g: THREE.BufferGeometry, r0: number, r1: number, plane: 'xy' | 'xz' = 'xy', amt = 1, seed = 0): THREE.BufferGeometry {
+  const pos = g.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  const rust = new THREE.Color(0.3, 0.31, 0.2);
+  const tip = new THREE.Color(1.4, 1.26, 1.06);
+  const c = new THREE.Color();
+  const span = Math.max(1e-4, r1 - r0);
+  let zMin = Infinity, zMax = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const d = plane === 'xy' ? pos.getZ(i) : pos.getY(i);
+    zMin = Math.min(zMin, d);
+    zMax = Math.max(zMax, d);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = plane === 'xy' ? pos.getY(i) : pos.getZ(i);
+    const r = Math.hypot(x, y);
+    const a = Math.atan2(y, x);
+    const t = (r - r0) / span;
+    c.setRGB(1, 1, 1);
+    // 齿根：r0 上下一窄条，深浅随角度起伏（不是一圈均匀的描边）
+    const band = Math.max(0, 1 - Math.abs(t - 0.05) / 0.4) * (0.7 + 0.3 * Math.sin(a * 5 + seed) * Math.sin(a * 13 + seed * 2));
+    if (band > 0) c.lerp(rust, Math.min(1, band) * 0.85 * amt);
+    if (t > 0.62) c.lerp(tip, Math.min(1, (t - 0.62) / 0.38));
+    col[i * 3] = c.r;
+    col[i * 3 + 1] = c.g;
+    col[i * 3 + 2] = c.b;
+    // 面上厚薄不匀：只挪正反两面的点
+    const d = plane === 'xy' ? pos.getZ(i) : pos.getY(i);
+    const face = d > zMax - 1e-5 ? 1 : d < zMin + 1e-5 ? -1 : 0;
+    if (face) {
+      const dz = face * (zMax - zMin) * 0.07 * Math.sin(a * 3 + seed) * Math.cos(r * 40 + seed);
+      if (plane === 'xy') pos.setZ(i, d + dz);
+      else pos.setY(i, d + dz);
+    }
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+/**
+ * 铸铜齿轮正面的纹（挤出的齿轮正面 UV 就是本地 x、y）：砂眼斑点、齿根一圈暗绿褐的锈（深浅随角度变）、齿尖一圈亮、轮毂边一圈暗。
+ * 返回的贴图已经按半径 R 摆好（repeat / offset），直接当 map 用
+ */
+function castTex(r0: number, r1: number, amt: number, seed: number): THREE.Texture {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  const R = r1 * 1.15;
+  const px = (r: number) => (r / R) * (S / 2);
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, S, S);
+  let rnd = seed * 9301 + 49297;
+  const rand = () => ((rnd = (rnd * 9301 + 49297) % 233280) / 233280);
+  // 砂眼、铸纹
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = `rgba(${60 + rand() * 40},${40 + rand() * 30},${20},${0.05 + rand() * 0.12})`;
+    const s = 1 + rand() * 2.5;
+    g.fillRect(rand() * S, rand() * S, s, s);
+  }
+  // 齿根锈：沿一圈画很多小团，浓淡不一
+  for (let i = 0; i < 260; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = px(r0 + (r1 - r0) * (rand() * 0.45 - 0.12));
+    const k = (0.5 + 0.5 * Math.sin(a * 3 + seed)) * amt;
+    g.fillStyle = `rgba(${96 + rand() * 24},${118 + rand() * 20},${80},${0.1 + 0.24 * k * rand()})`;
+    g.beginPath();
+    g.arc(S / 2 + Math.cos(a) * r, S / 2 + Math.sin(a) * r, 3 + rand() * 7 * Math.max(0.4, amt), 0, Math.PI * 2);
+    g.fill();
+  }
+  // 轮毂边一圈暗（积灰）
+  const hub = g.createRadialGradient(S / 2, S / 2, px(r0 * 0.3), S / 2, S / 2, px(r0 * 0.55));
+  hub.addColorStop(0, 'rgba(40,28,14,0.35)');
+  hub.addColorStop(1, 'rgba(40,28,14,0)');
+  g.fillStyle = hub;
+  g.fillRect(0, 0, S, S);
+  const t = canvasTex(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.repeat.set(1 / (2 * R), 1 / (2 * R));
+  t.offset.set(0.5, 0.5);
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+/** 给没铸纹的小件（轮毂、凸台）一层均匀的颜色属性，和齿轮共用一个开了 vertexColors 的材质 */
+function tint(g: THREE.BufferGeometry, k = 1): THREE.BufferGeometry {
+  const n = g.attributes.position.count;
+  const col = new Float32Array(n * 3).fill(k);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+/**
+ * 正面看的铸铜齿轮（XY 平面）：齿根锈、齿尖亮、倒角、凸起的轮毂和一道键槽。mat 要开 vertexColors
+ */
+export function castGear(n: number, r0: number, r1: number, t: number, top: number, mat: THREE.Material, slotMat: THREE.Material = slotDark, seed = 0, rust = 1): THREE.Group {
+  const g = new THREE.Group();
+  const gm = (mat as THREE.MeshStandardMaterial).clone();
+  gm.map = castTex(r0, r1, rust, seed + n);
+  g.add(new THREE.Mesh(patina(spurGeometry(n, r0, r1, t, top, 0), r0, r1, 'xy', rust, seed), gm));
+  const hr = Math.max(0.022, r0 * 0.36);
+  const hub = new THREE.Mesh(tint(new THREE.CylinderGeometry(hr, hr * 1.12, t * 2.1, 18), 1.12), mat);
+  hub.rotation.x = Math.PI / 2;
+  g.add(hub);
+  // 轴孔（方榫）和一道键槽：暗的
+  const hole = new THREE.Mesh(new THREE.BoxGeometry(hr * 0.62, hr * 0.62, t * 2.2), slotMat);
+  g.add(hole);
+  const key = new THREE.Mesh(new THREE.BoxGeometry(hr * 0.22, hr * 0.5, t * 2.2), slotMat);
+  key.position.y = hr * 0.5;
+  g.add(key);
+  return g;
+}
+
+/**
+ * 记里鼓车上缺的两只小轮（第二批）：三齿的旋风轮齿大得像三瓣；十齿的小平轮齿细密。一眼分得出粗细（主 session 评审）。
+ * 本地 XY 平面、厚度沿 Z；放在车身（缩放 CELL 那一层）里用。
+ */
+/** 两只小轮的铜：新磨亮的（和箱里旧铸铜的大轮分得开，一眼看出哪只是补上去的） */
+export function polishedBronze(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: new THREE.Color(0.86, 0.58, 0.26), metalness: 1, roughness: 0.26, envMapIntensity: 1.6, vertexColors: true });
+}
+
+export const SMALL_GEAR = { 3: { r0: 0.045, r1: 0.125, top: 0.42 }, 10: { r0: 0.072, r1: 0.094, top: 0.36 } } as const;
+export function smallGear(n: 3 | 10, mat: THREE.Material): THREE.Group {
+  const d = SMALL_GEAR[n];
+  // 新磨的小轮：锈淡一些（和箱里旧铸铜分得开），齿尖一样亮
+  const g = castGear(n, d.r0, d.r1, 0.035, d.top, mat, slotDark, n, 0.45);
+  g.userData.teeth = n;
+  return g;
 }
 
 /** 一只足轮：漆过的榆木辐条、轮辋，铜毂、钉一圈铁钉（l4_wheel 贴在毂盖上） */
@@ -156,7 +339,7 @@ function buildWheel(ctx: Ctx, side: -1 | 1): THREE.Group {
 
 /** 木仙人的尺寸（仙人本地单位；整个仙人再放大 FIG_S）：引臂在肩高 ARM.y 平伸，指尖离轴 ARM.len */
 export const FIG_S = 1.5;
-export const ARM = { y: 0.8, len: 0.98 };
+export const ARM = { y: 0.8, len: 0.76 }; // 用户试玩后从 0.98 缩到 0.76：臂长合人身比例，不再像一幅挂着的幡
 
 /** 袍子：车床外形 + 竖褶（越往下摆褶越深），褶数 pleats */
 function robeGeometry(prof: [number, number][], pleats: number, depth: number, seg = 72): THREE.BufferGeometry {
@@ -183,9 +366,14 @@ function robeGeometry(prof: [number, number][], pleats: number, depth: number, s
   return g;
 }
 
-/** 木仙人的脸：旧象牙色的漆木，细木纹，墨画眉眼、朱唇（画在头的前半，球面 u=0.25 是正前） */
-/** 须纹：顺向的刻槽（凹凸用） */
-function beardBump(): THREE.CanvasTexture {
+const sm = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const gauss = (dx: number, dy: number, sx: number, sy: number): number => Math.exp(-(dx * dx) / (2 * sx * sx) - (dy * dy) / (2 * sy * sy));
+
+/** 发纹：顺向的梳齿刻槽（凹凸用） */
+function hairBump(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
@@ -202,84 +390,349 @@ function beardBump(): THREE.CanvasTexture {
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(5, 2);
+  t.repeat.set(6, 1);
   return t;
 }
 
-function faceCanvas(): THREE.CanvasTexture {
-  const W = 512, H = 256;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d')!;
+/** 浅漆木：旧象牙色的一层薄漆罩在木上，竖向木纹透出来，磨处发深（脸、手、耳同一种） */
+function paleWood(g: CanvasRenderingContext2D, W: number, H: number): void {
   const bg = g.createLinearGradient(0, 0, 0, H);
-  // 开脸：朱漆底上罩一层肉色漆（漆木俑的做法），磨处透出底下的朱
-  bg.addColorStop(0, '#a8704e');
-  bg.addColorStop(0.5, '#b7805a');
-  bg.addColorStop(1, '#8e5238');
+  bg.addColorStop(0, '#a87e5a');
+  bg.addColorStop(0.55, '#ae8460');
+  bg.addColorStop(1, '#94694a');
   g.fillStyle = bg;
   g.fillRect(0, 0, W, H);
-  // 木纹：竖向细纹
-  for (let i = 0; i < 220; i++) {
+  for (let i = 0; i < W * 0.45; i++) {
     const x = Math.random() * W;
-    g.strokeStyle = `rgba(${120 + Math.random() * 30},${40 + Math.random() * 20},28,${0.04 + Math.random() * 0.06})`;
-    g.lineWidth = 0.6 + Math.random() * 1.2;
+    g.strokeStyle = `rgba(${96 + Math.random() * 30},${58 + Math.random() * 16},${34 + Math.random() * 10},${0.05 + Math.random() * 0.09})`;
+    g.lineWidth = 0.5 + Math.random() * 1.3;
     g.beginPath();
-    for (let y = 0; y <= H; y += 16) g.lineTo(x + Math.sin(y * 0.05 + i) * 3, y);
+    for (let y = 0; y <= H; y += 12) g.lineTo(x + Math.sin(y * 0.03 + i) * 2.5, y);
     g.stroke();
   }
-  const cx = W * 0.25;
-  // 面颊一点旧胭脂
+  // 漆面细裂、斑驳
+  for (let i = 0; i < W * 0.25; i++) {
+    g.fillStyle = `rgba(90,56,32,${Math.random() * 0.08})`;
+    g.beginPath();
+    g.ellipse(Math.random() * W, Math.random() * H, 1 + Math.random() * 6, 0.5 + Math.random() * 2, Math.random() * 3, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+function skinCanvas(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  paleWood(c.getContext('2d')!, 128, 128);
+  return canvasTex(c);
+}
+
+/**
+ * 木仙人的脸：宋人木雕的开脸——眉骨、下垂的上眼睑、直鼻梁、小口、下巴都雕在形体里（headGeometry），
+ * 面上只是磨旧的浅漆、透出的木纹，和几道很淡的刻线上墨（眼缝、眉、口缝）。
+ * 正面平投：u = 0.5 + x/2，v = 0.5 + y/2（单位球坐标）。
+ */
+function faceCanvas(): THREE.CanvasTexture {
+  const S = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  paleWood(g, S, S);
+  const X = (x: number) => (0.5 + x / 2) * S;
+  const Y = (y: number) => (0.5 - y / 2) * S;
+  // 高处的漆磨薄，透出深一点的木（鼻梁、眉骨、颧、下巴）
+  const wear = (x: number, y: number, r: number, a: number) => {
+    const grd = g.createRadialGradient(X(x), Y(y), 1, X(x), Y(y), r);
+    grd.addColorStop(0, `rgba(122,78,46,${a})`);
+    grd.addColorStop(1, 'rgba(122,78,46,0)');
+    g.fillStyle = grd;
+    g.fillRect(X(x) - r, Y(y) - r, r * 2, r * 2);
+  };
+  wear(0, -0.22, 16, 0.32);
+  wear(0, -0.78, 26, 0.22);
   for (const sx of [-1, 1]) {
-    const r = g.createRadialGradient(cx + sx * 36, 138, 2, cx + sx * 36, 138, 18);
-    r.addColorStop(0, 'rgba(170,70,50,0.35)');
-    r.addColorStop(1, 'rgba(170,70,50,0)');
-    g.fillStyle = r;
-    g.fillRect(cx + sx * 36 - 20, 118, 40, 40);
+    wear(sx * 0.3, 0.17, 30, 0.18);
+    wear(sx * 0.42, -0.2, 34, 0.12);
   }
   g.lineCap = 'round';
   for (const sx of [-1, 1]) {
-    const ex = cx + sx * 30;
-    // 眉：刻出的一道、墨描，尾上挑
-    g.strokeStyle = 'rgba(25,16,10,0.92)';
-    g.lineWidth = 3.4;
-    g.beginPath();
-    g.moveTo(ex - sx * 12, 99);
-    g.quadraticCurveTo(ex, 90, ex + sx * 15, 94);
-    g.stroke();
-    // 眼：刻出来的细长凤眼——一道下凹的眼缝上墨（没有画上去的眼白），上睑一道深刻线、尾上挑，下睑一道浅刻
-    g.fillStyle = 'rgba(22,12,8,0.95)';
-    g.beginPath();
-    g.moveTo(ex - sx * 12, 114);
-    g.quadraticCurveTo(ex, 107, ex + sx * 13, 110);
-    g.quadraticCurveTo(ex, 116, ex - sx * 12, 114);
-    g.fill();
-    g.strokeStyle = 'rgba(20,10,6,0.95)';
+    // 眉：一道细长的刻线，从鼻根起，弯过眉骨
+    g.strokeStyle = 'rgba(40,22,12,0.7)';
     g.lineWidth = 2.6;
     g.beginPath();
-    g.moveTo(ex - sx * 13, 113);
-    g.quadraticCurveTo(ex, 103, ex + sx * 15, 108);
+    g.moveTo(X(sx * 0.07), Y(0.13));
+    g.quadraticCurveTo(X(sx * 0.27), Y(0.27), X(sx * 0.5), Y(0.17));
     g.stroke();
-    g.lineWidth = 1.1;
-    g.strokeStyle = 'rgba(70,30,18,0.6)';
+    // 眼：垂下来的眼睑底下一道细长的眼缝（垂目），尾梢微微上挑
+    g.strokeStyle = 'rgba(22,12,8,0.95)';
+    g.lineWidth = 3.4;
     g.beginPath();
-    g.moveTo(ex - sx * 10, 118);
-    g.quadraticCurveTo(ex, 121, ex + sx * 11, 115);
+    g.moveTo(X(sx * 0.15), Y(-0.005));
+    g.quadraticCurveTo(X(sx * 0.3), Y(0.035), X(sx * 0.46), Y(0.03));
     g.stroke();
-    // 鼻翼两道刻线
-    g.strokeStyle = 'rgba(70,42,24,0.6)';
+    // 上睑的刻线（淡）
+    g.strokeStyle = 'rgba(70,42,24,0.35)';
     g.lineWidth = 1.4;
     g.beginPath();
-    g.moveTo(cx + sx * 6, 126);
-    g.quadraticCurveTo(cx + sx * 9, 140, cx + sx * 6, 146);
+    g.moveTo(X(sx * 0.17), Y(0.04));
+    g.quadraticCurveTo(X(sx * 0.3), Y(0.095), X(sx * 0.45), Y(0.06));
     g.stroke();
   }
-  // 唇
-  g.fillStyle = 'rgba(140,40,30,0.85)';
+  // 口：小，嘴角微收，旧朱漆只剩一点
+  g.fillStyle = 'rgba(150,62,44,0.35)';
   g.beginPath();
-  g.ellipse(cx, 164, 8, 2.6, 0, 0, Math.PI * 2);
+  g.ellipse(X(0), Y(-0.49), 0.085 * S / 2, 0.035 * S / 2, 0, 0, Math.PI * 2);
   g.fill();
+  g.strokeStyle = 'rgba(40,20,12,0.75)';
+  g.lineWidth = 1.8;
+  g.beginPath();
+  g.moveTo(X(-0.09), Y(-0.485));
+  g.quadraticCurveTo(X(0), Y(-0.505), X(0.09), Y(-0.485));
+  g.stroke();
   return canvasTex(c);
+}
+
+/**
+ * 头：单位球上雕出五官（只在前半），再收成长圆脸、收下颌。
+ * 尺寸：半宽 0.06、半高 0.086（木仙人本地单位）。
+ */
+function sculptFace(x: number, y: number): number {
+  const ax = Math.abs(x);
+  let d = 0;
+  d += 0.065 * gauss(ax - 0.28, y - 0.17, 0.2, 0.05); // 眉骨
+  d -= 0.095 * gauss(ax - 0.3, y - 0.02, 0.15, 0.085); // 眼窝
+  d += 0.065 * gauss(ax - 0.3, y - 0.04, 0.12, 0.038); // 垂下的上眼睑
+  // 鼻：从鼻根直下，到鼻头最高
+  if (y < 0.2 && y > -0.45) {
+    const t = Math.min(1, (0.16 - y) / 0.46);
+    const h = 0.035 + 0.17 * Math.pow(Math.max(0, t), 1.4);
+    const w = 0.055 + 0.03 * Math.max(0, t);
+    const cut = y < -0.3 ? Math.exp(-((y + 0.3) ** 2) / (2 * 0.04 ** 2)) : 1;
+    d += h * Math.exp(-(x * x) / (2 * w * w)) * cut;
+  }
+  d += 0.04 * gauss(ax - 0.09, y + 0.3, 0.05, 0.04); // 鼻翼
+  d += 0.035 * gauss(x, y + 0.45, 0.22, 0.12); // 口鼻一带微微前出
+  d += 0.016 * gauss(x, y + 0.455, 0.1, 0.025); // 上唇
+  d -= 0.02 * gauss(x, y + 0.49, 0.11, 0.012); // 口缝
+  d += 0.018 * gauss(x, y + 0.53, 0.08, 0.025); // 下唇
+  d -= 0.014 * gauss(x, y + 0.61, 0.1, 0.03); // 唇下浅窝
+  d += 0.05 * gauss(x, y + 0.76, 0.15, 0.09); // 下巴
+  d += 0.03 * gauss(ax - 0.42, y + 0.2, 0.15, 0.18); // 颊
+  return d;
+}
+function shapeHead(x: number, y: number, z: number, s: number, out: THREE.Vector3): THREE.Vector3 {
+  const jaw = y < 0 ? 1 - 0.22 * Math.pow(-y, 1.6) : 1 - 0.06 * y;
+  return out.set(x * 0.8 * jaw * s, y * 1.15 * s, z * (z > 0 ? 0.9 : 0.95) * s);
+}
+function headGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 80, 60);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const k = 1 + sculptFace(x, y) * sm(0.05, 0.55, z);
+    shapeHead(x * k, y * k, z * k, 0.075, v);
+    pos.setXYZ(i, v.x, v.y, v.z);
+    uv.setXY(i, 0.5 + x / 2, 0.5 + y / 2);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+/** 发：同一个头型放大一点，只盖发际线以上（前额高、两鬓压耳、后脑直到颈）；按方位角逐列铺到发际线，边是顺的 */
+function hairGeometry(): THREE.BufferGeometry {
+  const NA = 72, NS = 24;
+  const line = (zz: number) => (zz > 0 ? 0.42 - (1 - zz) * 0.5 : -0.08 + zz * 0.7);
+  const p: number[] = [], uv: number[] = [], index: number[] = [];
+  const v = new THREE.Vector3();
+  for (let j = 0; j <= NA; j++) {
+    const phi = (j / NA) * Math.PI * 2;
+    const lat1 = Math.asin(Math.max(-0.95, Math.min(0.95, line(Math.cos(phi)))));
+    for (let i = 0; i <= NS; i++) {
+      const lat = Math.PI / 2 + (lat1 - Math.PI / 2) * (i / NS);
+      const r = 1.045 - 0.012 * Math.pow(i / NS, 6); // 发际处薄一点，贴住额头
+      shapeHead(Math.cos(lat) * Math.sin(phi) * r, Math.sin(lat) * r, Math.cos(lat) * Math.cos(phi) * r, 0.075, v);
+      p.push(v.x, v.y, v.z);
+      uv.push(j / NA, i / NS);
+    }
+  }
+  for (let j = 0; j < NA; j++)
+    for (let i = 0; i < NS; i++) {
+      const a = j * (NS + 1) + i, b = a + NS + 1;
+      index.push(a, a + 1, b, b, a + 1, b + 1);
+    }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 伸出去的那只袖子（本地 +Z 是臂的方向）：上沿裹着臂，下面整幅垂下来兜成一只大袖，
+ * 越往袖口垂得越深，竖褶顺着垂下来，袖口一圈不平的口沿。返回袖面和口沿上的一圈点。
+ */
+function sleeveGeometry(len: number): { geo: THREE.BufferGeometry; rim: THREE.Vector3[]; band: THREE.BufferGeometry } {
+  const NT = 44, NA = 56, z0 = -0.03;
+  const P = (t: number, th: number): THREE.Vector3 => {
+    const ra = 0.06 + (0.036 - 0.06) * t;
+    const W = ra + 0.018 + 0.034 * sm(0.15, 1, t);
+    const D = 0.03 + 0.19 * sm(0.3, 0.95, t); // 上臂贴身，从肘往下整幅垂
+    const s = Math.sin(th), c = Math.cos(th);
+    let x: number, y: number;
+    let z = z0 + (len - z0) * t;
+    if (c >= 0) {
+      x = W * s;
+      y = ra * c;
+    } else {
+      const k = -c;
+      x = W * s * (1 - 0.42 * k);
+      y = -D * Math.pow(k, 0.85);
+      const fold = sm(0.3, 0.8, t) * Math.min(1, k * 1.6);
+      x += 0.011 * Math.sin(th * 7 + t * 1.4) * fold;
+      y += 0.012 * Math.sin(t * Math.PI * 3.2 + s * 2.4) * fold * k;
+      z += 0.055 * Math.pow(t, 5) * k + 0.008 * Math.sin(th * 7) * Math.pow(t, 6) * k;
+    }
+    return new THREE.Vector3(x, y, z);
+  };
+  const p: number[] = [], uv: number[] = [], index: number[] = [];
+  for (let i = 0; i <= NT; i++)
+    for (let j = 0; j <= NA; j++) {
+      const v = P(i / NT, (j / NA) * Math.PI * 2);
+      p.push(v.x, v.y, v.z);
+      uv.push((j / NA) * 3, (i / NT) * 2.2);
+    }
+  for (let i = 0; i < NT; i++)
+    for (let j = 0; j < NA; j++) {
+      const a = i * (NA + 1) + j, b = a + NA + 1;
+      index.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  const rim: THREE.Vector3[] = [];
+  for (let j = 0; j < 64; j++) rim.push(P(1, (j / 64) * Math.PI * 2));
+  // 袖口的金缘（主 session 评审：原来是一根粗细均匀的金管，暗底上像一圈悬空的金线）：
+  // 贴在袖口内外沿上的一条扁金带，宽窄随褶走、不匀
+  const bp: number[] = [], bi: number[] = [];
+  const NB = 96, RB = 3;
+  for (let j = 0; j <= NB; j++) {
+    const th = (j / NB) * Math.PI * 2;
+    const bw = 0.035 + 0.018 * Math.sin(th * 3 + 0.7) + 0.009 * Math.sin(th * 7 + 2.1);
+    for (let r = 0; r <= RB; r++) {
+      const t = 1 - bw * (1 - r / RB) + 0.004 * (r / RB);
+      const v = P(Math.min(1.004, t), th);
+      bp.push(v.x * 1.012, v.y * 1.012, v.z);
+    }
+  }
+  for (let j = 0; j < NB; j++)
+    for (let r = 0; r < RB; r++) {
+      const a = j * (RB + 1) + r, b = a + RB + 1;
+      bi.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  const band = new THREE.BufferGeometry();
+  band.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
+  band.setIndex(bi);
+  band.computeVertexNormals();
+  return { geo, rim, band };
+}
+
+/** 一节一节的手指：相邻两点之间一段圆头的柱，关节处略鼓（指节） */
+function limb(parent: THREE.Object3D, pts: THREE.Vector3[], radii: number[], mat: THREE.Material): void {
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dir = b.clone().sub(a);
+    const L = dir.length();
+    const r = radii[i];
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.001, L - r * 0.4), 3, 9), mat);
+    m.position.copy(a).add(b).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(up, dir.normalize());
+    parent.add(m);
+    if (i > 0 || pts.length === 2) {
+      const k = new THREE.Mesh(new THREE.SphereGeometry(r * 1.12, 9, 7), mat);
+      k.position.copy(a);
+      parent.add(k);
+    }
+  }
+}
+
+/**
+ * 指着的手（本地：指向 +Z，手掌朝 -X，拇指朝上 +Y）：
+ * 食指伸直，中指、无名指、小指半握（三节逐节弯向掌心），拇指压在中指的中节上；掌背四个指节。
+ */
+function pointingHand(mat: THREE.Material): THREE.Group {
+  const h = new THREE.Group();
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  // 掌：圆角的扁块，往腕处收窄
+  {
+    const geo = new THREE.BoxGeometry(1, 1, 1, 6, 6, 8);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const hx = 0.012, hy = 0.025, hz = 0.04, r = 0.009;
+    const c = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      const v = V(pos.getX(i) * 2 * hx, pos.getY(i) * 2 * hy, pos.getZ(i) * 2 * hz);
+      c.set(Math.max(-hx + r, Math.min(hx - r, v.x)), Math.max(-hy + r, Math.min(hy - r, v.y)), Math.max(-hz + r, Math.min(hz - r, v.z)));
+      v.sub(c).setLength(r).add(c);
+      const taper = 0.82 + 0.18 * sm(-hz, hz * 0.4, v.z);
+      v.y *= taper;
+      // 掌背微拱
+      v.x += 0.004 * (1 - (v.y / hy) ** 2) * (v.x > 0 ? 1 : 0.3);
+      pos.setXYZ(i, v.x, v.y + 0.0, v.z + hz);
+    }
+    geo.computeVertexNormals();
+    h.add(new THREE.Mesh(geo, mat));
+  }
+  // 大鱼际
+  const thenar = new THREE.Mesh(new THREE.SphereGeometry(0.016, 10, 8), mat);
+  thenar.scale.set(0.65, 0.75, 1.35);
+  thenar.position.set(-0.009, 0.014, 0.026);
+  h.add(thenar);
+  // 食指：伸直，指尖微垂
+  limb(h, [V(0.002, 0.017, 0.074), V(0.002, 0.0175, 0.112), V(0.0015, 0.017, 0.137), V(0.001, 0.0155, 0.156)], [0.0086, 0.0079, 0.0071], mat);
+  // 半握的三指：近节弯 60°、中节再弯 80°、末节再弯 40°
+  const curl = (y: number, z: number, s: number, r: number, bend: number) => {
+    const a1 = (60 + bend) * (Math.PI / 180), a2 = (140 + bend) * (Math.PI / 180), a3 = (182 + bend) * (Math.PI / 180);
+    const k = V(0.002, y, z);
+    const p1 = k.clone().add(V(-Math.sin(a1), 0, Math.cos(a1)).multiplyScalar(0.032 * s));
+    const p2 = p1.clone().add(V(-Math.sin(a2), 0, Math.cos(a2)).multiplyScalar(0.022 * s));
+    const p3 = p2.clone().add(V(-Math.sin(a3), 0, Math.cos(a3)).multiplyScalar(0.016 * s));
+    limb(h, [k, p1, p2, p3], [r, r * 0.93, r * 0.86], mat);
+    // 掌背的指节
+    const kn = new THREE.Mesh(new THREE.SphereGeometry(r * 1.15, 9, 7), mat);
+    kn.position.copy(k);
+    h.add(kn);
+  };
+  curl(0.0055, 0.076, 1, 0.0086, 0);
+  curl(-0.0055, 0.074, 0.95, 0.0082, 6);
+  curl(-0.0158, 0.069, 0.78, 0.0071, 12);
+  {
+    const kn = new THREE.Mesh(new THREE.SphereGeometry(0.0097, 9, 7), mat);
+    kn.position.set(0.002, 0.017, 0.074);
+    h.add(kn);
+  }
+  // 拇指：从掌根内侧起，往前压在中指中节上
+  limb(h, [V(-0.006, 0.019, 0.012), V(-0.017, 0.027, 0.048), V(-0.027, 0.022, 0.071), V(-0.036, 0.014, 0.087)], [0.0098, 0.0092, 0.0086], mat);
+  return h;
+}
+
+/** 莲瓣：一片尖头、微翘的瓣 */
+function petalGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.06, 14, 8);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    z *= 1.6;
+    y *= 0.4;
+    const t = Math.max(0, z / 0.096);
+    x *= 1 - 0.75 * t * t;
+    y += 0.03 * t * t;
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** 袍面：暗朱底、旧金的团花，磨处发暗 */
@@ -329,30 +782,38 @@ function brocadeCanvas(): THREE.CanvasTexture {
   return t;
 }
 
-/** 木仙人：莲座上一个戴冠长须的人，交领宽袖长袍，右臂平伸向前（本地 +Z）、食指指着 */
+/**
+ * 木仙人：莲座上一尊漆木雕的官人——交领宽袖长袍，右臂平伸向前（本地 +Z）、食指指着。
+ * 用户试玩：原来的手是「一个球加一根棍」、脸像娃娃 → 重雕：宋人木雕的开脸（垂目、直鼻、小口），
+ * 大袖从臂下整幅垂下、有褶，手是真的手（食指伸、三指半握、拇指压着）。
+ * 漆色分三样：袍朱、面手浅漆木、少量金边；莲座同一套（朱漆座、金瓣）。
+ */
 function buildFigure(ctx: Ctx): THREE.Group {
-  const { mats } = ctx;
+  void ctx;
   const outer = new THREE.Group();
   const g = new THREE.Group();
   g.scale.setScalar(FIG_S);
   outer.add(g);
-  // 袍：褪了色的朱漆彩绘木，镶金边；脸是旧象牙色的彩绘木
   const robe = new THREE.MeshPhysicalMaterial({ map: brocadeCanvas(), color: 0xffffff, roughness: 0.6, clearcoat: 0.35, clearcoatRoughness: 0.5, side: THREE.DoubleSide });
+  const robeFront = robe.clone();
+  robeFront.side = THREE.FrontSide;
   const robeIn = new THREE.MeshStandardMaterial({ color: 0x1a0d09, roughness: 0.8, side: THREE.DoubleSide });
-  // 漆木：旧象牙色上一层薄清漆
-  const skin = new THREE.MeshPhysicalMaterial({ color: 0xb27a56, roughness: 0.5, clearcoat: 0.45, clearcoatRoughness: 0.45 });
-  // 脸：漆木雕——眉眼、唇线是刻进去的（同一张图兼作凹凸，墨线处是刻槽），表面是磨旧的薄漆，不是亮面
+  const robeBack = new THREE.MeshStandardMaterial({ color: 0x3a1610, roughness: 0.85, side: THREE.BackSide });
+  // 浅漆木：脸、手、耳、颈
+  const skin = new THREE.MeshPhysicalMaterial({ map: skinCanvas(), roughness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.55 });
   const faceTex = faceCanvas();
-  const faceMat = new THREE.MeshPhysicalMaterial({ map: faceTex, bumpMap: faceTex, bumpScale: 2.6, roughness: 0.5, clearcoat: 0.45, clearcoatRoughness: 0.45 });
+  const faceMat = new THREE.MeshPhysicalMaterial({ map: faceTex, bumpMap: faceTex, bumpScale: 0.7, roughness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.55 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xc59a4e, metalness: 0.85, roughness: 0.35 });
-  const black = new THREE.MeshStandardMaterial({ color: 0x0d0a08, roughness: 0.45 });
+  const gilt = new THREE.MeshStandardMaterial({ color: 0xb08a4c, metalness: 0.7, roughness: 0.42 });
+  const lacSeat = new THREE.MeshPhysicalMaterial({ color: 0x4a1a12, roughness: 0.5, clearcoat: 0.4, clearcoatRoughness: 0.45 });
+  const black = new THREE.MeshPhysicalMaterial({ color: 0x0d0a08, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.5, bumpMap: hairBump(), bumpScale: 0.8, side: THREE.DoubleSide });
   const add = <T extends THREE.Object3D>(o: T, x = 0, y = 0, z = 0): T => {
     o.position.set(x, y, z);
     g.add(o);
     return o;
   };
 
-  // 莲座：铜，两层莲瓣
+  // 莲座：朱漆座，一圈金瓣
   const seat = lathe(
     [
       [0, 0],
@@ -362,19 +823,20 @@ function buildFigure(ctx: Ctx): THREE.Group {
       [0.2, 0.1],
       [0, 0.1],
     ],
-    mats.bronze,
-    32,
+    lacSeat,
+    40,
   );
   seat.rotation.x = -Math.PI / 2;
   g.add(seat);
-  const petalGeo = new THREE.SphereGeometry(0.06, 10, 6);
-  petalGeo.scale(1, 0.55, 1.6);
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const p = new THREE.Mesh(petalGeo, mats.bronzeDark);
-    p.position.set(Math.cos(a) * 0.22, 0.09, Math.sin(a) * 0.22);
+  const seatRim = add(new THREE.Mesh(new THREE.TorusGeometry(0.282, 0.008, 6, 48), gilt), 0, 0.03, 0);
+  seatRim.rotation.x = Math.PI / 2;
+  const petalGeo = petalGeometry();
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const p = new THREE.Mesh(petalGeo, gilt);
+    p.position.set(Math.cos(a) * 0.205, 0.07, Math.sin(a) * 0.205);
     p.rotation.set(0, -a + Math.PI / 2, 0);
-    p.rotateX(-0.55);
+    p.rotateX(-0.75);
     g.add(p);
   }
 
@@ -399,149 +861,129 @@ function buildFigure(ctx: Ctx): THREE.Group {
   );
   body.scale.set(1, 1, 0.82);
   g.add(body);
-  // 下摆一圈金边
-  const hem = add(new THREE.Mesh(new THREE.TorusGeometry(0.212, 0.012, 6, 40), gold), 0, 0.11, 0);
+  const hem = add(new THREE.Mesh(new THREE.TorusGeometry(0.212, 0.01, 6, 40), gold), 0, 0.11, 0);
   hem.rotation.x = Math.PI / 2;
   hem.scale.set(1, 0.82, 1);
-  // 腰带、垂下的绶带
-  const belt = add(new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.02, 6, 28), gold), 0, 0.585, 0);
+  const belt = add(new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.016, 6, 28), gold), 0, 0.585, 0);
   belt.rotation.x = Math.PI / 2;
   belt.scale.set(1, 0.82, 1);
   for (const sx of [-1, 1]) {
-    const sash = add(box(0.03, 0.34, 0.012, gold, 0.004), sx * 0.025, 0.42, 0.125);
+    const sash = add(box(0.028, 0.34, 0.01, gold, 0.004), sx * 0.025, 0.42, 0.125);
     sash.rotation.set(-0.12, 0, sx * 0.05);
   }
-  // 交领：左襟压右襟，两道金边在胸前斜交
+  // 交领：左襟压右襟
   for (const sx of [-1, 1]) {
-    const c = add(box(0.024, 0.2, 0.02, gold, 0.005), sx * 0.04, 0.74, 0.115);
+    const c = add(box(0.022, 0.2, 0.018, gold, 0.005), sx * 0.04, 0.74, 0.115);
     c.rotation.set(-0.35, 0, sx * 0.55);
   }
-  // 脖子、头
-  add(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.06, 10), skin), 0, 0.89, 0);
-  const headGeo = new THREE.SphereGeometry(0.075, 28, 22);
-  {
-    // 雕出来的脸型：脸面略平、颧骨、下巴收窄
-    const pos = headGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-      const ny = y / 0.075;
-      if (z > 0) z *= 0.86 + 0.08 * Math.abs(x / 0.075);
-      if (ny < -0.2) x *= 1 + (ny + 0.2) * 0.35;
-      if (ny > -0.2 && ny < 0.2 && z > 0.02) x *= 1.04;
-      pos.setXYZ(i, x, y, z);
-    }
-    headGeo.computeVertexNormals();
-  }
-  headGeo.scale(0.86, 1.16, 0.96); // 长脸，不是圆脸
-  const head = add(new THREE.Mesh(headGeo, faceMat), 0, 0.98, 0.005);
+  // 颈、头
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.06, 14), skin), 0, 0.885, 0);
+  // 中单的白领：一道素色的圈压在交领里
+  const under = add(new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.011, 6, 24), new THREE.MeshStandardMaterial({ color: 0xb9ab8e, roughness: 0.8 })), 0, 0.872, 0.004);
+  under.rotation.x = Math.PI / 2;
+  const headG = add(new THREE.Group(), 0, 0.968, 0.005);
+  const head = new THREE.Mesh(headGeometry(), faceMat);
   head.name = 'figHead';
-  // 头发（后脑、两鬓）、发髻、冠、簪
-  const hairGeo = new THREE.SphereGeometry(0.079, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
-  hairGeo.rotateX(-0.9); // 发际线在额头上（不压住眉眼）
-  add(new THREE.Mesh(hairGeo, black), 0, 0.99, -0.008);
-  add(new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), black), 0, 1.075, -0.01);
-  const guan = add(box(0.05, 0.06, 0.07, black, 0.01), 0, 1.1, -0.005);
-  guan.rotation.x = 0.1;
-  const zan = add(new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.16, 6), gold), 0, 1.1, -0.005);
-  zan.rotation.z = Math.PI / 2;
-  // 脸：眉、眼、鼻、长须
-  // 眉眼画在脸上（faceCanvas）；眉骨刻出一点起伏
+  headG.add(head);
+  // 耳：扁长的一片、耳垂厚长，上半压在鬓发底下
   for (const sx of [-1, 1]) {
-    const browRidge = add(new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 6), skin), sx * 0.026, 1.012, 0.056);
-    browRidge.scale.set(1.3, 0.3, 0.55);
-    // 上眼睑：刻出的一道弧棱
-    const lid = add(new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0026, 5, 12, Math.PI), skin), sx * 0.025, 0.997, 0.064);
-    lid.rotation.x = -0.35;
-    // 耳：扁长的一片，耳垂厚
-    const ear = add(new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), skin), sx * 0.066, 0.978, 0.0);
-    ear.scale.set(0.45, 1.7, 0.9);
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), skin);
+    ear.scale.set(0.0055, 0.034, 0.014);
+    ear.position.set(sx * 0.059, -0.02, -0.006);
+    ear.rotation.set(0.12, sx * 0.3, 0);
+    headG.add(ear);
   }
-  const nose = add(new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.03, 6), skin), 0, 0.978, 0.076);
-  nose.rotation.x = Math.PI / 2 + 0.4;
-  // 须：一整块雕出来的黑漆须——八字须两撇弯月、下巴一绺垂到胸前，刻着顺向的须纹
-  {
-    const hairMat = new THREE.MeshPhysicalMaterial({ color: 0x0b0705, roughness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.5, bumpMap: beardBump(), bumpScale: 1.2 });
-    const beard = new THREE.Shape();
-    beard.moveTo(-0.021, 0);
-    beard.bezierCurveTo(-0.024, -0.045, -0.012, -0.095, 0, -0.13);
-    beard.bezierCurveTo(0.012, -0.095, 0.024, -0.045, 0.021, 0);
-    beard.bezierCurveTo(0.01, 0.006, -0.01, 0.006, -0.021, 0);
-    const bg = new THREE.ExtrudeGeometry(beard, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 3, curveSegments: 14 });
-    const b = add(new THREE.Mesh(bg, hairMat), 0, 0.928, 0.052);
-    b.rotation.x = -0.28; // 下端往前飘出一点，离开前胸
-    for (const sx of [-1, 1]) {
-      const mu = new THREE.Shape();
-      mu.moveTo(0, 0);
-      mu.bezierCurveTo(sx * 0.012, 0.006, sx * 0.03, 0.002, sx * 0.04, -0.016);
-      mu.bezierCurveTo(sx * 0.028, -0.006, sx * 0.012, -0.004, 0, -0.005);
-      mu.lineTo(0, 0);
-      const mg = new THREE.ExtrudeGeometry(mu, { depth: 0.006, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.002, bevelSegments: 2, curveSegments: 10 });
-      const mm = add(new THREE.Mesh(mg, hairMat), 0, 0.955, 0.07);
-      mm.scale.setScalar(1.25);
-    }
-  }
-  void head;
+  // 发：黑漆、梳齿纹；头顶一个髻，戴小冠、横一根金簪
+  headG.add(new THREE.Mesh(hairGeometry(), black));
+  const bun = new THREE.Mesh(new THREE.SphereGeometry(0.03, 14, 10), black);
+  bun.scale.set(1, 0.85, 1);
+  bun.position.set(0, 0.092, -0.012);
+  headG.add(bun);
+  const crown = lathe(
+    [
+      [0, 0],
+      [0.026, 0],
+      [0.03, 0.006],
+      [0.032, 0.022],
+      [0.025, 0.036],
+      [0.012, 0.04],
+      [0, 0.04],
+    ],
+    black,
+    24,
+  );
+  crown.rotation.x = -Math.PI / 2;
+  crown.position.set(0, 0.088, -0.012);
+  crown.scale.set(1, 1, 1.25);
+  headG.add(crown);
+  const crownBand = new THREE.Mesh(new THREE.TorusGeometry(0.029, 0.0035, 5, 28), gold);
+  crownBand.rotation.x = Math.PI / 2;
+  crownBand.scale.set(1, 1.25, 1);
+  crownBand.position.set(0, 0.093, -0.012);
+  headG.add(crownBand);
+  const zan = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.13, 8), gold);
+  zan.rotation.z = Math.PI / 2;
+  zan.position.set(0, 0.11, -0.012);
+  headG.add(zan);
 
-  // 引臂：右肩平伸向前（本地 +Z），宽袖从肘垂下，袖口金边，伸出食指
+  // 引臂：右肩平伸向前（本地 +Z），大袖整幅垂下，袖口露出一截小臂和指着的手
   const arm = new THREE.Group();
   arm.position.set(0.14, ARM.y, 0);
   // 指尖落在轴线正前方：整条臂往里偏一点
   arm.rotation.y = -Math.atan2(0.14, ARM.len);
-  const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), robe);
-  arm.add(shoulder);
-  // 臂：一段收口的袖筒，平伸
-  const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.058, 0.64, 12), robe);
-  upper.rotation.x = Math.PI / 2;
-  upper.position.z = 0.32;
-  arm.add(upper);
-  // 宽袖：从小臂底下垂下来的一只大袖——半个扁椭球，袖底兜着、竖褶，袖口金边
+  arm.add(new THREE.Mesh(new THREE.SphereGeometry(0.064, 14, 10), robeFront));
   {
-    const geo = new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-      const a = Math.atan2(z, x);
-      const depth = -y; // 0（臂下）..1（袖底）
-      const fold = 1 + 0.18 * Math.sin(a * 9) * depth;
-      pos.setXYZ(i, x * 0.075 * fold * (1 + 0.4 * depth), y * 0.33, z * 0.25 * fold + depth * depth * 0.06);
-    }
-    geo.computeVertexNormals();
-    const bag = new THREE.Mesh(geo, robe);
-    bag.position.set(0, -0.01, 0.42);
-    arm.add(bag);
-    const edge = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.01, 6, 20), gold);
-    edge.position.z = 0.645;
-    arm.add(edge);
-    const cuffIn = new THREE.Mesh(new THREE.CircleGeometry(0.058, 16), robeIn);
-    cuffIn.position.z = 0.642;
-    arm.add(cuffIn);
+    const { geo, band } = sleeveGeometry(ARM.len - 0.2);
+    arm.add(new THREE.Mesh(geo, robeFront), new THREE.Mesh(geo, robeBack));
+    const bandMat = (gold as THREE.MeshStandardMaterial).clone();
+    bandMat.side = THREE.DoubleSide;
+    bandMat.roughness = Math.max(0.42, bandMat.roughness);
+    bandMat.polygonOffset = true;
+    bandMat.polygonOffsetFactor = -1;
+    arm.add(new THREE.Mesh(band, bandMat));
   }
-  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.08, 10), skin);
-  wrist.rotation.x = Math.PI / 2;
-  wrist.position.z = 0.68;
-  arm.add(wrist);
-  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), skin);
-  hand.scale.set(0.85, 0.7, 1.3);
-  hand.position.z = 0.75;
+  // 小臂、腕
+  const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.021, 0.18, 12), skin);
+  fore.rotation.x = Math.PI / 2;
+  fore.scale.set(0.8, 1, 1);
+  fore.position.set(0.002, -0.004, ARM.len - 0.24);
+  arm.add(fore);
+  const hand = pointingHand(skin);
+  hand.rotation.z = 0.5;
+  hand.position.set(0.006, -0.012, ARM.len - 0.163);
   arm.add(hand);
-  const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.013, 0.14, 8), skin);
-  finger.rotation.x = Math.PI / 2;
-  finger.position.set(0.004, 0.008, ARM.len - 0.11);
-  finger.scale.set(1, 1, 1.25);
-  arm.add(finger);
   g.add(arm);
-  // 左臂：拢在宽袖里垂着
-  const sleeve2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.11, 0.46, 14, 1, true), robe);
-  sleeve2.position.set(-0.165, 0.56, 0.02);
-  sleeve2.rotation.z = -0.1;
-  g.add(sleeve2);
-  const sleeve2In = new THREE.Mesh(new THREE.CircleGeometry(0.105, 14), robeIn);
+  // 左臂：垂在身侧，手拢在大袖里（袖口朝下、褶垂着）
+  const sleeve2 = new THREE.Mesh(
+    robeGeometry(
+      [
+        [0.1, 0.33],
+        [0.095, 0.42],
+        [0.08, 0.56],
+        [0.062, 0.7],
+        [0.05, 0.78],
+        [0.03, 0.8],
+      ],
+      9,
+      0.12,
+      40,
+    ),
+    robe,
+  );
+  sleeve2.position.y = -0.56;
+  sleeve2.scale.set(1, 1, 0.8);
+  const sleeve2P = add(new THREE.Group(), -0.165, 0.56, 0.02);
+  sleeve2P.rotation.z = -0.1;
+  sleeve2P.add(sleeve2);
+  const sleeve2In = new THREE.Mesh(new THREE.CircleGeometry(0.095, 18), robeIn);
   sleeve2In.rotation.x = Math.PI / 2;
-  sleeve2In.position.set(-0.188, 0.335, 0.02);
+  sleeve2In.position.set(-0.193, 0.335, 0.02);
+  sleeve2In.scale.set(1, 0.8, 1);
   g.add(sleeve2In);
-  const rim2 = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.01, 6, 28), gold);
+  const rim2 = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.008, 6, 36), gold);
   rim2.rotation.x = Math.PI / 2;
-  rim2.position.set(-0.188, 0.335, 0.02);
+  rim2.position.set(-0.193, 0.335, 0.02);
+  rim2.scale.set(1, 0.8, 1);
   g.add(rim2);
   return shadowed(outer);
 }
@@ -558,9 +1000,16 @@ function buildChock(ctx: Ctx): THREE.Group {
   const geo = new THREE.ExtrudeGeometry(s, { depth: 0.16, bevelEnabled: false });
   geo.translate(0, 0, -0.08);
   geo.rotateY(Math.PI / 2);
-  const m = new THREE.Mesh(geo, ctx.mats.woodDark);
+  // 材质各自一份：开路时轫要微微亮（第二批），别把别处的木头、铁一起点亮
+  // 挤出体的 UV 是本地坐标（0.4 宽），只取到木纹贴图里浅色的一小块，加上清漆反光，远看是一块白板：UV 放大、颜色压暗、去掉清漆
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 3.5, uv.getY(i) * 3.5);
+  const wm = (ctx.mats.woodDark as THREE.MeshStandardMaterial).clone();
+  wm.color.multiplyScalar(0.55);
+  if ('clearcoat' in wm) (wm as THREE.MeshPhysicalMaterial).clearcoat = 0;
+  const m = new THREE.Mesh(geo, wm);
   g.add(m);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.01, 6, 12), ctx.mats.iron);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.01, 6, 12), (ctx.mats.iron as THREE.MeshStandardMaterial).clone());
   ring.position.set(0, 0.12, -0.16);
   g.add(ring);
   return shadowed(g);
@@ -627,29 +1076,83 @@ export function buildCar(ctx: Ctx): CarParts {
     fr.position.copy(med.position).setX(sx * (CAB.hw + 0.02));
     cab.add(fr);
   }
-  // 后板钉死；前板是一扇门，铰在下沿，揭盖时一起往前放倒（从车头看得见滑轮、绳、小平轮）
+  // 前板钉死；后板是两扇对开的门，铰在两边（第二批：从后面开，顶上的木仙人、两侧的足轮都不挡）
   {
     const w = box(CAB.hw * 2 - wallT * 2, H, wallT, panelMat, 0.01);
-    w.position.set(0, CAB.y0 + H / 2, -(CAB.hl - wallT / 2));
+    w.position.set(0, CAB.y0 + H / 2, CAB.hl - wallT / 2);
     cab.add(w);
   }
-  const frontDoor = new THREE.Group();
-  frontDoor.position.set(0, CAB.y0 + 0.06, CAB.hl);
-  {
-    const w = box(CAB.hw * 2 - wallT * 2 - 0.01, H - 0.06, wallT, panelMat, 0.01);
-    w.position.set(0, (H - 0.06) / 2, -wallT / 2);
-    frontDoor.add(w);
-    // 门上一只铜环拉手、两片铰
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.014, 8, 20), cornerMat);
-    ring.position.set(0, H - 0.3, 0.012);
-    frontDoor.add(ring);
-    for (const sx of [-1, 1]) {
-      const hg = box(0.16, 0.05, 0.02, cornerMat, 0.005);
-      hg.position.set(sx * 0.42, 0.04, 0.008);
-      frontDoor.add(hg);
+  const doorW = CAB.hw - wallT - 0.005;
+  const doorH = H - 0.08;
+  const doorRings: THREE.Mesh[] = [];
+  const doors = [-1, 1].map((sx) => {
+    const piv = new THREE.Group();
+    piv.position.set(sx * (CAB.hw - wallT), CAB.y0 + 0.04, -(CAB.hl - wallT / 2));
+    const leaf = box(doorW, doorH, wallT, panelMat, 0.01);
+    leaf.position.set((-sx * doorW) / 2, doorH / 2, 0);
+    piv.add(leaf);
+    // 门外：一只铜环拉手（靠中缝）、两片铰（靠外沿）
+    const ringMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.68, 0.43, 0.2), metalness: 1, roughness: 0.28, envMapIntensity: 1.7 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.016, 8, 20), ringMat);
+    ring.position.set(-sx * (doorW - 0.13), doorH * 0.55, -wallT / 2 - 0.016);
+    piv.add(ring);
+    doorRings.push(ring);
+    for (const y of [0.18, doorH - 0.18]) {
+      const hg = box(0.16, 0.06, 0.02, cornerMat, 0.005);
+      hg.position.set(-sx * 0.06, y, -wallT / 2 - 0.008);
+      piv.add(hg);
     }
+    cab.add(piv);
+    return piv;
+  }) as [THREE.Group, THREE.Group];
+  // 左扇里面：浅刻填墨两行（燕肃之法「只量外侧那只轮」）。车身镜像过，字要再翻一次
+  {
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 640;
+    const g = cv.getContext('2d')!;
+    g.clearRect(0, 0, 256, 640);
+    g.font = '600 54px "STKaiti","KaiTi","Kaiti SC",serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'top';
+    const cols = ['左折右小平轮落', '右折左小平轮落'];
+    cols.forEach((col, i) =>
+      [...col].forEach((ch, k) => {
+        const x = 182 - i * 108;
+        const y = 34 + k * 80;
+        g.fillStyle = 'rgba(255,228,190,0.28)';
+        g.fillText(ch, x + 2, y + 2);
+        g.fillStyle = 'rgba(22,12,6,0.9)';
+        g.fillText(ch, x, y);
+      }),
+    );
+    const t = canvasTex(cv);
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.46, 1.15),
+      new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide }),
+    );
+    m.scale.x = -1;
+    m.position.set(doorW / 2, doorH / 2 + 0.04, wallT / 2 + 0.003);
+    doors[0].add(m);
   }
-  cab.add(frontDoor);
+  // 右扇里面：一道备件槽（一块木托、两只铜卡子），卡着一只三齿的粗齿小轮
+  const spare = smallGear(3, polishedBronze());
+  const spareHit = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), hitMat());
+  {
+    const holder = box(0.36, 0.3, 0.05, darkWood, 0.01);
+    holder.position.set(-doorW / 2, doorH * 0.42, wallT / 2 + 0.025);
+    doors[1].add(holder);
+    for (const sy of [-1, 1]) {
+      const clip = box(0.05, 0.03, 0.06, cornerMat, 0.005);
+      clip.position.set(-doorW / 2, doorH * 0.42 + sy * 0.13, wallT / 2 + 0.06);
+      doors[1].add(clip);
+    }
+    spare.position.set(-doorW / 2, doorH * 0.42, wallT / 2 + 0.07);
+    spare.scale.setScalar(1.15);
+    doors[1].add(spare);
+    spareHit.position.copy(spare.position);
+    doors[1].add(spareHit);
+  }
   // 包角、上沿
   for (const sx of [-1, 1])
     for (const sz of [-1, 1]) {
@@ -661,6 +1164,12 @@ export function buildCar(ctx: Ctx): CarParts {
     const r = box(CAB.hw * 2 + 0.06, 0.06, 0.09, darkWood, 0.01);
     r.position.set(0, CAB.y1 + 0.03, sz * (CAB.hl - 0.03));
     cab.add(r);
+  }
+  // 车顶：一整块钉死的顶板（第二批：不再从顶上揭），中间让贯心轴穿过
+  for (const sx of [-1, 1]) {
+    const top = box(CAB.hw - 0.06, 0.06, CAB.hl * 2 - 0.06, lac, 0.015);
+    top.position.set(sx * (CAB.hw / 2 + 0.01), CAB.y1 + 0.03, 0);
+    cab.add(top);
   }
   for (const sx of [-1, 1]) {
     const r = box(0.09, 0.06, CAB.hl * 2 + 0.06, darkWood, 0.01);
@@ -679,10 +1188,11 @@ export function buildCar(ctx: Ctx): CarParts {
   cab.add(inner);
   // 齿轮：铸铜（l4_bronze），比车身亮，凑近看出得了高光
   const gearWood = bronzeMat(1);
+  gearWood.vertexColors = true;
   const bushing = bronzeMat(0.8);
   // 立子轮：竖着，套在足轮轴上（车厢里 x = ±0.5），跟着足轮转
   const lizi = [-1, 1].map((sx) => {
-    const g = gearGeometry(24, 0.42, 0.06, 0.06);
+    const g = patina(gearGeometry(24, 0.42, 0.06, 0.06), 0.42 - 0.04 * 1.1, 0.46, 'xy', 0.8, sx);
     g.rotateY(Math.PI / 2);
     const m = new THREE.Mesh(g, gearWood);
     m.position.set(sx * SW_X, AXLE_Y, 0);
@@ -692,7 +1202,9 @@ export function buildCar(ctx: Ctx): CarParts {
   // 大平轮：48 齿，水平，贯心轴
   // G5：铸铜——不铺斑驳贴图（凑近看像刷金漆剥落的木板），磨亮的铜面靠反射出齿尖、轮缘的亮边
   const castMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.62, 0.36, 0.15), metalness: 1, roughness: 0.36, envMapIntensity: 1.3 });
-  const big = flatGear(48, 0.62, 0.07, castMat, 0.06);
+  const bigMat = castMat.clone();
+  bigMat.vertexColors = true;
+  const big = flatGear(48, 0.62, 0.07, bigMat, 0.06, 0.8);
   big.position.set(0, SW_HUNG_Y + 0.02, SW_HUNG_Z + 0);
   inner.add(big);
   // 大平轮：铸出来的齿根缘、内缘两道凸棱，四道铜辐（看得出它在转），轮毂铜套、一圈铆钉
@@ -743,40 +1255,42 @@ export function buildCar(ctx: Ctx): CarParts {
   inner.add(shaft);
   // 前上两只小滑轮（辕端横木下）
   const hooks: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
-  const pulleyY = CAB.y1 - 0.12;
-  const pulleyZ = CAB.hl - 0.22;
+  // 第二批：滑轮挪到车顶下、两只小平轮的正上方略前（从后门看进去，绳交叉是一个看得清的「X」，对了是两根直垂的绳）
+  const pulleyY = CAB.y1 - 0.1;
+  const pulleyZ = SW_HUNG_Z + 0.3;
   for (const [i, sx] of [
     [0, -1],
     [1, 1],
   ] as const) {
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 16), mats.bronze);
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 16), mats.bronze);
     p.rotation.z = Math.PI / 2;
-    p.position.set(sx * SW_X, pulleyY, pulleyZ);
+    p.position.set(sx * (SW_X + 0.1), pulleyY, pulleyZ);
     inner.add(p);
     const bracket = box(0.04, 0.12, 0.06, mats.bronzeDark);
-    bracket.position.set(sx * SW_X, pulleyY + 0.08, pulleyZ);
+    bracket.position.set(sx * (SW_X + 0.1), pulleyY + 0.06, pulleyZ);
     inner.add(bracket);
-    hooks[i].set(sx * SW_X, pulleyY - 0.08, pulleyZ);
+    hooks[i].set(sx * (SW_X + 0.1), pulleyY - 0.07, pulleyZ);
   }
   // 小平轮：挂在绳上，下面吊铁坠子
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 0.95 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd9c393, roughness: 0.9 });
   // 两只小平轮的材质各自一份（选中时各自发亮；铜的贴图异步到，不能先建再 clone）
   const small = [0, 1].map(() => {
     const g = new THREE.Group();
     // 小平轮比大平轮暗一档（旧铜），和大平轮分得开
     const gm = bronzeMat(0.62);
+    gm.vertexColors = true;
     const bm = bronzeMat(0.5);
     const im = mats.iron.clone();
     im.color.multiplyScalar(0.55);
-    const w = flatGear(12, 0.2, 0.06, gm, 0.03);
+    const w = flatGear(12, 0.2, 0.06, gm, 0.03, 0.8);
     g.add(w);
     const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.09, 14), bm);
     g.add(sh);
-    const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.34, 8), im);
-    spindle.position.y = 0.04;
+    const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 8), im);
+    spindle.position.y = -0.01;
     g.add(spindle);
     const eye = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 12), im);
-    eye.position.y = 0.22;
+    eye.position.y = 0.1;
     g.add(eye);
     // 铁坠子：从小平轮底下吊一根短链
     const bob = new THREE.Group();
@@ -803,45 +1317,74 @@ export function buildCar(ctx: Ctx): CarParts {
     inner.add(g);
     return shadowed(g);
   }) as [THREE.Group, THREE.Group];
-  const smallHits = small.map((s) => {
-    const h = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), hitMat());
-    s.add(h);
+  // 挂钩的点区：小平轮顶上那只铁环（点了两根绳的下头对调）
+  const hookHits = small.map((w) => {
+    const h = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), hitMat());
+    h.position.y = 0.06;
+    w.add(h);
     return h;
   }) as unknown as [THREE.Mesh, THREE.Mesh];
-  // 绳：从滑轮垂下来（长短在 setCord 里改）
+  // 绳：从滑轮垂下来拴到小平轮的铁环上（拴哪只在 setClutch 里定）
   const cords = [0, 1].map((i) => {
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), ropeMat);
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 6), ropeMat);
     c.position.copy(hooks[i]);
     inner.add(c);
     return c;
   }) as unknown as [THREE.Mesh, THREE.Mesh];
-  const cordHits = [0, 1].map((i) => {
-    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.7, 8), hitMat());
-    h.position.copy(hooks[i]).add(new THREE.Vector3(0, -0.35, 0));
-    inner.add(h);
+  // 绳的点区：两根绳整段 + 两只挂钩之间（冷玩代理：点绳没反应，只认挂钩那一小块）。下沿高过立子轮、试折的点区
+  const ropeHit = new THREE.Mesh(new THREE.BoxGeometry((SW_X + 0.18) * 2, pulleyY + 0.06 - (SW_HUNG_Y + 0.08), 0.5), hitMat());
+  ropeHit.position.set(0, (pulleyY + 0.06 + SW_HUNG_Y + 0.08) / 2, (pulleyZ + SW_HUNG_Z) / 2);
+  inner.add(ropeHit);
+  // 两根绳交叉处绞成的一个结（绳交叉时才有）
+  const knot = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.022, 6, 12), ropeMat);
+  inner.add(knot);
+
+  // ---- 后门近观里的「试折」：点足轮，往那边试着折一下。悬停时轮上方亮一只弯箭头（主 session 评审：点轮 = 试折要找得到）
+  // 点区：从车厢里那只立子轮一直到外面的足轮（后门近观里足轮在画边上，立子轮在画里）；只到大平轮下面，不挡挂钩
+  const testHits = [-1, 1].map((sx) => {
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.45, 2.0), hitMat());
+    h.position.set(sx * 0.82, 0.74, 0);
+    body.add(h);
     return h;
   }) as unknown as [THREE.Mesh, THREE.Mesh];
-
-  // ---- 车厢盖：左右两扇，中缝让贯心轴穿过
-  const lids = [-1, 1].map((sx) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(sx * CAB.hw, CAB.y1 + 0.06, 0);
-    const lid = box(CAB.hw - 0.04, 0.06, CAB.hl * 2, panelMat, 0.015);
-    lid.position.x = -sx * (CAB.hw / 2 + 0.02);
-    pivot.add(lid);
-    // 盖上一道铜边
-    const edge = box(0.03, 0.07, CAB.hl * 2, mats.bronzeDark);
-    edge.position.x = -sx * (CAB.hw - 0.04);
-    pivot.add(edge);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), mats.bronze);
-    knob.position.set(-sx * (CAB.hw - 0.16), 0.05, CAB.hl - 0.25);
-    pivot.add(knob);
-    body.add(pivot);
-    return shadowed(pivot);
-  }) as [THREE.Group, THREE.Group];
-  const lidHit = new THREE.Mesh(new THREE.BoxGeometry(CAB.hw * 2 + 0.2, 0.3, CAB.hl * 2 + 0.1), hitMat());
-  lidHit.position.y = CAB.y1 + 0.1;
-  body.add(lidHit);
+  const testSigns = (['L', 'R'] as const).map((side) => {
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 160;
+    const g = cv.getContext('2d')!;
+    g.strokeStyle = 'rgba(255,226,170,0.95)';
+    g.fillStyle = 'rgba(255,226,170,0.95)';
+    g.lineWidth = 9;
+    g.lineCap = 'round';
+    // 一道弯箭头：往车的这一边弯（画面是从车后看，车左就是画面左）
+    const dir = side === 'L' ? -1 : 1;
+    g.beginPath();
+    g.arc(128, 150, 80, Math.PI + 0.5, Math.PI * 2 - 0.5);
+    g.stroke();
+    const a = dir < 0 ? Math.PI + 0.5 : Math.PI * 2 - 0.5;
+    const tx = 128 + Math.cos(a) * 80, ty = 150 + Math.sin(a) * 80;
+    g.beginPath();
+    g.moveTo(tx + dir * 6, ty - 22);
+    g.lineTo(tx - dir * 4, ty + 14);
+    g.lineTo(tx + dir * 26, ty + 4);
+    g.closePath();
+    g.fill();
+    g.font = '600 40px "STKaiti","KaiTi","Kaiti SC",serif';
+    g.textAlign = 'center';
+    g.fillText('试折', 128, 118);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(cv), transparent: true, depthTest: false, opacity: 0 }));
+    sp.renderOrder = 9;
+    sp.scale.set(0.22, 0.1375, 1);
+    // 挂在 root 下（车身镜像过，精灵别跟着翻）：车左（本地 -X）在 root 里是 +X
+    const sx = side === 'L' ? -1 : 1;
+    sp.position.set(-sx * 0.55 * CELL, 1.28 * CELL, -1.0 * CELL);
+    sp.visible = false;
+    root.add(sp);
+    return sp;
+  }) as unknown as [THREE.Sprite, THREE.Sprite];
+  const doorHit = new THREE.Mesh(new THREE.BoxGeometry(CAB.hw * 2, H, 0.3), hitMat());
+  doorHit.position.set(0, CAB.y0 + H / 2, -CAB.hl - 0.1);
+  body.add(doorHit);
 
   // ---- 贯心轴顶：轴套、铜辖、木仙人
   const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.16, 16), cornerMat);
@@ -923,7 +1466,7 @@ export function buildCar(ctx: Ctx): CarParts {
   shadowed(cab);
   shadowed(body);
   // 点击区不投影；车身镜像过，射线检测要双面才点得中
-  for (const h of [...wheelHits, lidHit, figureHit, handle, handleShaft, standHit, ...smallHits, ...cordHits]) {
+  for (const h of [...wheelHits, doorHit, figureHit, handle, handleShaft, standHit, ...hookHits, ropeHit, ...testHits, spareHit]) {
     h.castShadow = h.receiveShadow = false;
     (h.material as THREE.Material).side = THREE.DoubleSide;
   }
@@ -933,9 +1476,13 @@ export function buildCar(ctx: Ctx): CarParts {
     body,
     wheels,
     wheelHits,
-    lids,
-    lidHit,
-    frontDoor,
+    doors,
+    doorHit,
+    doorRings,
+    spare,
+    spareHit,
+    testHits,
+    testSigns,
     figure: figPivot,
     figureHit,
     pin,
@@ -945,59 +1492,48 @@ export function buildCar(ctx: Ctx): CarParts {
     chocks,
     stand,
     standHit,
-    inner: { big, lizi, small, smallHits, cords, cordHits, hooks },
+    inner: { big, lizi, small, hookHits, ropeHit, cords, hooks, knot },
     at: {
       cabin: new THREE.Vector3(0, CAB.y1, 0),
       figure: new THREE.Vector3(0, FIG_Y + 0.7, SW_HUNG_Z),
       tip: TIP.clone(),
-      inside: new THREE.Vector3(0, SW_HUNG_Y - 0.2, 0.55),
+      inside: new THREE.Vector3(0, SW_HUNG_Y - 0.15, -0.3),
     },
   };
 }
 
-/** 小平轮的位置：挂在哪根绳上（0 没挂：躺在底板上） */
-export function placeSmallWheel(p: CarParts, i: 0 | 1, on: 0 | 'L' | 'R'): void {
-  const s = p.inner.small[i];
-  const bob = s.userData.bob as THREE.Group;
-  const sx = i === 0 ? -1 : 1;
-  const cord = p.inner.cords;
-  if (on === 0) {
-    // 掉在底板上，斜躺着
-    // 掉在底板前角（大平轮挡不住，从车头上方看得见）
-    s.position.set(sx * 0.46, CAB.y0 + 0.16, CAB.hl - 0.36);
-    s.rotation.set(0.25 * sx, 0.6, 0.35 * sx);
-    bob.rotation.set(0, 0, 0);
-  } else {
-    const hi = on === 'L' ? 0 : 1;
-    const right = hi === i;
-    const hook = p.inner.hooks[hi];
-    // 挂对了：正吊在滑轮下、和大平轮咬上；挂错了：斜在另一边的绳上，坠子歪着
-    s.position.set(right ? sx * SW_X : hook.x * 0.6, SW_HUNG_Y + (right ? 0 : 0.12), right ? SW_HUNG_Z : SW_HUNG_Z + 0.2);
-    s.rotation.set(right ? 0 : 0.35, 0, right ? 0 : 0.45 * (hook.x > 0 ? 1 : -1));
-    bob.rotation.set(0, 0, right ? 0 : -0.6 * (hook.x > 0 ? 1 : -1));
-  }
-  // 绳先垂一段（没挂东西）
+/**
+ * 离合的样子：fix 0 = 两根绳交叉（左滑轮的绳拴右小平轮），1 = 对调好；中间是对调的那一下（绳头提起来绕过去）。
+ * drop：两只小平轮各落下多少（0 吊着不咬，1 落下咬上大平轮）；sway：坠子晃（-1..1）。
+ */
+export function setClutch(p: CarParts, fix: number, drop: readonly [number, number], sway = 0): void {
+  const { small, hooks, cords, knot } = p.inner;
+  const eyes = small.map((s, i) => {
+    const sx = i === 0 ? -1 : 1;
+    s.position.set(sx * SW_X, SW_HUNG_Y + SW_UP * (1 - drop[i]), SW_HUNG_Z);
+    s.rotation.set(0, 0, 0);
+    (s.userData.bob as THREE.Group).rotation.set(0, 0, sway * 0.35 * (i === 0 ? 1 : -1));
+    return s.position.clone().add(new THREE.Vector3(0, 0.1, 0));
+  });
+  const ends: THREE.Vector3[] = [];
   for (const k of [0, 1] as const) {
-    const hk = p.inner.hooks[k];
-    const c = cord[k];
-    c.position.copy(hk);
-    c.scale.y = 0.45;
-    c.position.y -= 0.225;
-    c.rotation.set(0, 0, 0);
-  }
-  s.userData.on = on;
-  // 有轮挂着的那根绳，拉到轮心
-  for (const k of [0, 1] as const) {
-    const hk = p.inner.hooks[k];
-    const tag = k === 0 ? 'L' : 'R';
-    const w = p.inner.small.find((x) => x.userData.on === tag);
-    if (!w) continue;
-    const to = w.position.clone().add(new THREE.Vector3(0, 0.22, 0));
-    const d = to.clone().sub(hk);
-    const c = cord[k];
+    const to = eyes[1 - k].clone().lerp(eyes[k], fix);
+    to.y += 0.12 * Math.sin(Math.PI * fix);
+    to.z -= 0.15 * Math.sin(Math.PI * fix) * (k === 0 ? 1 : -1);
+    ends.push(to);
+    const d = to.clone().sub(hooks[k]);
+    const c = cords[k];
     c.scale.y = d.length();
-    c.position.copy(hk).addScaledVector(d, 0.5);
+    c.position.copy(hooks[k]).addScaledVector(d, 0.5);
     c.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d.normalize());
+  }
+  // 交叉处的结：两根绳的中点之间
+  knot.visible = fix < 0.15;
+  if (knot.visible) {
+    const m0 = hooks[0].clone().add(ends[0]).multiplyScalar(0.5);
+    const m1 = hooks[1].clone().add(ends[1]).multiplyScalar(0.5);
+    knot.position.copy(m0).add(m1).multiplyScalar(0.5);
+    knot.rotation.set(Math.PI / 2, 0, 0);
   }
 }
 
@@ -1009,8 +1545,24 @@ export interface DrumCart {
   /** 鼓钉（亮几颗就是走了几步） */
   nails: THREE.Mesh[];
   drummer: THREE.Group;
+  /** 下层箱后板（铰在下沿，往外放下） */
+  panel: THREE.Group;
+  panelHit: THREE.Mesh;
+  /** 两只空轴头的点区：下平轮轴、中平轮轴 */
+  pegHits: { xia: THREE.Mesh; zhong: THREE.Mesh };
+  /** 推一步的点区（两只足轮、短辕） */
+  pushHits: THREE.Mesh[];
+  /** 近观的落点（车身本地） */
+  inside: THREE.Vector3;
+  body: THREE.Group;
+  /** 两只轴头上套着什么 */
+  showFit(f: { xia: 3 | 10 | null; zhong: 3 | 10 | null }): void;
+  /** 下平轮转到 a：咬得上的跟着转，咬不上的不动（套着的那只跟着自己的轴转、在对面的齿上打滑） */
+  spin(a: number, f: { xia: 3 | 10 | null; zhong: 3 | 10 | null }): void;
   setNails(n: number): void;
   beat(): void;
+  /** 亮着几颗鼓钉（静音时字幕报数用） */
+  count(): number;
   update(dt: number): void;
 }
 
@@ -1042,23 +1594,138 @@ export function buildDrumCart(ctx: Ctx): DrumCart {
     body.add(w);
     return w;
   });
-  // 下层：漆箱，背面一排鼓钉
-  const base = box(0.8, 0.5, 1.5, lac, 0.03);
-  base.position.y = R + 0.15;
+  // 下层：漆箱。后半截是一格齿轮箱，后板铰在下沿能放下（第二批）；鼓钉一排钉在后板上方那道横枋上
+  const BY0 = R - 0.1, BY1 = R + 0.4, BZ = -0.75, CZ = -0.33;
+  const base = box(0.8, 0.5, 0.75 - CZ, lac, 0.03);
+  base.position.set(0, R + 0.15, (0.75 + CZ) / 2);
   body.add(base);
+  const inkWood = lacquerMat(0.32, true);
+  for (const sx of [-1, 1]) {
+    const w = box(0.03, 0.5, CZ - BZ, lac, 0.008);
+    w.position.set(sx * 0.385, R + 0.15, (CZ + BZ) / 2);
+    body.add(w);
+  }
+  {
+    const bot = box(0.8, 0.03, CZ - BZ, darkWood, 0.006);
+    bot.position.set(0, BY0 + 0.015, (CZ + BZ) / 2);
+    body.add(bot);
+    const top = box(0.8, 0.04, CZ - BZ, lac, 0.006);
+    top.position.set(0, BY1 - 0.02, (CZ + BZ) / 2);
+    body.add(top);
+    const back = box(0.76, 0.46, 0.02, inkWood, 0.004);
+    back.position.set(0, R + 0.15, CZ - 0.01);
+    body.add(back);
+  }
+  const strip = box(0.8, 0.09, 0.03, lac, 0.008);
+  strip.position.set(0, BY1 - 0.045, BZ - 0.005);
+  body.add(strip);
   const nails: THREE.Mesh[] = [];
   const nailOff = new THREE.MeshStandardMaterial({ color: 0x3a2a16, metalness: 0.6, roughness: 0.5 });
   for (let i = 0; i < 8; i++) {
-    const n = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), nailOff.clone());
-    n.position.set(-0.3 + i * (0.6 / 7), R + 0.25, -0.76);
+    const n = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), nailOff.clone());
+    n.position.set(-0.3 + i * (0.6 / 7), BY1 - 0.045, BZ - 0.025);
     body.add(n);
     nails.push(n);
   }
+  // 后板：铰在下沿，一只铜环
+  const panel = new THREE.Group();
+  panel.position.set(0, BY0, BZ);
+  {
+    const pb = box(0.76, BY1 - BY0 - 0.1, 0.03, lac, 0.008);
+    pb.position.set(0, (BY1 - BY0 - 0.1) / 2, -0.015);
+    panel.add(pb);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.011, 8, 18), mats.bronze);
+    ring.position.set(0, BY1 - BY0 - 0.17, -0.04);
+    panel.add(ring);
+    panel.userData.ring = ring;
+  }
+  body.add(panel);
+  const panelHit = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.55, 0.3), hitMat());
+  panelHit.position.set(0, R + 0.15, BZ - 0.1);
+  body.add(panelHit);
+  // 齿轮箱里：下平轮（粗齿，最里一层）、中平轮（粗齿，中间一层）、上平轮（细齿，最外一层）。
+  // 下平轮、中平轮的轴头各伸出一截，空着：旋风轮套在下平轮轴头上、和中平轮咬；小平轮套在中平轮轴头上、和上平轮咬
+  const YC = R + 0.12;
+  const castMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.56, 0.35, 0.16), metalness: 1, roughness: 0.4, envMapIntensity: 1.4, vertexColors: true });
+  const brightMat = polishedBronze();
+  const backMat = castMat.clone();
+  backMat.color.multiplyScalar(0.55);
+  const L0 = CZ - 0.08, L1 = CZ - 0.17, L2 = CZ - 0.26;
+  const XA = -0.225, XB = XA + (SMALL_GEAR[3].r0 + SMALL_GEAR[3].r1) / 2 + 0.16, XC = XB + (SMALL_GEAR[10].r0 + SMALL_GEAR[10].r1) / 2 + 0.141;
+  const xiaPing = castGear(7, 0.1, 0.15, 0.03, 0.4, backMat, slotDark, 1);
+  xiaPing.position.set(XA, YC, L0);
+  const zhongPing = castGear(7, 0.13, 0.19, 0.03, 0.4, castMat, slotDark, 2);
+  zhongPing.position.set(XB, YC, L1);
+  const shangPing = castGear(22, 0.13, 0.152, 0.03, 0.36, castMat, slotDark, 3);
+  shangPing.position.set(XC, YC, L2);
+  body.add(xiaPing, zhongPing, shangPing);
+  // 轴：从箱里那块板伸出来，下平轮、中平轮的轴伸到外一层（空轴头）
+  const ironDark = mats.iron.clone();
+  ironDark.color.multiplyScalar(0.7);
+  const axle = (x: number, z0: number, z1: number, r = 0.018) => {
+    const a = new THREE.Mesh(new THREE.CylinderGeometry(r, r, Math.abs(z1 - z0), 10), ironDark);
+    a.rotation.x = Math.PI / 2;
+    a.position.set(x, YC, (z0 + z1) / 2);
+    body.add(a);
+    return a;
+  };
+  axle(XA, CZ, L1 - 0.03);
+  axle(XB, CZ, L2 - 0.03);
+  axle(XC, CZ, L2 - 0.015, 0.022);
+  // 空轴头上一圈方榫（套轮的地方），点区
+  const pegAt = { xia: new THREE.Vector3(XA, YC, L1), zhong: new THREE.Vector3(XB, YC, L2) };
+  const pegHits = { xia: new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), hitMat()), zhong: new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), hitMat()) };
+  const fitted = { xia: new THREE.Group(), zhong: new THREE.Group() };
+  for (const k of ['xia', 'zhong'] as const) {
+    const sq = box(0.03, 0.03, 0.05, brightMat, 0.004);
+    sq.position.copy(pegAt[k]);
+    body.add(sq);
+    pegHits[k].position.copy(pegAt[k]);
+    body.add(pegHits[k]);
+    fitted[k].position.copy(pegAt[k]);
+    for (const n of [3, 10] as const) {
+      const gm = smallGear(n, brightMat);
+      gm.visible = false;
+      fitted[k].add(gm);
+    }
+    body.add(fitted[k]);
+  }
+  const pushHits = [-1, 1].map((sx) => {
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.06, R + 0.06, 0.3, 16), hitMat());
+    h.rotation.z = Math.PI / 2;
+    h.position.set(sx * 0.48, R, 0);
+    body.add(h);
+    return h;
+  });
   // 鼓、击鼓木人
-  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.2, 24), [lac, new THREE.MeshStandardMaterial({ color: 0xc9b089, roughness: 0.8 }), new THREE.MeshStandardMaterial({ color: 0xc9b089, roughness: 0.8 })]);
+  // 鼓面：旧皮色，边上一圈铜钉（用户试玩：原来是一张浅米色的圆片，被柱子切成白色半月，像穿模）
+  const skinCv = document.createElement('canvas');
+  skinCv.width = skinCv.height = 128;
+  {
+    const g = skinCv.getContext('2d')!;
+    const grd = g.createRadialGradient(64, 64, 6, 64, 64, 64);
+    grd.addColorStop(0, '#8a6a46');
+    grd.addColorStop(0.7, '#6e5134');
+    grd.addColorStop(1, '#3e2b1a');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 300; i++) {
+      g.fillStyle = `rgba(30,18,10,${Math.random() * 0.12})`;
+      g.fillRect(Math.random() * 128, Math.random() * 128, 1 + Math.random() * 3, 1);
+    }
+  }
+  const skinMat = new THREE.MeshStandardMaterial({ map: canvasTex(skinCv), roughness: 0.85 });
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.2, 24), [lac, skinMat, skinMat]);
   drum.rotation.x = Math.PI / 2;
   drum.position.set(0, R + 0.66, 0.2);
   body.add(drum);
+  for (const sz of [-1, 1])
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const n = new THREE.Mesh(new THREE.SphereGeometry(0.016, 6, 5), mats.bronze);
+      n.position.set(Math.cos(a) * 0.225, R + 0.66 + Math.sin(a) * 0.225, 0.2 + sz * 0.1);
+      body.add(n);
+    }
   const drummer = new THREE.Group();
   {
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.3, 10), lacquerMat(0.7));
@@ -1095,7 +1762,10 @@ export function buildDrumCart(ctx: Ctx): DrumCart {
   hit.position.y = 0.9;
   body.add(hit);
   shadowed(body);
-  hit.castShadow = hit.receiveShadow = false;
+  for (const h of [hit, panelHit, pegHits.xia, pegHits.zhong, ...pushHits]) h.castShadow = h.receiveShadow = false;
+  const shown = (k: 'xia' | 'zhong', f: { xia: 3 | 10 | null; zhong: 3 | 10 | null }) => {
+    for (const c of fitted[k].children) c.visible = c.userData.teeth === f[k];
+  };
 
   let lit = 0;
   let swing = 0;
@@ -1105,6 +1775,26 @@ export function buildDrumCart(ctx: Ctx): DrumCart {
     wheels,
     nails,
     drummer,
+    panel,
+    panelHit,
+    pegHits,
+    pushHits,
+    inside: new THREE.Vector3(0, YC, CZ - 0.2),
+    body,
+    showFit(f) {
+      shown('xia', f);
+      shown('zhong', f);
+    },
+    spin(a, f) {
+      xiaPing.rotation.z = a;
+      fitted.xia.rotation.z = a;
+      // 旋风轮（三齿）咬中平轮：中平轮反着转，按齿数比慢下来
+      const zOk = f.xia === 3;
+      const az = zOk ? -a * (3 / 7) : 0;
+      zhongPing.rotation.z = az;
+      fitted.zhong.rotation.z = az;
+      shangPing.rotation.z = zOk && f.zhong === 10 ? -az * (10 / 22) : 0;
+    },
     setNails(n: number) {
       lit = n;
       nails.forEach((m, i) => {
@@ -1117,6 +1807,9 @@ export function buildDrumCart(ctx: Ctx): DrumCart {
     beat() {
       swing = 1;
       this.setNails(lit + 1);
+    },
+    count() {
+      return lit;
     },
     update(dt: number) {
       swing = Math.max(0, swing - dt * 5);

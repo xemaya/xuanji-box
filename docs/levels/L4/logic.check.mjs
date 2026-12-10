@@ -130,22 +130,81 @@ ok(!L.plateOpens(calibrated), '没开到石板上压不下');
 // 进了台场从台门口开局，木人正（诚实条件 5）
 ok(L.DOCK_START[3] === 0 && L.DOCK_START[0] === L.PLATE[0], '台门口在机括石板正北，木人正');
 
-// ---- 离合
-let h = L.HANG_START;
-ok(!L.hangSolved(h), '开局小平轮掉着');
-h = L.hangWheel(h, 0, 'R');
-ok(!L.hangRight(h, 0), '左轮挂到右绳：坠子不正');
-h = L.hangWheel(h, 1, 'R');
-ok(h[0] === 0 && h[1] === 'R', '一根绳只挂一只：后挂的把先挂的顶下来');
-h = L.hangWheel(h, 0, 'L');
-ok(L.hangSolved(h), '左挂左、右挂右：离合修好');
+// ---- 离合（第二批：绳交叉了，对调过来）
+ok(L.CORDS_START === 'X', '开局两根绳交叉');
+for (const d of ['L', 'R']) {
+  const x = L.turnTest('X', d);
+  ok(x.drops === d && x.inner && x.figureTurns && x.binds, `交叉时往${d}试折：里侧那只落、木人跟着车转、绳绞住`);
+  const o = L.turnTest('ok', d);
+  ok(o.drops !== d && !o.inner && !o.figureTurns && !o.binds, `对调后往${d}试折：外侧那只落、木人不动`);
+}
+ok(L.swapCords(L.swapCords('X')) === 'X' && L.swapCords('X') === 'ok', '点挂钩：两种状态来回');
+
+// ---- 记里鼓车（第二批：两只小轮按齿距装上）
+{
+  const opts = [null, 3, 10];
+  let beats = 0;
+  for (const xia of opts)
+    for (const zhong of opts) {
+      if (xia !== null && xia === zhong) continue; // 一只轮只能套一处
+      const r = L.drumTest({ xia, zhong });
+      if (r.beat) beats++;
+      const want = xia === 3 && zhong === 10 ? 'ok' : xia === null || zhong === null ? (xia === 10 ? 'slip' : 'empty') : 'slip';
+      ok(r.why === want, `鼓车 下平轮轴${xia ?? '空'} 中平轮轴${zhong ?? '空'}：${r.why}`);
+    }
+  ok(beats === 1, '只有一种装法鼓响');
+  let f = L.DRUM_FIT_START;
+  let r = L.fitGear(f, 'xia', 10);
+  ok(r.off === null && r.fit.xia === 10, '十齿轮套到下平轮轴头');
+  r = L.fitGear(r.fit, 'xia', 3);
+  ok(r.off === 10 && r.fit.xia === 3, '再套三齿轮：十齿轮取下来回到手里');
+  r = L.fitGear(r.fit, 'zhong', 3);
+  ok(r.fit.xia === null && r.fit.zhong === 3 && r.off === null, '同一只轮挪到另一个轴头');
+}
+
+// ---- 开路的错法（第二批：下撑没开时说清错在哪）
+{
+  const H = L.L4_YARD_HITCHED;
+  const road = (moves) => {
+    let s = calibrated, arcs = 0;
+    const legs = [0];
+    for (const m of moves) {
+      const r = L.tryMove(H, s, m);
+      if (!r.ok) break;
+      s = r.to;
+      if (L.isArc(m)) arcs++;
+      if (L.isPivot(m)) legs.push(0);
+      else legs[legs.length - 1]++;
+    }
+    return { s, ...L.plateMiss(s, legs, arcs) };
+  };
+  const has = (o, ...w) => w.every((x) => o.lines.join('').includes(x));
+  const two = (o) => o.lines.length <= 2;
+  let o = road(L.ROUTE);
+  ok(o.onPlate && o.lines.length === 0, '正解：下撑无话（台门开）');
+  o = road(['进', '进', '进', '进', '左弧', '进', '进', '进', '进']);
+  ok(!o.onPlate && has(o, '左边两格', '悔一步', '酉') && two(o), '该折时弧了：石板在左边两格，木人指酉，悔一步：' + o.lines.join(''));
+  o = road(['进', '进', '进', '左弧', '进', '进']);
+  ok(!o.onPlate && has(o, '左边一格', '酉') && two(o), '弧得早一步：' + o.lines.join(''));
+  o = road(['进', '进', '进', '左折', '进', '进', '进', '进']);
+  ok(!o.onPlate && has(o, '右边一格', '三鼓、四鼓') && two(o), '少一鼓：' + o.lines.join(''));
+  o = road(['进', '进', '进', '进', '进', '左折', '进', '进', '进', '进']);
+  ok(!o.onPlate && has(o, '左边一格', '五鼓、四鼓') && two(o), '多一鼓：' + o.lines.join(''));
+  o = road(['进', '进', '进', '进', '左折', '进', '进', '进']);
+  ok(!o.onPlate && has(o, '前边一格', '四鼓、三鼓') && two(o), '北行少一鼓：' + o.lines.join(''));
+  o = road(['进', '进', '进', '进', '右折']);
+  ok(!o.onPlate && has(o, '车头该朝北') && two(o), '折反了：' + o.lines.join(''));
+  // 到了石板、木人不对（弧了两次又回到石板）
+  const wrong = L.plateMiss([...L.PLATE, 1], [4, 4], 1);
+  ok(wrong.onPlate && has(wrong, '对不上门楣的「午」', '弧过一次', '悔一步') && wrong.lines.length === 2, '到了石板木人不对：' + wrong.lines.join(''));
+}
 
 // ---- 读档、提示
 const F = new Set();
 const has = (f) => F.has(f);
 ok(L.sceneFromFlags(has).inShed && !L.sceneFromFlags(has).gateOpen && !L.sceneFromFlags(has).pinned, '开局：车在棚里，台门关，木人松着');
 let last = '';
-for (const f of ['l4_hang', 'l4_chu', 'l4_scroll', 'l4_mirror', 'l4_jiao', 'l4_pin', 'l4_gua', 'l4_lu']) {
+for (const f of ['l4_hang', 'l4_chu', 'l4_scroll', 'l4_mirror', 'l4_jiao', 'l4_pin', 'l4_gu', 'l4_gua', 'l4_lu']) {
   const hs = L.hintsL4(has);
   ok(hs.length > 0 && hs.join() !== last, '提示随进度换：' + hs[0].slice(0, 16));
   last = hs.join();

@@ -270,9 +270,7 @@ const YARD_WALLS = [
   // 东墙：门洞在 y -10 到 -7 之间，门框以南一段
   '2,-14', '2,-13', '2,-12', '2,-11',
 ];
-/** 校南处南边一只小书几（几上一卷书：试车记 + 铜辖）占的格：挡车，但不画成矮栏 */
-export const SCROLL_CELLS = ['4,-13', '5,-13', '6,-13', '4,-14', '5,-14', '6,-14'];
-YARD_WALLS.push(...SCROLL_CELLS);
+// （第二批：校南处南边的小书几删了，卷搁在棚门柱的小搁板上，不占车场的格）
 /** 记里鼓车停在棚里的位置（车头向北，占南北三格；挂上指南车以前，它也挡车）。棚里一共只到得了 5 个车位，出口只有一弧 */
 export const DRUM_CART: readonly [number, number] = [-3, -11];
 const DRUM_CELLS = ['-3,-12', '-3,-11', '-3,-10'];
@@ -312,20 +310,95 @@ export function figureDir(h: number, e: number): number {
 /** 校车：拔了辖手拨木人，一次一格（二十四向）。辖孔按木人指绝对正南判（诚实条件 4） */
 export const pinFits = (dir24: number) => dir24 === WU;
 
-/** 离合：两只小平轮挂回绳上。0 = 没挂，'L' / 'R' = 挂在哪根绳上。挂对：左轮挂左绳、右轮挂右绳 */
-export type Hang = readonly [0 | 'L' | 'R', 0 | 'L' | 'R'];
-export const HANG_START: Hang = [0, 0];
-export function hangWheel(h: Hang, wheel: 0 | 1, cord: 'L' | 'R'): [0 | 'L' | 'R', 0 | 'L' | 'R'] {
-  const t: [0 | 'L' | 'R', 0 | 'L' | 'R'] = [h[0], h[1]];
-  // 一根绳只挂一只：挂到别的轮占着的绳上，那只先掉下来
-  const other = wheel === 0 ? 1 : 0;
-  if (t[other] === cord) t[other] = 0;
-  t[wheel] = cord;
-  return t;
+/**
+ * 离合（第二批）：两只小平轮都挂着，可辕端两根绳交叉了——左滑轮的绳拴在右小平轮上。
+ * 一转弯，该落下的是外侧那只（后门左扇里刻：「左折，右小平轮落；右折，左小平轮落」）；交叉时落下的是里侧那只，
+ * 大平轮不动、木仙人跟着车身转，绳在辕下绞紧，车弹回原位。点挂钩把两根绳的下头对调。
+ */
+export type Cords = 'X' | 'ok';
+export const CORDS_START: Cords = 'X';
+export const swapCords = (c: Cords): Cords => (c === 'X' ? 'ok' : 'X');
+/** 往 dir 那边试折一下（dir：车往哪边折） */
+export function turnTest(c: Cords, dir: 'L' | 'R'): { drops: 'L' | 'R'; inner: boolean; figureTurns: boolean; binds: boolean } {
+  const outer = dir === 'L' ? 'R' : 'L';
+  if (c === 'ok') return { drops: outer, inner: false, figureTurns: false, binds: false };
+  return { drops: dir, inner: true, figureTurns: true, binds: true };
 }
-/** 挂对的那只：坠子垂正 */
-export const hangRight = (h: Hang, wheel: 0 | 1) => h[wheel] === (wheel === 0 ? 'L' : 'R');
-export const hangSolved = (h: Hang) => hangRight(h, 0) && hangRight(h, 1);
+
+/**
+ * 记里鼓车（第二批）：卢道隆之法。下平轮轴上该套三齿的旋风轮（粗齿，配中平轮），中平轮轴上该套十齿的小平轮（细齿，配上平轮）。
+ * 两只都不在：旋风轮卡在指南车车厢后门右扇的备件槽里，十齿轮挂在棚北墙的工具架上。齿距同才咬得上。
+ */
+export type Gear = 3 | 10;
+export interface DrumFit {
+  /** 下平轮轴头 */
+  xia: Gear | null;
+  /** 中平轮轴头 */
+  zhong: Gear | null;
+}
+export const DRUM_FIT_START: DrumFit = { xia: null, zhong: null };
+export const DRUM_RIGHT: Readonly<DrumFit> = { xia: 3, zhong: 10 };
+/** 把一只小轮套到一个轴头上：轴头上原来那只取下来（还给手里）；同一只轮从别的轴头挪过来 */
+export function fitGear(f: DrumFit, axle: keyof DrumFit, g: Gear): { fit: DrumFit; off: Gear | null } {
+  const t: DrumFit = { ...f };
+  const other: keyof DrumFit = axle === 'xia' ? 'zhong' : 'xia';
+  if (t[other] === g) t[other] = null;
+  const off = t[axle];
+  t[axle] = g;
+  return { fit: t, off: off === g ? null : off };
+}
+/** 推鼓车一步：鼓响不响、为什么 */
+export function drumTest(f: DrumFit): { beat: boolean; why: 'ok' | 'slip' | 'empty' } {
+  if (f.xia === DRUM_RIGHT.xia && f.zhong === DRUM_RIGHT.zhong) return { beat: true, why: 'ok' };
+  if (f.xia === null || f.zhong === null) return { beat: false, why: f.xia !== null && f.xia !== DRUM_RIGHT.xia ? 'slip' : 'empty' };
+  return { beat: false, why: 'slip' };
+}
+
+// =====================================================================
+//  开路的错法（第二批）：下撑没开时说清错在哪、怎么补
+// =====================================================================
+
+const CN = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+export const cnNum = (n: number) => CN[n] ?? String(n);
+
+/**
+ * 下撑没压开台门：石板在车的哪边几格、车头对不对、木人对不对；字幕至多两句（主 session 评审：不堆字）。
+ * legs：这一程每一段直走的鼓数（折一次分一段）；arcs：这一程弧过几次
+ */
+export function plateMiss(s: Pose, legs: readonly number[], arcs: number): { onPlate: boolean; lines: string[] } {
+  const dx = PLATE[0] - s[0];
+  const dy = PLATE[1] - s[1];
+  const on = dx === 0 && dy === 0;
+  const fig = figureDir(s[2], s[3]);
+  const lines: string[] = [];
+  const legTxt = legs.filter((n) => n > 0).map((n) => cnNum(n) + '鼓').join('、');
+  if (on && s[2] === PLATE[2]) {
+    if (fig !== WU) {
+      lines.push(`木仙人指着「${XIANG24[fig]}」，对不上门楣的「午」——路上弧过${arcs > 1 ? cnNum(arcs) + '次' : '一次'}。`);
+      lines.push('点「悔一步」退回弧之前，或「回起点」重走，木人跟着回正。');
+    }
+    return { onPlate: true, lines };
+  }
+  if (on) {
+    lines.push('车停在机括石板上，可车头不朝北——折了以后车头该朝北（仙人背辕）。');
+    lines.push(legTxt ? `这一程敲了${legTxt}；试车记是四鼓、四鼓。` : '');
+    return { onPlate: false, lines: lines.filter(Boolean) };
+  }
+  // 石板相对车：前后左右各几格
+  const f = DIR[s[2]];
+  const r = DIR[(s[2] + 1) % 4];
+  const ahead = dx * f[0] + dy * f[1];
+  const right = dx * r[0] + dy * r[1];
+  const part: string[] = [];
+  const n = (k: number) => (Math.abs(k) === 2 ? '两' : cnNum(Math.abs(k)));
+  if (ahead) part.push(`${ahead > 0 ? '前' : '后'}边${n(ahead)}格`);
+  if (right) part.push(`${right > 0 ? '右' : '左'}边${n(right)}格`);
+  lines.push(`车撑落在石板地上，没压着机括——机括石板在车的${part.join('、')}。`);
+  if (s[2] !== PLATE[2]) lines.push('折了以后车头该朝北（仙人背辕）。');
+  else if (fig !== WU) lines.push(`路上弧过${arcs > 1 ? cnNum(arcs) + '次' : '一次'}，木仙人也偏了（指「${XIANG24[fig]}」）——点「悔一步」退回去。`);
+  else if (legTxt) lines.push(`这一程敲了${legTxt}；试车记是四鼓、四鼓。`);
+  return { onPlate: false, lines };
+}
 
 // =====================================================================
 //  存档、读档、提示
@@ -333,9 +406,12 @@ export const hangSolved = (h: Hang) => hangRight(h, 0) && hangRight(h, 1);
 
 export const L4_FLAG = {
   start: 'l4_start',
-  /** 拿了校南处南边书几上的卷（试车记 + 铜辖） */
+  /** 拿了棚门柱搁板上的卷（试车记 + 铜辖） */
   scroll: 'l4_scroll',
+  /** 离合修好（绳对调、试折看见外侧落、木人不动） */
   hang: 'l4_hang',
+  /** 记里鼓车修好（两只小轮按齿距装上、推一步鼓响） */
+  gu: 'l4_gu',
   chu: 'l4_chu',
   mirror: 'l4_mirror',
   jiao: 'l4_jiao',
@@ -347,7 +423,12 @@ export const L4_FLAG = {
 } as const;
 
 export const L4_SAVE = {
-  hang: 'l4_hang_at',
+  /** 离合两根绳：'X' 交叉、'ok' 对调好 */
+  cords: 'l4_cords',
+  /** 记里鼓车两只轴头上套的小轮 */
+  drumFit: 'l4_drum_fit',
+  /** 三齿轮还在指南车备件槽里 / 十齿轮还在工具架上（拿走了记 1） */
+  took: 'l4_took',
   /** 车场里车的位置（出棚以后） */
   yard: 'l4_yard_at',
   /** 台上车的位置 */
@@ -356,12 +437,14 @@ export const L4_SAVE = {
   dial: 'l4_dial',
 } as const;
 
-export const L4_ITEM = { scroll: 'shiche', xia: 'xia' } as const;
+export const L4_ITEM = { scroll: 'shiche', xia: 'xia', g3: 'xuanfeng', g10: 'shichi' } as const;
+/** 物品 id → 齿数 */
+export const GEAR_OF: Record<string, Gear> = { xuanfeng: 3, shichi: 10 };
 
 type Has = (f: string) => boolean;
 
 export interface L4Scene {
-  /** 卷还在书几上 */
+  /** 卷还在搁板上 */
   scrollOnDesk: boolean;
   /** 车还在棚里 */
   inShed: boolean;
@@ -387,18 +470,18 @@ export function hintsL4(has: Has): string[] {
   if (has(L4_FLAG.finale)) return [];
   if (!has(L4_FLAG.hang))
     return [
-      '车棚里那辆独辕车，车厢上立着木仙人。车厢的盖子能揭开——里面有东西掉了。',
-      '揭开车厢：两只小平轮掉在底板上，车辕下垂着两根绳。把它们挂回绳上。',
-      '左边那只挂左边的绳，右边那只挂右边的绳：挂对了，铁坠子垂得正正的，「咔」一声。',
+      '车棚里那辆独辕车，车厢右侧那块板能放下来。拉板上的铜环，看看车厢里的齿轮。',
+      '车一转弯就顶住、弹回来：辕下两根绳交叉着——左边滑轮的绳拴在右边那只小平轮上。后门左扇里面刻着该怎样：「左折，右小平轮落」。',
+      '点一只小平轮上的挂钩，两根绳对调过来；再点一只足轮往那边试折：外侧那只落下、木仙人不动，「咔」一声就修好了。',
     ];
   if (!has(L4_FLAG.chu))
     return [
-      '车修好了，把它开出棚去。拖车辕就能推着走；点一只轮子，往它底下垫上轫，再推辕，车就绕着那只轮子原地折。',
-      '棚门窄：原地折，车身会挪到门框上。试试斜着拖车辕。',
-      '把车辕往右前方斜着拖：车弧出棚门，停在门外刻着方位的石板上。留意木仙人——它跟着多转了一个直角。',
+      '车修好了，把它开出棚去。车四周地上亮着这一步能走的几条路，点一条车就照着走；点一只轮子垫上轫，路就换成绕那只轮原地折的两条。',
+      '棚门窄：直着出不去，原地折车身会挪到门框上。看看哪一条弯的路是亮的。',
+      '先看两只轮下有没有垫着轫（垫着就只有原地折的两条路，点轮子取下）。点往棚门那边弯出去的那条弧：车弧出棚门，停在门外刻着方位的石板上。留意木仙人——它跟着多转了一个直角。',
     ];
   if (!has(L4_FLAG.scroll))
-    return ['校南处南边有一只小书几，几上搁着一卷书，拿来看看。', '卷面是师父的试车记，轴头里还卡着一枚铜辖。'];
+    return ['棚门东柱的小搁板上搁着一卷书，点它展开。', '卷面是师父的试车记，轴头里还卡着一枚铜辖。'];
   if (!has(L4_FLAG.pin)) {
     if (!has(L4_FLAG.jiao) && has(L4_FLAG.mirror))
       return ['石板上浅刻的二十四向显出来了，「午」在正南。', '木仙人现在手拨得动：拨到「午」，辖孔对上了，会「咔」一声。'];
@@ -408,18 +491,25 @@ export function hintsL4(has: Has): string[] {
         '举起透光镜，凑近石板：镜子把低低的晨光斜掠过地面，浅刻的二十四向显出来。',
         '木仙人现在手拨得动：拨到「午」（正南），辖孔对上了，会「咔」一声。',
       ];
-    return ['木人指着正南了。把铜辖（物品栏）插进贯心轴，锁住它。'];
+    return ['木人拨到「午」辖孔才对得上（「咔」一声，轴套侧面透亮）。对上了，就选着铜辖（物品栏）点木仙人，插进贯心轴。'];
   }
-  if (!has(L4_FLAG.gua)) return ['试车记：「挂鼓车」。车棚里还停着一辆两层的小车——记里鼓车。把它挂到指南车后头。'];
+  if (!has(L4_FLAG.gu))
+    return [
+      '试车记：「挂鼓车」。棚里那辆两层的小车是记里鼓车——它下层箱的后板能放下来，看看里面。',
+      '鼓车里两只轴头空着。一只三齿的粗齿轮卡在指南车车厢后门右扇里面的备件槽里，一只十齿的细齿轮挂在棚北墙的工具架上。',
+      '齿距一样才咬得上：粗齿的三齿轮套在下平轮的轴头上（对着中平轮的粗齿），细齿的十齿轮套在中平轮的轴头上（对着上平轮的细齿）。点鼓车的足轮推一步，鼓响了就好了。',
+    ];
+  if (!has(L4_FLAG.gua)) return ['记里鼓车修好了。点它，挂到指南车后头。'];
+  // 提示三档：前两档给方向（试车记怎么读、规律是什么），第三档才给具体走法（G5 评审：开路、入台都要看到最后一档，太陡）
   if (!has(L4_FLAG.lu))
     return [
-      '照试车记开：「仙人在辕右」是车头向东，木人指南、在车辕右手边。鼓车一步敲一声。',
-      '「右轮落，折」说的是车厢里右边那只小平轮落下——车往左折：往左轮底下垫轫，再往前推。开到台门前那块石板上，下撑。',
-      '向东推四步，点左轮垫轫往前推（左折），再向北推四步，停在台门前的石板上，点车撑。木人要正对门楣的「午」：路上弧过的话，回校南处拔辖重校。',
+      '试车记就是一条路线，一句一段：「仙人在辕右，鼓四」「右轮落，折，仙人背辕，鼓四」「止于台门，下撑」。先对第一句：木仙人指南，要它在车辕的右手边，车头该朝哪？鼓车一步敲一声。',
+      '「仙人在辕右」是车头向东。「右轮落，折」就是车厢后门里刻的「左折，右小平轮落」：垫左轮，原地往左折，不是弧；折完木仙人在车辕背后。路上弧过的话木仙人会偏，到台门前它要正对门楣的「午」。',
+      '向东走四步（点四次往前的直路），点左轮垫轫、点往前折的那条（左折，不是弧），再向北走四步，停在台门前的石板上，点车撑。路上弧过的话木人会偏：点「悔一步」退回去，或「回起点」重走，木人跟着回正。',
     ];
   return [
-    '车要倒着上台：台口窄、辕长，车头向北进不去。台前一片沙，轫垫在沙上会打滑，那里只能弧。',
-    '弧一次，木人就偏一格；车头往另一边转的弧能把它拨回来。可车头要转半圈，这半圈只能靠原地折——折只能在石板上。',
-    '先向北推四步，到东边那条石板上：垫右轮往后推，再垫左轮往前推，车头掉向南。往后推一步，车辕往左前方斜拖着倒（弧），再退两步，车辕往右前方斜拖着进（弧回来），然后一路退进台。',
+    '目标：车倒进台口那道窄口，木仙人的手落进梁头的铜承口；落进去的时候它还得正指南（东边石板上刻着「南」）。台前一片沙，沙上垫不住轫，只能走直路和弧。',
+    '弧一次，木仙人就偏一格；车头往另一边转的弧能把它拨回来——一左一右，偏的就相消了。车头要掉半圈，这半圈只能靠原地折，而折只能在石板上。',
+    '先向北走四步，到东边那条石板上：垫右轮、点往后折的那条，再垫左轮、点往前折的那条，车头掉向南。往后退一步，点往西北倒过去的那条弧；再退两步，点往前弯回来的那条弧，然后一路退进台。',
   ];
 }

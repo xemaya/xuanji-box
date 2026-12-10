@@ -6,6 +6,7 @@ import { jadeL2 } from './level2/tex2';
 import { ITEMS5 } from './level5/items5';
 import { ITEMS6 } from './level6/items6';
 import { ITEMS7 } from './level7/items7';
+import { polishedBronze, smallGear } from './level4/car4';
 
 export interface ItemDef {
   id: string;
@@ -591,6 +592,14 @@ function segmentItem(m: Mats, hours: string[], finial: boolean): THREE.Object3D 
   return g;
 }
 
+/** 第四关记里鼓车缺的两只小轮（物品栏、察看用；放大到和别的物件差不多大） */
+function gearItem(_m: Mats, n: 3 | 10): THREE.Object3D {
+  // 和装到鼓车上的是同一只模型（铸铜、齿根锈、轮毂键槽）
+  const g = smallGear(n, polishedBronze());
+  g.scale.setScalar(4.2);
+  return shadowed(g);
+}
+
 export const ITEMS: Record<string, ItemDef> = {
   letter: {
     id: 'letter',
@@ -839,7 +848,7 @@ export const ITEMS: Record<string, ItemDef> = {
   shiche: {
     id: 'shiche',
     name: '试车记',
-    desc: '车场书几上那卷书，卷面是师父的一页试车记。',
+    desc: '棚门柱搁板上那卷书，卷面是师父的一页试车记。',
     note: {
       title: '试车记',
       body: `平旦试车。
@@ -851,10 +860,22 @@ export const ITEMS: Record<string, ItemDef> = {
     },
     build: (m) => textSheet(m, ITEMS.shiche.note!.body),
   },
+  xuanfeng: {
+    id: 'xuanfeng',
+    name: '三齿小轮',
+    desc: '指南车后门备件槽里卡着的一只铜齿轮，只有三个齿，齿大得像三瓣。中间一个方孔。',
+    build: (m) => gearItem(m, 3),
+  },
+  shichi: {
+    id: 'shichi',
+    name: '十齿小轮',
+    desc: '车棚工具架上挂着的一只铜齿轮，十个齿，齿细细密密的。中间一个方孔。',
+    build: (m) => gearItem(m, 10),
+  },
   xia: {
     id: 'xia',
     name: '铜辖',
-    desc: '一枚小小的铜辖，卡在卷轴的轴头里。一头圆帽，一根细杆——像是插在什么轴上的。',
+    desc: '一枚小小的铜辖，卡在卷轴的轴头里。一头圆帽，一根细杆——是插进贯心轴的销子：木仙人脚下的铜轴套上有个孔。',
     build: (m) => {
       const g = new THREE.Group();
       const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 12), m.bronze);

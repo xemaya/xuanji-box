@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { box, canvasTex, shadowed } from '../mats';
-import { L4_DOCK, PLATE, SCROLL_CELLS, XIANG24, type Field } from './logic';
+import { L4_DOCK, PLATE, XIANG24, type Field } from './logic';
 import { CELL, PLINTH_H, toWorld, TOP } from './station4';
 import { useL4Tex } from './tex4';
 import { ARM, bronzeMat, engraveCanvas, FIG_S, FIG_Y, lacquerMat } from './car4';
@@ -546,7 +546,6 @@ export function buildYard(ctx: Ctx, f: { yard: Field }): Yard {
   for (const k of Y.block) {
     const [x, y] = k.split(',').map(Number);
     if (x === -3 && y >= -12 && y <= -10) continue; // 鼓车占的三格
-    if (SCROLL_CELLS.includes(k)) continue; // 书几占的格
     const sill = lacquerMat(0.6, true);
     sill.userData.wuv = 0.8;
     const m = slab(x - 0.5, x + 0.5, y - 0.5, y + 0.5, SILL_H, sill, 0, 0.01);
