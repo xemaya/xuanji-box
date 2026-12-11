@@ -607,7 +607,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
     void tween(2.5, (k) => (jade.rotation.x = (Math.PI / 2) * k), ease.inOut);
     await tween(4, (k) => (tumbling = k), ease.in);
     await wait(1.2);
-    const pick = await hud.ending(['匣开了。', '里面没有金玉，也没有秘籍——', '只有师父看了一辈子的那片天。', '斗转星移。他把它留给了你。'], { next: '第 二 关 · 玉 衡' });
+    const pick = await hud.ending(['匣开了。', '里面没有金玉，也没有秘籍——', '只有师父看了一辈子的那片天。', '斗转星移。他把它留给了你。'], { title: '启 椟', next: '第 二 关 · 玉 衡' });
     input.locked = false;
     hud.setEnded(nextLevel);
     if (pick === 'next') ctx.startL2?.();
@@ -621,7 +621,14 @@ export function buildTop(ctx: Ctx, room: Room): void {
     coreLight.intensity = taken ? 0 : 2.5;
     arm.visible = !taken;
   };
-  ctx.l1 = { arm, dormant };
+  /** 第八关的把手（只在 l8_start 以后由第八关调）：天心合拢——三枚卡榫收回来压住玉璧，绿光熄掉 */
+  const seal = async (instant = false) => {
+    if (instant) return setPins(0);
+    sfx.slide(0.8, 1.2);
+    await tween(1.4, (k) => setPins(1 - k), ease.inOut);
+    sfx.clunk();
+  };
+  ctx.l1 = { arm, dormant, seal };
 
   // ---- 读档 ----
   if (aligned) void align(true);

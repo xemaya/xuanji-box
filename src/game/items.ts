@@ -3,6 +3,9 @@ import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
 import { TILE_POOL, XIAOXI_NAME } from './level3/logic';
 import { jadeL2 } from './level2/tex2';
+import { ITEMS5 } from './level5/items5';
+import { ITEMS6 } from './level6/items6';
+import { ITEMS7 } from './level7/items7';
 
 export interface ItemDef {
   id: string;
@@ -11,6 +14,8 @@ export interface ItemDef {
   /** 笺：点了直接读，不拿在手上 */
   note?: { title: string; body: string; sign?: string };
   build(m: Mats): THREE.Object3D;
+  /** 检视时：scale 在「整件装进画面中间那个圆」之外再放大几倍（细长、上下有坠饰的东西，按外接圆量会显得小）；dim 背景压暗多少（默认 0.8） */
+  examine?: { scale?: number; dim?: number };
 }
 
 function paperSheet(m: Mats, lines = true): THREE.Object3D {
@@ -864,4 +869,10 @@ export const ITEMS: Record<string, ItemDef> = {
       return shadowed(g);
     },
   },
+  // ---- 第五关（昭明）：师父的两面镜子，见 level5/items5.ts
+  ...ITEMS5,
+  // ---- 第六关（律吕）：谱牍、特磬，见 level6/items6.ts
+  ...ITEMS6,
+  // ---- 第七关（流注）：木心，见 level7/items7.ts
+  ...ITEMS7,
 };

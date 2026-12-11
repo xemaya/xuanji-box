@@ -88,6 +88,16 @@ def seamless_h(name, size, overlap=0.12, q=88, gain=None):
     base.save(os.path.join(out, name + '.webp'), quality=q)
     print(name, base.size)
 
+def mirror_lower(name):
+    """成品的下半张换成上半张的倒影（第八关窗棂：AI 图下三分之一画坏了，月光投在地上放得很大，坏笔画看得见）"""
+    path = os.path.join(out, name + '.webp')
+    im = Image.open(path).convert('RGB')
+    w, h = im.size
+    top = im.crop((0, 0, w, h // 2))
+    im.paste(top.transpose(Image.FLIP_TOP_BOTTOM), (0, h - h // 2))
+    im.save(path, quality=90)
+    print(name, 'mirror_lower')
+
 # 每张贴图怎么处理。新贴图加在这里
 JOBS = {
     'zhuque': lambda: medallion('zhuque'),
@@ -120,6 +130,33 @@ JOBS = {
     'l4_sand': lambda: cropped('l4_sand', (1024, 1024), 0.08),
     'l4_plinth': lambda: seamless_h('l4_plinth', (1024, 256)),
     'l4_bronze': lambda: cropped('l4_bronze', (1024, 1024), 0.08),
+    # 第六关（G3）：甬钟铜面、簨的黑漆朱绘、特磬青白玉
+    'l6_bell': lambda: bronzed('l6_bell', (1024, 1024), gain=1.1),
+    'l6_lacquer': lambda: seamless_h('l6_lacquer', (1024, 256)),
+    'l6_qing': lambda: cropped('l6_qing', (1024, 1024), 0.08),
+    # 第七关（G3）：铜人甲片錾花、黄杨木五脏、黑漆螺钿屏（中间的银片程序生成）、朱漆盘
+    'l7_bronze': lambda: bronzed('l7_bronze', (1024, 1024), gain=1.15),
+    'l7_boxwood': lambda: cropped('l7_boxwood', (1024, 1024), 0.06),
+    'l7_screen': lambda: plain('l7_screen', (1024, 1024)),
+    'l7_tray': lambda: cropped('l7_tray', (1024, 1024), 0.06),
+    # 第七关：护心镜的铜镜背浮雕
+    'l7_mirror': lambda: medallion('l7_mirror', 1024),
+    # 胸甲：双龙拱镜的龙（黑底，按亮度抠出来贴在胸扇上）、鱼子地缠枝錾花（胸甲、背甲的底纹）；铜袍八片的纹样板（鹤、云、莲）
+    'l7_dragon': lambda: plain('l7_dragon', (512, 896)),
+    'l7_chanzhi': lambda: bronzed('l7_chanzhi', (1024, 1024), gain=1.15),
+    'l7_robe': lambda: bronzed('l7_robe', (512, 1216), gain=1.1),
+    # 第五关（G3）：照壁的青白玉璧、紫檀镜案、黑漆围屏（断纹）、昭明镜背（铭带空着，字程序画）、窗下铜座的夔龙纹箍
+    'l5_bi': lambda: cropped('l5_bi', (1024, 1024), 0.06),
+    'l5_an': lambda: cropped('l5_an', (1024, 1024), 0.06),
+    'l5_ping': lambda: plain('l5_ping', (1024, 1024)),
+    'l5_zhaoming': lambda: medallion('l5_zhaoming', 1024),
+    'l5_zuo': lambda: seamless_h('l5_zuo', (1024, 256)),
+    # 第八关（G3）：藻顶平棊彩画、月洞窗窗棂（月光聚光灯的 map，裁圆、圆外纯黑）、抽屉锦衬、铜烛台
+    'l8_zaojing': lambda: plain('l8_zaojing', (1024, 1024)),
+    'l8_yuechuang': lambda: (medallion('l8_yuechuang', 512), mirror_lower('l8_yuechuang')),
+    'l8_jin': lambda: cropped('l8_jin', (512, 512), 0.04),
+    'l8_zhutai': lambda: cropped('l8_zhutai', (1024, 1024), 0.04),
+    'l8_zhuan': lambda: cropped('l8_zhuan', (1024, 1024), 0.04),
 }
 
 args = sys.argv[1:]

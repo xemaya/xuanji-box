@@ -161,7 +161,7 @@ export function setupFinale(
     if (sunShaft.visible) (sunShaft.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
   });
 
-  const nextLevel = { label: '第四关 · 指南 ›', go: () => ctx.startL4?.() };
+  const nextLevel = { label: '第四关 · 司南 ›', go: () => ctx.startL4?.() };
   const ready = () => has(L3_FLAG.sync) && has(L3_FLAG.xiaoxi) && has(L3_FLAG.date);
   const finale = async () => {
     state.set(L3_FLAG.finale);
@@ -200,7 +200,7 @@ export function setupFinale(
     const pick = await hud.ending(
       // 一行别太长：1024×768 下长行贴着左边缘被裁（冷玩第二轮）
       ['机轮走到「寅」，木人举起一块小牌：地天泰。', '一阳来复，三阳开泰。', '师父在冬至的夜半做成它，插上止轮签，', '让它等到今天才走。', '烛早就短了。窗棂发白，', '第一缕晨光照上案面。'],
-      { title: '水 运', stay: '留 在 这 个 清 晨', next: '第 四 关 · 指 南' },
+      { title: '天 枢', stay: '留 在 这 个 清 晨', next: '第 四 关 · 司 南' },
     );
     hud.setEnded(nextLevel);
     input.locked = false;

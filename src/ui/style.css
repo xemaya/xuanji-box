@@ -865,6 +865,16 @@ body:has(#title:not(.gone)) .again-tip {
   box-shadow: 0 0 18px rgba(255, 190, 90, 0.18);
 }
 
+/* 清空全部进度的那一枚：排在最后、压暗，不和「下一关」抢 */
+.again .restart-all {
+  margin-left: 18px;
+  opacity: 0.55;
+}
+
+.again .restart-all:hover {
+  opacity: 1;
+}
+
 /* ---------- 窥管 ---------- */
 .sight {
   position: absolute;

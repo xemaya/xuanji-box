@@ -1670,14 +1670,14 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     await tween(4, (k) => (wheeling = k), ease.in);
     await wait(2.5);
     sfx.pluck(1318.5, 0.25);
-    const pick = await hud.ending(['玉衡所指，是一颗不在任何星图上的星。', '师父在那年冬至的夜半，见过它一次。', '他把那一夜留在了仪里，等一个肯抬头的人。', '旁边条案上的小仪象台里，「嗒」——第一滴水落进了枢轮的水斗。'], { title: '玉 衡', stay: '留 在 这 一 夜', next: '第 三 关 · 水 运' });
+    const pick = await hud.ending(['玉衡所指，是一颗不在任何星图上的星。', '师父在那年冬至的夜半，见过它一次。', '他把那一夜留在了仪里，等一个肯抬头的人。', '旁边条案上的小仪象台里，「嗒」——第一滴水落进了枢轮的水斗。'], { title: '玉 衡', stay: '留 在 这 一 夜', next: '第 三 关 · 天 枢' });
     input.locked = false;
     hud.setEnded(nextLevel);
     // 直接进下一关就不再拉「留下来」的镜头：它和第三关开场的机位会互相抢
     if (pick === 'next') ctx.startL3?.();
     else void rig.go('armilStay', 3.5);
   };
-  const nextLevel = { label: '第三关 · 水运 ›', go: () => ctx.startL3?.() };
+  const nextLevel = { label: '第三关 · 天枢 ›', go: () => ctx.startL3?.() };
   /** 第三关里浑仪的样子：终章的光收了，天不转了，书斋还是书斋 */
   ctx.l2 = {
     dormant() {

@@ -13,6 +13,8 @@
  *   clutch 离合：两个读数，有的动作一起带、有的只带一个，要先后错开（第三关天梯对时）
  *   permutation 几块可以两两互换位置的板，换到满足一条规则为止（第二关洛书）
  *   vehicle 一辆车在格点上走：进退、原地折、弧行，车身扫过的地方要空着（第四关《指南》入台，连续碰撞）
+ *   shift 流水：只能动源头；一拍全身同时往下挪一节，下家取上家刚才的样子，离源头远的要先送（第七关流注）
+ *   relay 光路接力：几面镜子摆上镜座、转朝向，把一束光一路折到靶上；靶看的是光里带的花正不正、大小对不对（第五关镜案）
  * 新的结构类型就起一个新名字，在表尾追加一行（各关 session 都可以加）。
  */
 import { fits, GEAR_START, KEY_TARGET, LOCK_RINGS, PEGS, RING_START, solveTrain, TILES, trace } from '../../src/game/puzzles/logic.ts';
@@ -296,3 +298,50 @@ export const L4_MAP = [
   ['陈留', 128, 2, '亢5'], ['沛', 118, 5, '房4'], ['梁', 100, 3, '房5'], ['东海', 92, 8, '奎1'], ['琅邪', 72, 10, '奎6'],
   ['汝南', 182, 6, '房2'], ['南阳', 214, 5, '翼6'], ['颍川', 226, 2.5, '房1'], ['南郡', 200, 11, '翼10'], ['上党', 318, 4, '鬼2'], ['太原', 334, 7, '井29'],
 ];
+
+// ------------------------------------------------------------------ 第七关《流注》（G2 起从 src/game/level7/logic.ts import）
+/**
+ * 流注：只能动头；按一下护心镜，铜人吸一口气，全身同时往下传一节。
+ * 姿态 [头, 左臂, 右臂, 扇, 气]，前四位 0 低 1 平 2 高；气 = 气走到第几节（开局 0，每一息多走一节，三息以后全通）。
+ * 开局、舞姿、一息怎么传都在 logic.ts；这里只把它包成求解器的机关模型。
+ */
+import { moves as l7Moves, POSE_START as L7_POSE_START, sung as l7Sung } from '../../src/game/level7/logic.ts';
+const liu7 = { name: 'l7.liu', family: 'shift', start: [...L7_POSE_START], key: (s) => s.join(''), moves: (s) => l7Moves(s), goal: (s) => l7Sung(s) };
+Object.assign(MECHS, { liu7 });
+
+// ------------------------------------------------------------------ 第五关《昭明》（透光镜；G2 起从 src/game/level5/logic.ts import）
+/**
+ * 南窗下的镜案、两个靶（屏门、合璧）、光怎么走、走法，都在 src/game/level5/logic.ts：求解器算的就是玩家玩的那一份。
+ * 这里只按老名字转出去（docs/levels/L5/sketch-g1.mjs 和 G1 复核的脚本用这几个名字），再挂两个模型。
+ */
+import { BI as L5_BI_T, DESK as L5_DESK_T, done as l5DoneT, filled as l5FilledT, MEN as L5_MEN_T, moves as l5MovesT, trace as l5TraceT } from '../../src/game/level5/logic.ts';
+export const L5_DESK = L5_DESK_T;
+export const L5_MEN = L5_MEN_T;
+export const L5_BI = L5_BI_T;
+export const l5Trace = (mirrors, st, desk = L5_DESK_T) => l5TraceT(mirrors, st, desk);
+export const l5Filled = l5FilledT;
+export const l5Done = l5DoneT;
+export const l5Moves = (target, st) => l5MovesT(target, st);
+const l5Model = (t) => ({
+  name: t.name,
+  family: 'relay',
+  start: t.start.map((e) => [...e]),
+  key: (s) => JSON.stringify(s),
+  moves: (s) => l5MovesT(t, s).map(([m, n]) => [m, n.map((e) => [...e])]),
+  goal: (s) => l5DoneT(t, s),
+});
+const men5 = l5Model(L5_MEN_T);
+const bi5 = l5Model(L5_BI_T);
+Object.assign(MECHS, { men5, bi5 });
+
+// ------------------------------------------------------------------ 第八关《尘封》（终章；G2 2026-12-10 起从 src/game/level8/logic.ts import）
+/**
+ * 以镜照之：透光镜放在哪个托上、铜人心在不在、铜人面朝哪（八方）、左臂（垂 / 平 / 举），然后让小样放水走一夜。
+ * 一夜是一整步：酉到寅一口气走完（15 秒，回拨 2 秒），夜里什么都扳不动。设计见 docs/levels/L8/DESIGN.md「机关清单」。
+ * 走法和「只有面南、左臂平才照到匣」都在 logic.ts；那一条由 docs/levels/L8/logic.check.mjs 用几何核（月柱、镜面斜角、落点）。
+ */
+import { AIM as L8_AIM, L8_ARM, L8_FACE, L8_HOLD, L8_LIT, L8_START, L8_ZHAO_START, l8Goal, l8InColumn, l8Moves } from '../../src/game/level8/logic.ts';
+export { L8_AIM, L8_ARM, L8_FACE, L8_HOLD, L8_LIT, L8_START, l8InColumn, l8Moves };
+// zhao 的模型从心在起算（安心是单独的一步；G1 spec 复核 r1 1d）
+const ye8 = { name: 'l8.ye', family: 'aim', start: [...L8_ZHAO_START], key: (s) => s.join(''), moves: l8Moves, goal: l8Goal };
+Object.assign(MECHS, { ye8 });

@@ -25,7 +25,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'doc
 METRICS = [
     ('lum', '平均亮度', '整体太亮/太暗：第一关是暗室里的局部光'),
     ('p05', '暗部(5%)', '暗部被抬起来＝灰蒙蒙；本作的暗部要沉'),
-    ('p95', '亮部(95%)', '亮部太高＝大片过曝'),
+    # 两头意思相反的写成 (偏低时, 偏高时)（第八关 G3 美术评审：p95 偏低也打「过曝」，方向反了）
+    ('p95', '亮部(95%)', ('亮部太低＝画面里没有高光，主角器物上没有一处亮', '亮部太高＝大片过曝')),
     ('clip', '过曝占比', '接近纯白的像素比例；白纸、强光、泛光叠在一起时会爆'),
     ('sat', '饱和度', '饱和度跳了＝换了画风：太艳像卡通，太淡像褪了色的白纸'),
     ('warm', '冷暖(R-B)', '本作是暖色烛光 + 少量冷色月光；整屏偏冷或偏粉都不对'),
@@ -128,7 +129,9 @@ def main():
         print(f'\n{name:14s}', '  '.join(f'{k}={st[k]:.3f}' for k, _, _ in METRICS))
         for k, n, why in METRICS:
             if k in out:
-                print(f'   ✗ {n} {st[k]:.3f} 不在基准范围 {rng[k][0]:.3f}~{rng[k][1]:.3f}：{why}')
+                low = st[k] < rng[k][0]
+                hint = why[0 if low else 1] if isinstance(why, tuple) else why
+                print(f'   ✗ {n} {st[k]:.3f} {"低于" if low else "高于"}基准范围 {rng[k][0]:.3f}~{rng[k][1]:.3f}：{hint}')
     out = sheet([(' + '.join(args.against), base), (args.set, new)], os.path.join(ROOT, f'_sheet-{args.set}.webp'))
     print(f'\n{len(new)} 张里 {bad} 张有越界项。对照图：{os.path.relpath(out)}（必须打开看，数字只抓明显走样）')
     return 1 if bad else 0

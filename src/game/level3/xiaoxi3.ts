@@ -422,5 +422,14 @@ export function setupXiaoxi(env: L3Env) {
       placard.position.y = 0.52;
       placard.rotation.y = 0;
     },
+    /** 第八关的把手（只在 l8_start 以后调）：举着的牌放下一半又举回去，报一个时辰 */
+    nod: async () => {
+      const dip = (k: number) => {
+        armL.rotation.x = armR.rotation.x = -2.9 + 1.0 * k;
+        placard.position.y = 0.52 - 0.16 * k;
+      };
+      await tween(0.35, dip, ease.inOut);
+      await tween(0.45, (k) => dip(1 - k), ease.inOut);
+    },
   };
 }

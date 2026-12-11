@@ -539,5 +539,9 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       fin.dormant();
       if (rig.override) rig.override = null;
     },
+    // 第八关的把手（只在 l8_start 以后由第八关调；第三关自己不用）：小样走一夜、报时、水闸在哪
+    run: (k: number) => sync.setRun(2 + k),
+    chime: () => xiaoxi.nod(),
+    gate: xy.root.localToWorld(xy.at.gate.clone()),
   };
 }

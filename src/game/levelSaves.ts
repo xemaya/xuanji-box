@@ -1,6 +1,9 @@
 import { SAVE_KEY, SAVE_VERSION, State } from './ctx';
 import { CLOCK_TARGET, isLevel, L2_FLAG, L2_SAVE, luoshuSolved } from './level2/logic';
 import { DATE_TARGET, GUA_TARGET, L3_FLAG, L3_SAVE, potsSolved, syncSolved, xiaoxiSolved } from './level3/logic';
+import { BI, BI_ANSWER, done as l5Done, L5_FLAG, L5_SAVE, MEN } from './level5/logic';
+import { L6_FLAG, L6_SAVE } from './level6/logic';
+import { L7_FLAG, L7_ITEM } from './level7/logic';
 import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles/logic';
 
 /**
@@ -14,10 +17,14 @@ import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles
  */
 
 export const LEVELS = [
-  { n: 1, label: '第一关', name: '璇玑匣' },
+  { n: 1, label: '第一关', name: '启椟' },
   { n: 2, label: '第二关', name: '玉衡' },
-  { n: 3, label: '第三关', name: '水运' },
-  { n: 4, label: '第四关', name: '指南' },
+  { n: 3, label: '第三关', name: '天枢' },
+  { n: 4, label: '第四关', name: '司南' },
+  { n: 5, label: '第五关', name: '昭明' },
+  { n: 6, label: '第六关', name: '律吕' },
+  { n: 7, label: '第七关', name: '机心' },
+  { n: 8, label: '第八关', name: '尘封' },
 ] as const;
 
 /** ?level= 的值 → 关号；不认识的当没给 */
@@ -136,10 +143,72 @@ const L3_DONE: Save = {
   items: ['lens', 'chaoben'],
 };
 
+/**
+ * 第六关测试用：第五关还没做、第四关的通关存档还没写进这里，先用「第三关通关 + 第四关开过、通了」顶一下
+ * （第四关读档按 l4_finale 摆它的终幕，第六关开关时 ctx.l4.dormant() 收掉）。第四、五关的通关存档写好以后换掉。
+ */
+const L4_DONE_STUB: Save = { flags: { ...L3_DONE.flags, l4_start: true, l4_finale: true }, items: ['lens'] };
+
+/** 第五关通关：屏门开、合璧、读过师父那一条、收回透光镜；师父的两面镜子留在镜台上，手里只有透光镜（第六关测试用；第四关那段还是上面的替身） */
+const L5_MEN_ST: [number, number][] = [
+  [5, 2],
+  [0, 0],
+];
+const L5_DONE: Save = {
+  flags: {
+    ...L4_DONE_STUB.flags,
+    [L5_FLAG.start]: true,
+    [L5_FLAG.tou]: true,
+    [L5_SAVE.men]: L5_MEN_ST,
+    [L5_FLAG.men]: true,
+    [L5_FLAG.zhao]: true,
+    [L5_SAVE.bi]: BI_ANSWER.map(([seat, f]) => [seat, f]),
+    [L5_FLAG.bi]: true,
+    [L5_FLAG.note]: true,
+    [L5_FLAG.finale]: true,
+  },
+  items: ['lens'],
+};
+
+/**
+ * 第六关通关：谱牍还回几上、特磬挂在架上、黄钟管立在案心；手里只有透光镜（第七关测试用）。
+ * 从第五关通关展开（2026-12-10 主 session 定）：真玩家一路玩过来，存档里有第五关，师父那两面镜子还留在镜台上；原来从第四关替身展开，第六到八关的测试都没走过这条路。第四关那段还是上面的替身
+ */
+const L6_DONE: Save = {
+  flags: {
+    ...L5_DONE.flags,
+    [L6_FLAG.start]: true,
+    [L6_FLAG.slip]: true,
+    [L6_FLAG.back]: true,
+    [L6_FLAG.side]: true,
+    [L6_SAVE.sides]: 63,
+    [L6_FLAG.shu]: true,
+    [L6_FLAG.qingGot]: true,
+    [L6_FLAG.qing]: true,
+    [L6_FLAG.sheng]: true,
+    [L6_FLAG.finale]: true,
+  },
+  items: ['lens'],
+};
+
+/** 第七关通关：五脏合会、歌了、舞了、木心取出，铜人朝西窗伸着手、日落；手里是透光镜和木心（第八关测试用） */
+const L7_DONE: Save = {
+  flags: {
+    ...L6_DONE.flags,
+    [L7_FLAG.start]: true,
+    [L7_FLAG.hehui]: true,
+    [L7_FLAG.liu]: true,
+    [L7_FLAG.wu]: true,
+    [L7_FLAG.xin]: true,
+    [L7_FLAG.finale]: true,
+  },
+  items: ['lens', L7_ITEM.xin],
+};
+
 /** 把存档写成「第 n 关开局前」：第一关清档，后面的关写上一关刚通关的存档 */
 export function writeLevelSave(n: number): void {
   if (n <= 1) return State.clear();
-  const s = n === 2 ? L1_DONE : n === 3 ? L2_DONE : L3_DONE;
+  const s = n === 2 ? L1_DONE : n === 3 ? L2_DONE : n === 5 ? L4_DONE_STUB : n === 6 ? L5_DONE : n === 7 ? L6_DONE : n === 8 ? L7_DONE : L3_DONE;
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, flags: s.flags, items: s.items }));
   } catch {
@@ -157,6 +226,8 @@ if (import.meta.env.DEV) {
     !potsSolved(POTS) && '星壶',
     !syncSolved(SYNC) && '对时',
     !xiaoxiSolved(SEATS) && '卦牌',
+    !l5Done(MEN, L5_MEN_ST) && '屏门',
+    !l5Done(BI, BI_ANSWER) && '合璧',
   ].filter(Boolean);
   if (bad.length) console.error(`levelSaves：通关存档里的${bad.join('、')}不再是解，照 logic.ts 改`);
 }

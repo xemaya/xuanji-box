@@ -19,6 +19,13 @@ export interface Room {
   applyMood(): void;
   /** 在别处添一支烛（各关自己的位置上用），跟着 mood 一起明暗 */
   addCandle(x: number, z: number, h: number, intensity: number): THREE.Group;
+  /**
+   * 四壁全景图是夜里的书斋，窗里画着一轮月亮。白天的关（申时的第七关等）开局调 moonDisc(false) 把它压掉：
+   * 月轮那一圈压到窗格平常的亮度，窗棂本来就暗、不动。读档时各关自己再调一次；默认 true。
+   */
+  moonDisc(show: boolean): void;
+  /** 月轮现在亮不亮（读档自检用，第七关的 `__l7.checkLoad()`） */
+  moonShown(): boolean;
 }
 
 function flameTexture(): THREE.Texture {
@@ -70,6 +77,29 @@ export function buildRoom(ctx: Ctx): Room {
   walls.position.y = 2;
   walls.rotation.y = 2.2;
   scene.add(walls);
+  // 月轮在 room.webp 上的位置：圆心 (790, 262) px、半径约 85 px（2048×1024，flipY 后 v = 1 - y/1024）。
+  // 距离按「高度方向的 uv」量：横向 1 个 u = 2048 px = 2 个 v。四幅镜像相接，所以先把 u 折回 0..1。
+  const noMoon = { value: 0 };
+  wallMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNoMoon = noMoon;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNoMoon;').replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+#ifdef USE_MAP
+  if (uNoMoon > 0.0) {
+    vec2 mu = vMapUv;
+    mu.x = mod(mu.x, 2.0);
+    mu.x = mu.x > 1.0 ? 2.0 - mu.x : mu.x;
+    float md = length(vec2((mu.x - 0.3857) * 2.0, mu.y - 0.7441));
+    float mk = (1.0 - smoothstep(0.085, 0.125, md)) * uNoMoon;
+    vec3 mt = texture2D(map, vMapUv).rgb;
+    float ml = dot(mt, vec3(0.2126, 0.7152, 0.0722));
+    // 0.12（线性）≈ 窗下半截格子的亮度；比它暗的（窗棂、卷轴边）不动
+    diffuseColor.rgb *= mix(1.0, min(1.0, 0.12 / max(ml, 1e-4)), mk);
+  }
+#endif`,
+    );
+  };
 
   // ---- 光 ----
   const key = new THREE.SpotLight(0xffd7a3, 420, 40, 0.5, 0.85, 1.7);
@@ -344,6 +374,12 @@ export function buildRoom(ctx: Ctx): Room {
     setNight(k: number) {
       night = k;
       apply();
+    },
+    moonDisc(show: boolean) {
+      noMoon.value = show ? 0 : 1;
+    },
+    moonShown() {
+      return noMoon.value === 0;
     },
   };
 }

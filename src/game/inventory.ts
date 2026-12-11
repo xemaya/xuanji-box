@@ -219,7 +219,7 @@ export class Inventory {
     const fit = () => {
       const f = this.examineFit();
       root.position.x = f.x;
-      return f.radius / r;
+      return (f.radius / r) * (def?.examine?.scale ?? 1);
     };
     let scale = fit();
     // 转屏、缩窗口时跟着重新摆
@@ -231,8 +231,9 @@ export class Inventory {
     this.examining = { id, root, model, onResize };
     this.dim.visible = true;
     const dm = this.dim.material as THREE.MeshBasicMaterial;
+    const dimTo = def?.examine?.dim ?? 0.8;
     void tween(0.35, (k) => {
-      dm.opacity = 0.8 * k;
+      dm.opacity = dimTo * k;
       root.scale.setScalar(scale * (0.5 + 0.5 * k));
     }, ease.out);
     sfx.tick();
@@ -275,8 +276,9 @@ export class Inventory {
     hud.hideExamine();
     const dm = this.dim.material as THREE.MeshBasicMaterial;
     const s0 = ex.root.scale.x;
+    const d0 = dm.opacity;
     void tween(0.25, (k) => {
-      dm.opacity = 0.8 * (1 - k);
+      dm.opacity = d0 * (1 - k);
       ex.root.scale.setScalar(s0 * (1 - k * 0.6));
     }).then(() => {
       this.exGroup.remove(ex.root);

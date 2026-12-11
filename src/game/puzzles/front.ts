@@ -450,4 +450,33 @@ export function buildFront(ctx: Ctx): void {
   // ---- 读档 ----
   if (state.has('drawer_open')) void openDrawer(true);
   if (state.has('seal_front')) void unlock(true);
+
+  // ---- 第八关的把手（只在 l8_start 以后由第八关调；第一关自己不用，读档、手感都不动） ----
+  // 镜子躺回屉里它原来的位置（拿走时飞向镜头、缩小、藏起来，这里摆回去）；暗屉推上 / 拉开
+  const LENS_AT = lens.position.clone();
+  const LENS_S = lens.scale.clone();
+  const DRAWER_OUT = 1.28;
+  ctx.l1Drawer = {
+    pad: feltPad,
+    at: faceWorld(ctx, 'front', 0, DY, 0.6),
+    set: async (open, lensIn, instant = false) => {
+      lens.position.copy(LENS_AT);
+      lens.scale.copy(LENS_S);
+      lens.visible = lensIn;
+      const to = open ? DRAWER_OUT : 0;
+      const knobTo = open ? -Math.PI / 2 : 0;
+      if (instant) {
+        drawer.position.z = to;
+        knob.rotation.z = knobTo;
+        return;
+      }
+      const z0 = drawer.position.z;
+      const k0 = knob.rotation.z;
+      sfx.slide(open ? 1.1 : 0.9, 1.4);
+      await tween(1.4, (k) => (drawer.position.z = z0 + (to - z0) * k), ease.inOut);
+      sfx.clunk(0.6);
+      await tween(0.35, (k) => (knob.rotation.z = k0 + (knobTo - k0) * k), ease.inOut);
+      sfx.latch();
+    },
+  };
 }

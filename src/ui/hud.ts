@@ -290,6 +290,8 @@ export class Hud {
 
   // ---------- 提示 ----------
   private hintLevel = 0;
+  /** 刚才那次打开提示框时摆出了几档（关卡要知道开到了第几档：第七关第三档打开以后一路带着走） */
+  hintTiers = 0;
   private hintKey = '';
   toggleHint(): void {
     if (!this.hintBox.classList.contains('hidden')) {
@@ -304,6 +306,7 @@ export class Hud {
       this.hintLevel = 0;
     }
     const shown = hints.slice(0, this.hintLevel + 1);
+    this.hintTiers = shown.length;
     const more = this.hintLevel + 1 < hints.length;
     this.hintBox.innerHTML = `<h4>提示</h4>${shown.map((h) => `<p>${h}</p>`).join('')}${more ? '<button class="btn">再明白些</button>' : ''}`;
     const b = this.hintBox.querySelector('button');
@@ -367,12 +370,8 @@ export class Hud {
     this.chrome.classList.add('gone');
     if (document.querySelector('.again')) return;
     const bar = el('div', 'again');
-    const b = el('button', 'btn', '↺ 再启一匣');
-    // 就挨着「下一关」：误点一下会清空所有关的进度，先问一句
-    b.onclick = () => {
-      if (confirm('清除全部进度，从头再来？')) this.onRestart?.();
-    };
-    bar.append(b);
+    // 左上角原来是「退后」，玩家会顺手去点：那个位置放「下一关」（或静音），清空进度的「再启一匣」排到最后，
+    // 而且要过一句确认（第六关冷玩发现：通关后顺手点了退后的位置，弹出清空全部进度的确认框）
     if (next) {
       const n = el('button', 'btn next', next.label);
       n.onclick = () => next.go();
@@ -380,6 +379,11 @@ export class Hud {
     }
     // 留在结局里时环境声一直响：静音钮也留一枚
     bar.append(this.muteButton());
+    const b = el('button', 'btn restart-all', '↺ 再启一匣');
+    b.onclick = () => {
+      if (confirm('清除全部进度，从头再来？')) this.onRestart?.();
+    };
+    bar.append(b);
     this.root.append(bar);
     const tip = el('div', 'again-tip', `拖动环视 · ${ZOOM_WORD}`);
     this.root.append(tip);

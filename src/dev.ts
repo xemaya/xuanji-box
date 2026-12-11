@@ -168,17 +168,36 @@ export function installDev(ctx: Ctx, run: (sec: number) => Promise<void>) {
    * 只截得到 canvas：3D 画面，加上页面上别的可见 canvas（寻星盘这类）按原位叠上去。
    * HTML 叠层——窥管圆窗、准星、读数牌、字幕、物品栏——都不在图里。
    * 读数、准星长在 HUD 上的机关（第二关正极、量星），验收第 2、5 道要用浏览器整页截图（docs/ACCEPTANCE.md）。
+   *
+   * 截的那一帧一律按像素比 2 渲染、再缩到 1024 宽，和第一关基准的截法一致：调色那一层的颗粒是一个设备像素一颗，
+   * 像素比 1 下截，暗部的高频噪声约是像素比 2 的 3 倍（第七关 G4 查明，LESSONS）。截完照屏幕原样放回。
    */
+  const SHOT_PR = 2;
   const shot = async (set: string, name: string) => {
     await run(0.1);
-    stage.step(1 / 60);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const { renderer, composer } = stage;
+    const swap = renderer.getPixelRatio() !== SHOT_PR;
+    if (swap) {
+      renderer.setPixelRatio(SHOT_PR);
+      renderer.setSize(w, h, false);
+      composer.setPixelRatio(SHOT_PR);
+      composer.setSize(w, h);
+    }
     const W = 1024;
-    const H = Math.round((cv.height / cv.width) * W);
+    const H = Math.round((h / w) * W);
     const off = document.createElement('canvas');
     off.width = W;
     off.height = H;
     const g = off.getContext('2d')!;
-    g.drawImage(cv, 0, 0, W, H);
+    g.imageSmoothingQuality = 'high';
+    try {
+      stage.step(1 / 60);
+      g.drawImage(cv, 0, 0, W, H);
+    } finally {
+      if (swap) stage.resize();
+    }
     const box = cv.getBoundingClientRect();
     const k = W / box.width;
     for (const c of document.querySelectorAll<HTMLCanvasElement>('canvas')) {

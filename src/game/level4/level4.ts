@@ -933,7 +933,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     await wait(1.6);
     hud.setChrome(false);
     sfx.finale();
-    await hud.ending(['引臂落进圭梁头的承口，「嗒」一声。', '晨光收成一束，落在圭梁上，顺着刻度亮起一线。', '鼓车自己走进台来，重敲八下。圭梁侧面露出一行刻字：', '「车行有偏，正之以午。」', '「待日正午，再举吾镜。」'], { title: '指 南', stay: '留 在 这 个 清 晨' });
+    await hud.ending(['引臂落进圭梁头的承口，「嗒」一声。', '晨光收成一束，落在圭梁上，顺着刻度亮起一线。', '鼓车自己走进台来，重敲八下。圭梁侧面露出一行刻字：', '「车行有偏，正之以午。」', '「待日正午，再举吾镜。」'], { title: '司 南', stay: '留 在 这 个 清 晨' });
     input.locked = false;
     hud.setEnded();
   }
@@ -1029,6 +1029,19 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       stage.grade.uniforms.uLensMask.value = 0;
       st.setDawn(0);
       bar.style.display = 'none';
+    },
+    // 第八关夜里关掉本关结局留下的那道金光：圭表石梁上的光带、照指南车的斜阳和它的光路、跟镜头走的暖补光。
+    // 只由第八关在 l8_start 以后调；本关的玩法、读档、结局都不走它（主 session 2026-12-10 准的，只加不改）。
+    // kicker 每帧照 kick.i 重算，kick.i 归零以后每帧算出来也是 0；本关只在自己的结局动画和读档时改 kick.i，第八关里都不会再跑
+    night8() {
+      yard.beamGlow.visible = false;
+      (yard.beamGlow.material as THREE.MeshBasicMaterial).opacity = 0;
+      shaft.visible = false;
+      shaftMat.opacity = 0;
+      st.sun.intensity = 0;
+      st.sun.visible = false;
+      kick.i = 0;
+      kicker.intensity = 0;
     },
   };
 }

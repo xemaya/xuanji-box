@@ -7,6 +7,7 @@ import type { Hud } from '../ui/hud';
 import type { Inventory } from './inventory';
 import type { LensLayer, Mats } from './mats';
 import type { Seals } from './box';
+import type { Figure } from './level7/figure7';
 
 // 匣体尺寸（单位随意，约等于分米）
 export const W = 4.4;
@@ -143,7 +144,17 @@ export interface Ctx {
   /** 透光镜当前是否举着 */
   lensOn: boolean;
   /** 第一关留给第二关的把手：匣顶升起的小仪 */
-  l1?: { arm: THREE.Object3D; dormant(taken: boolean): void };
+  l1?: {
+    arm: THREE.Object3D;
+    dormant(taken: boolean): void;
+    /** 第八关的把手（只在 l8_start 以后调）：天心合拢——三枚卡榫收回来压住玉璧，绿光熄掉 */
+    seal?(instant?: boolean): Promise<void>;
+  };
+  /**
+   * 第八关的把手（第一关朱雀面挂上来；只在 l8_start 以后调）：暗屉推上 / 拉开，镜子躺回屉里；
+   * pad 是屉里那块衬（第八关换锦），at 是屉口的世界坐标
+   */
+  l1Drawer?: { set(open: boolean, lensIn: boolean, instant?: boolean): Promise<void>; pad: THREE.Mesh; at: THREE.Vector3 };
   /** 进第二关（由第二关自己挂上来） */
   startL2?: () => void;
   /** 第二关留给第三关的把手：收起终章的星空，浑仪回到一件安静的陈设 */
@@ -151,7 +162,46 @@ export interface Ctx {
   /** 进第三关 */
   startL3?: () => void;
   /** 第三关留给第四关的把手：小样回到一件安静的陈设 */
-  l3?: { dormant(): void };
+  l3?: {
+    dormant(): void;
+    /** 第八关的把手（只在 l8_start 以后调）：小样从第三关结局停的那一格往下走 k 个时辰（连续值，0 = 回到那一格） */
+    run?(k: number): void;
+    /** 第八关：报时木人把牌放下又举起（报一个时辰） */
+    chime?(): Promise<void>;
+    /** 第八关：水闸（放水的地方）的世界坐标 */
+    gate?: THREE.Vector3;
+  };
   startL4?: () => void;
-  l4?: { dormant(): void };
+  /** night8：第八关夜里关掉第四关结局的金光（光带、斜阳和光路、暖补光）；只由第八关在 l8_start 以后调 */
+  l4?: { dormant(): void; night8(): void };
+  /** 进第五关；第五关留给后面的把手：镜案的日光熄掉（第五关看见 l6_start 也会自己睡下） */
+  startL5?: () => void;
+  /** show8：第八关夜里把镜案摆成第五关结局以后的样子（光不亮、不收输入）；各座坐标见 level5/logic.ts 的 L5_DESK */
+  l5?: { dormant(): void; show8(): void };
+  startL6?: () => void;
+  /** 第六关留给后面的把手：钟磬架、候气案休眠；strike 让一口钟（或磬）响一声、同律管口灰飞；puff 只让一管灰飞 */
+  /**
+   * 第六关：`strike(律序号, 侧?)` 钟或磬响一声；`puff(律序号)` 只飞灰（黄钟 0 … 林钟 7）；`qing(长?)` 挂着的特磬自己嗡一声、林钟管飞灰；
+   * `sun()` 交出西窗的斜阳（窗棂聚光灯 + 光柱），第七关接过去以后归它管；`hz(k)` 黄钟管那束光 0 … 1
+   */
+  l6?: {
+    dormant(): void;
+    strike(lu: number, side?: boolean): void;
+    puff(lu: number): void;
+    qing(long?: boolean): void;
+    sun(): { light: THREE.SpotLight; shaft: THREE.Object3D };
+    hz(k: number): void;
+    /** 第八关夜里关掉第六关午后那几盏灯（天光、冷补光、kick、案灯、编钟补光；斜阳和光柱不碰）：只在 l8_start 以后由第八关调 */
+    night8(): void;
+  };
+  /** 进第七关 */
+  startL7?: () => void;
+  /** 第七关留给后面的把手：铜人朝西窗站着，不亮 */
+  l7?: {
+    dormant(): void;
+    /** 第八关的把手（只在 l8_start 以后用）：铜人本身和它站的那一角（高座、漆屏、补光） */
+    figure?(): { fig: Figure; root: THREE.Group; fill: THREE.Light; rim: THREE.Light };
+  };
+  /** 进第八关 */
+  startL8?: () => void;
 }

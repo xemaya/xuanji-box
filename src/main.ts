@@ -16,6 +16,10 @@ import { buildTop } from './game/puzzles/top';
 import { buildLevel2, hints2 } from './game/level2/level2';
 import { buildLevel3, hints3 } from './game/level3/level3';
 import { buildLevel4, hints4 } from './game/level4/level4';
+import { buildLevel5, hints5 } from './game/level5/level5';
+import { buildLevel6, hints6 } from './game/level6/level6';
+import { buildLevel7, hints7 } from './game/level7/level7';
+import { buildLevel8, hints8 } from './game/level8/level8';
 import { ITEMS } from './game/items';
 import { LEVELS, levelParam, writeLevelSave } from './game/levelSaves';
 import { GEAR_START, KEY_TARGET, trainSolvable, type PegId } from './game/puzzles/logic';
@@ -170,6 +174,10 @@ async function boot(): Promise<void> {
   buildLevel2(ctx, room);
   buildLevel3(ctx, room);
   buildLevel4(ctx, room);
+  buildLevel5(ctx, room);
+  buildLevel6(ctx, room);
+  buildLevel7(ctx, room);
+  buildLevel8(ctx, room);
   if (ctx.seals.count() === 4) ctx.seals.onAll?.(true);
   ctx.restoring = false;
   // 第一关的机位按屏幕宽窄重新构图（竖屏手机）；stage 自己的 resize 先跑，相机视角已是新的
@@ -184,7 +192,7 @@ async function boot(): Promise<void> {
   // 过场、补间里锁着输入：退后钮、镜钮和 Esc、右键一样不响应（终章的镜头不会被拉走）
   hud.canAct = () => !input.locked;
   hud.onItem = (id) => ctx.inv.click(id);
-  hud.onHint = () => (state.has('l4_start') ? hints4(ctx) : state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
+  hud.onHint = () => (state.has('l8_start') ? hints8(ctx) : state.has('l7_start') ? hints7(ctx) : state.has('l6_start') ? hints6(ctx) : state.has('l5_start') ? hints5(ctx) : state.has('l4_start') ? hints4(ctx) : state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
   hud.onMute = (m) => sfx.setMuted(m);
   hud.onRestart = () => {
     State.clear();
@@ -192,7 +200,8 @@ async function boot(): Promise<void> {
     location.reload();
   };
   hud.onLens = () => {
-    if (!state.has('got_lens')) return;
+    // 第八关：镜子放在托上、或者封回了匣里，手里就没有镜子可举
+    if (!state.has('got_lens') || (state.has('l8_start') && !ctx.inv.has('lens'))) return;
     ctx.lensOn = !ctx.lensOn;
     const on = ctx.lensOn;
     hud.setLens(true, on);
@@ -231,8 +240,20 @@ async function boot(): Promise<void> {
   const l2 = state.has('l2_start');
   const l3 = state.has('l3_start');
   const l4 = state.has('l4_start');
-  const ended = (state.has('finale') && !l2) || (state.has('l2_finale') && !l3) || (state.has('l3_finale') && !l4) || state.has('l4_finale');
-  const home = l4 ? (state.has('l4_lu') && !state.has('l4_finale') ? 'dock4' : 'yard4') : l3 ? 'desk3' : l2 ? 'armil' : 'overview';
+  const l5 = state.has('l5_start');
+  const l6 = state.has('l6_start');
+  const l7 = state.has('l7_start');
+  const l8 = state.has('l8_start');
+  const ended =
+    (state.has('finale') && !l2) ||
+    (state.has('l2_finale') && !l3) ||
+    (state.has('l3_finale') && !l4) ||
+    (state.has('l4_finale') && !l5 && !l6) ||
+    (state.has('l5_finale') && !l6) ||
+    (state.has('l6_finale') && !l7) ||
+    (state.has('l7_finale') && !l8) ||
+    state.has('l8_finale');
+  const home = l8 ? 'an8' : l7 ? (state.has('l7_hehui') ? 'ren7' : 'hall7') : l6 ? 'hall6' : l5 ? 'an5' : l4 ? (state.has('l4_lu') && !state.has('l4_finale') ? 'dock4' : 'yard4') : l3 ? 'desk3' : l2 ? 'armil' : 'overview';
   if (!ended) rig.snap(hasSave ? home : 'intro');
   let onTitle = true;
   stage.onUpdate((dt, t) => {
@@ -309,6 +330,10 @@ async function boot(): Promise<void> {
     if (jump === 2) ctx.startL2?.();
     else if (jump === 3) ctx.startL3?.();
     else if (jump === 4) ctx.startL4?.();
+    else if (jump === 5) ctx.startL5?.();
+    else if (jump === 6) ctx.startL6?.();
+    else if (jump === 7) ctx.startL7?.();
+    else if (jump === 8) ctx.startL8?.();
     return;
   }
   hud.setChrome(true);
@@ -322,7 +347,7 @@ async function boot(): Promise<void> {
     hud.say(`拖动环视，${ZOOM_WORD}；单击匣面凑近细看。案头还压着一封信。`, 8);
   } else {
     input.locked = false;
-    hud.say(l4 ? '指南车停在窗下的矮榻上，等着你。' : l3 ? '条案上的水运仪象台小样，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
+    hud.say(l8 ? '书斋入夜，匣子还在案上，等着你。' : l7 ? '机关铜人立在西窗下，等着你。' : l6 ? '钟磬架立在北墙下，等着你。' : l5 ? '南窗下的镜案，等着你。' : l4 ? '指南车停在窗下的矮榻上，等着你。' : l3 ? '条案上的水运仪象台小样，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
   }
 }
 

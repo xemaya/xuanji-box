@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>样机 · 机关铜人</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #050403;
+      }
+      #stage {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      #note {
+        position: fixed;
+        left: 12px;
+        bottom: 10px;
+        color: rgba(230, 200, 150, 0.55);
+        font: 12px/1.5 "Kaiti SC", "STKaiti", serif;
+        pointer-events: none;
+        user-select: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="note">样机 · 机关铜人　空格：扎针演一遍　1–7：机位　拖动：环视　滚轮：远近</div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
