@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ease, tween, wait } from '../../engine/tween';
 import type { DragCtx } from '../../engine/interact';
 import type { Ctx } from '../ctx';
@@ -88,6 +89,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   scene.add(drum.root);
   // 木楔两处各摆一块模型，只亮在的那一块
   const wedges = { car: makeWedge(), drum: makeWedge() };
+  for (const w of [wedges.car, wedges.drum]) (w.userData.mat as THREE.MeshStandardMaterial).color.setRGB(0.5, 0.45, 0.4);
   wedges.car.position.set(1.12, 0, 0.34);
   car.body.add(wedges.car);
   wedges.drum.position.set(1.12, 0, 0.24);
@@ -109,9 +111,9 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     return g;
   });
   // 主光：在镜头左上前方一盏暖灯（只照到眼前一小片），让主体有受光面和铜的亮边
-  const KICK_I = 140;
+  const KICK_I = 96;
   const kick = { i: KICK_I, at: new THREE.Vector3(-3, 3.5, -2.5) };
-  const kicker = new THREE.PointLight(0xffd6a0, 0, 9, 2);
+  const kicker = new THREE.PointLight(0xffe0ba, 0, 9, 2);
   scene.add(kicker);
   const kickOff = new THREE.Vector3();
   // 结局：窗外晨光收成一束，斜落到承口上（几层套着的锥：中间亮、边上虚）
@@ -132,11 +134,16 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide, toneMapped: false,
     });
     const m = new THREE.Group();
-    for (const k of [1, 0.66, 0.4, 0.22]) {
-      const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.06 * k, 0.6 * k, 1, 32, 1, true), mat);
-      cone.renderOrder = 6;
-      m.add(cone);
-    }
+    // 十二层套着的锥并成一件：层多、每层淡，边上才是渐虚的，不是一圈圈的台阶
+    const L = 12;
+    const parts = Array.from({ length: L }, (_, i) => {
+      const k = Math.pow((i + 1) / L, 0.9);
+      return new THREE.CylinderGeometry(0.06 * k, 0.6 * k, 1, 28, 1, true);
+    });
+    mat.color.multiplyScalar(4.6 / L);
+    const cone = new THREE.Mesh(mergeGeometries(parts), mat);
+    cone.renderOrder = 6;
+    m.add(cone);
     m.visible = false;
     scene.add(m);
     return m;
@@ -962,13 +969,16 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     kicker.distance = 9 * far;
     nearK += ((rig.current.id === 'cabin4' ? cabinK : 0) - nearK) * Math.min(1, dt * 4);
     kicker.intensity = kick.i * Math.pow(far, 0.4) * (1 - 0.72 * nearK);
+    // 车尾那盏灯平时留一点：斜着擦过门扇，雕花和框才分得出层次
+    cabinLamp.intensity = finSun ? 0 : CABIN_I * Math.max(cabinK, 0.42);
     // 窗光：跟着车
     if (!finSun) {
       const p = toWorld(sunOn[0], sunOn[1] - 1.6, 0);
       st.sun.target.position.lerp(p, 1 - Math.exp(-dt * 3));
       st.sun.angle = Math.atan(3.3 / st.sun.position.distanceTo(st.sun.target.position));
     }
-    yard.sunbeam.opacity = finSun ? Math.max(0, yard.sunbeam.opacity - dt * 0.2) : 0.22 + 0.4 * won;
+    yard.sunbeam.opacity = finSun ? Math.max(0, yard.sunbeam.opacity - dt * 0.2) : 0.1 + 0.45 * won;
+    st.air(finSun ? 0 : 1 - 0.6 * nearK, clock);
     // 能抓的地方缓缓地亮：木楔、没转过车时的把手、上好劲以后的木楔
     const pulse = 0.5 + 0.5 * Math.sin(clock * 2.6);
     const idle = active() && !busy;
@@ -989,15 +999,15 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     const m = room.mood;
     m.key = 0.2;
     m.fill = 0.25;
-    m.hemi = 0.42;
+    m.hemi = 0.3;
     m.env = 0.45;
     m.moon = 0.12;
     m.candle = 1.25;
     m.dust = 1.6;
-    m.wall.setRGB(1.15, 0.95, 0.78);
+    m.wall.setRGB(1.5, 1.45, 1.5);
     room.applyMood();
-    stage.grade.uniforms.uWarm.value = 0.25;
-    stage.grade.uniforms.uVignette.value = 1;
+    stage.grade.uniforms.uWarm.value = 0.07;
+    stage.grade.uniforms.uVignette.value = 0.8;
     stage.grade.uniforms.uLensMask.value = 1;
   };
   const carry = () => {

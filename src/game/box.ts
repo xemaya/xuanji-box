@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ease, tween } from '../engine/tween';
+import { ease, HAUL_HIT, jolt, tween, wait } from '../engine/tween';
 import { D, FACE, FOOT, H, INSET, LID, W, YC, YTOP, type Ctx, type FaceId } from './ctx';
 import { box, fretCanvas, holedPanel, inlay, lathe, normalizeUV, shadowed, type Hole, type TexName } from './mats';
 
@@ -214,8 +214,11 @@ export function makeSealDoor(ctx: Ctx, face: FaceId, x: number, y: number, R: nu
       ctx.sfx.latch();
       await tween(0.25, (k) => door.setAmount(0.03 * k), ease.out);
       ctx.sfx.stone(1.5);
-      await tween(1.5, (k) => door.setAmount(0.03 + 0.97 * k), ease.inOut);
-      ctx.sfx.clunk(0.7);
+      void wait(1.5 * HAUL_HIT).then(() => {
+        ctx.sfx.clunk(0.7);
+        jolt(ctx.rig, 0.014);
+      });
+      await tween(1.5, (k) => door.setAmount(0.03 + 0.97 * k), ease.haul);
     },
   };
   ctx.seals.register(face, openness => door.setAmount(openness));

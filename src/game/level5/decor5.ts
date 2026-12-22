@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { forge, forgeDone } from '../../engine/forge';
 import { box, canvasTex, FONT_SEAL, lathe, shadowed, type Mats } from '../mats';
 
 /**
@@ -264,6 +266,31 @@ export function screenOrnaments(zb: THREE.Object3D, mats: Mats, zitanEdge: THREE
   }
 }
 
+/** 描金山水：六扇连成一幅。远山淡、近山浓，山脚化进雾里；金粉磨得断断续续 */
+const SHANSHUI = `
+float ridge(float x, float f, uint s) { return fbm(vec2(x * f, 0.37), vec2(64.0), 6, s); }
+void main() {
+  vec2 p = vec2(uv.x * 1.32, uv.y);
+  float a = 0.0;
+  for (int k = 0; k < 6; k++) {
+    float t = float(k) / 5.0;
+    uint s = uint(k) * 31u + 11u;
+    float h = mix(0.74, 0.1, t) + mix(0.3, 0.2, t) * (ridge(p.x, mix(5.0, 3.2, t), s) - 0.5) * 2.0 + 0.05 * (ridge(p.x, 22.0, s + 5u) - 0.5);
+    float d = h - p.y;
+    if (d < -0.006) continue;
+    float streak = fbm(vec2(p.x * 46.0 + d * 14.0, p.y * 9.0), vec2(256.0), 4, s + 9u);
+    float line = exp(-d * d / 0.000018) * mix(0.35, 0.95, t);
+    float wash = exp(-d * mix(11.0, 6.5, t)) * mix(0.2, 0.52, t) * smoothstep(0.3, 0.68, streak);
+    float base = smoothstep(-0.004, 0.002, d);
+    a = mix(a, max(line, wash), base);
+    // 山头的松：一簇簇点
+    float dots = smoothstep(0.62, 0.72, noise(vec2(p.x * 150.0, p.y * 120.0), vec2(1024.0), s + 3u)) * exp(-abs(d - 0.012) * 90.0) * smoothstep(0.5, 0.62, ridge(p.x, 9.0, s + 7u));
+    a = max(a, dots * mix(0.3, 0.9, t));
+  }
+  float rub = smoothstep(0.2, 0.62, fbm(uv * vec2(22.0, 18.0), vec2(22.0, 18.0), 5, 77u)) * (0.75 + 0.25 * noise(uv * vec2(700.0, 540.0), vec2(700.0, 540.0), 5u));
+  frag = vec4(vec3(1.0), a * rub);
+}`;
+
 /** 照壁后面一架高的黑漆围屏（落地，六扇折着）：挡住远处的墙，远景有个底 */
 export function backdrop(root: THREE.Object3D, mats: Mats, zitanEdge: THREE.Material, lacquer: THREE.Material, x: number, z0: number, z1: number): void {
   const n = 6;
@@ -271,6 +298,7 @@ export function backdrop(root: THREE.Object3D, mats: Mats, zitanEdge: THREE.Mate
   const H = 16.4;
   const lw = (z1 - z0) / n;
   const g = new THREE.Group();
+  const leaves: THREE.BufferGeometry[] = [];
   for (let i = 0; i < n; i++) {
     const leaf = new THREE.Group();
     const panel = box(0.12, H - 0.5, lw - 0.16, lacquer, 0.02);
@@ -305,8 +333,23 @@ export function backdrop(root: THREE.Object3D, mats: Mats, zitanEdge: THREE.Mate
     leaf.rotation.y = a;
     leaf.position.set(x + (i % 2 === 0 ? 0 : 0.18), floor, z0 + lw * (i + 0.5));
     g.add(leaf);
+    // 朝案那一面的画：一扇取六分之一
+    leaf.updateMatrix();
+    const w = lw - inset * 2 - 0.12;
+    const p = new THREE.PlaneGeometry(w, y1 - y0 - 0.12).rotateY(-Math.PI / 2).translate(-0.067, (y0 + y1) / 2, 0).applyMatrix4(leaf.matrix);
+    const uv = p.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setX(k, (i + inset / lw + uv.getX(k) * (w / lw)) / n);
+    leaves.push(p);
   }
   root.add(shadowed(g, true, true));
+  const ink = forge(2048, 1536, SHANSHUI);
+  forgeDone();
+  if (ink) {
+    const map = canvasTex(ink);
+    map.anisotropy = 8;
+    const paint = new THREE.Mesh(mergeGeometries(leaves)!, new THREE.MeshStandardMaterial({ map, color: 0xe8b768, metalness: 0.25, roughness: 0.55, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    root.add(paint);
+  }
 }
 
 /** 围屏一扇里的错金细边和扇间立梃。along：屏沿哪个方向伸；face：朝案那一面在 +1 还是 −1 */

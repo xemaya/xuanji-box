@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { paramAlong } from '../../engine/interact';
-import { clamp, ease, tween, wait } from '../../engine/tween';
+import { clamp, ease, jolt, tween, wait } from '../../engine/tween';
 import { box, hitMat, lathe, shadowed } from '../mats';
 import type { L3Env } from './env3';
 import { BAR_NAME, BAR_TOP, barRange, clashes, CROSSES, cutAt, GATE_BAR, gateOpen, jams, L3_FLAG, L3_SAVE, POT_START, readBars, slideBar, type Bars, type Cross } from './logic';
@@ -49,7 +49,7 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
     m.onBeforeCompile = mats.bronze.onBeforeCompile;
     m.customProgramCacheKey = mats.bronze.customProgramCacheKey;
     // 横杆偏黄、竖杆偏深：穿在一起也分得清哪一段是哪根
-    if (i < 2) m.color.multiplyScalar(1.25);
+    if (i < 2) m.color.multiplyScalar(1.02);
     else if (i === 2) m.color.set(new THREE.Color(1.15, 0.74, 0.5));
     return m;
   });
@@ -159,6 +159,8 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
   /** 画面上每根杆停在哪（档，可带小数）；bump 是撞上去弹回来的一点点 */
   const shown = b.map(Number);
   const bump = [0, 0, 0, 0];
+  /** 松了手自己走的那一程：竖杆往下是落下去的，磕一下；别的推过去、微微晃一下停住 */
+  const run: ({ from: number; to: number; t: number } | null)[] = [null, null, null, null];
   let held: { i: number; q: number } | null = null;
   const place = () => {
     bars.forEach((g, i) => {
@@ -283,10 +285,24 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
   stage.onUpdate((dt) => {
     let moving = false;
     for (let i = 0; i < 4; i++) {
-      const to = held?.i === i ? held.q : b[i];
-      const d = to - shown[i];
+      const mine = held?.i === i;
+      const d = (mine ? held!.q : b[i]) - shown[i];
       if (d || bump[i]) moving = true;
-      shown[i] = Math.abs(d) < 1e-3 ? to : shown[i] + d * (1 - Math.exp(-dt * (held?.i === i ? 30 : 16)));
+      if (mine) {
+        run[i] = null;
+        shown[i] = Math.abs(d) < 1e-3 ? held!.q : shown[i] + d * (1 - Math.exp(-dt * 30));
+      } else if (d || run[i]) {
+        let r = run[i];
+        if (!r || r.to !== b[i]) r = run[i] = { from: shown[i], to: b[i], t: 0 };
+        const fall = !across(i) && r.to < r.from;
+        r.t = Math.min(1, r.t + dt / (fall ? 0.26 : 0.46));
+        shown[i] = r.from + (r.to - r.from) * (fall ? ease.thud : ease.settle)(r.t);
+        moving = true;
+        if (r.t >= 1) {
+          shown[i] = r.to;
+          run[i] = null;
+        }
+      }
       bump[i] = Math.abs(bump[i]) < 2e-3 ? 0 : bump[i] * Math.exp(-dt * 11);
     }
     if (moving) place();
@@ -310,15 +326,16 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
     /** 天池的水放下来，注满月壶 */
     pour: async () => {
       sfx.latch();
+      jolt(rig, 0.012, 0.24);
       sfx.rumble(3);
       for (let i = 0; i < 6; i++) sfx.pluck(620 + ((i * 173) % 300), 0.08, 0.3 + i * 0.45);
-      xy.setStream(1);
+      await xy.pour(true);
       await tween(3.2, (k) => {
         xy.setTank(1 - 0.94 * k);
         xy.setPots(POT_START.map((v) => v * k));
       }, ease.inOut);
       xy.setTank(0);
-      await tween(0.5, (k) => xy.setStream(1 - k));
+      await xy.pour(false);
     },
   };
 }

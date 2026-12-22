@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { box, canvasTex, FONT_SEAL, hitMat, type Mats } from '../mats';
+import { buildFrame } from './frame6';
 import { STAR, tubeAng, type Src } from './logic';
 import { envScale, l6Image, toneLacquer, useL6Tex } from './tex6';
 
@@ -1040,33 +1041,6 @@ function lacquerStripCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** 簨端的卷首：梁头往外伸出一截，往上翘、末端往里卷一圈。侧影在 XY 里画，往 Z 挤出（厚同梁） */
-function beamEndGeometry(): THREE.BufferGeometry {
-  const s = new THREE.Shape();
-  // 原点在梁下沿、梁端里面一点；往 +X 伸出
-  s.moveTo(0, 0);
-  s.lineTo(0.5, 0);
-  s.bezierCurveTo(0.9, 0.0, 1.15, 0.15, 1.2, 0.55);
-  s.bezierCurveTo(1.24, 0.9, 1.05, 1.18, 0.78, 1.16);
-  s.bezierCurveTo(0.55, 1.14, 0.48, 0.9, 0.62, 0.78);
-  s.bezierCurveTo(0.72, 0.7, 0.86, 0.78, 0.82, 0.9);
-  s.bezierCurveTo(0.95, 0.82, 0.92, 0.6, 0.78, 0.62);
-  s.bezierCurveTo(0.6, 0.62, 0.45, 0.62, 0.0, 0.62);
-  s.lineTo(0, 0);
-  const g = new THREE.ExtrudeGeometry(s, { depth: 0.56, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2, curveSegments: 24 });
-  g.translate(0, 0, -0.28);
-  // 卷首的轮廓收口处挤出来二十几个零面积的三角形，法线是零向量，着色器里一归一化就是 NaN，
-  // 被泛光抹成半屏黑块（第八关冷玩看到「闪过一整块纯黑」，第六、七关钟架入画时一样会出）。零法线补成朝外的 +Z
-  const N = g.attributes.normal;
-  for (let i = 0; i < N.count; i++) {
-    const x = N.getX(i);
-    const y = N.getY(i);
-    const z = N.getZ(i);
-    if (!(x * x + y * y + z * z > 1e-12)) N.setXYZ(i, 0, 0, 1);
-  }
-  return g;
-}
-
 /** 隶书：磬上、牍上的字。报隶是正经的汉隶，没有就退到隶变、楷 */
 export const FONT_LI = `"Baoli SC",${FONT_SEAL}`;
 
@@ -1618,69 +1592,7 @@ export function buildRack(ctx: Ctx): Rack {
   const beam = box(BEAM_LEN, 0.62, 0.62, lac, 0.06);
   beam.position.set(0, BEAM_Y, 0);
   root.add(beam);
-  // 两端：上翘的卷首（簨端的龙首，侧影是一道往上、往外卷的弧），金线描边、一只金眼
-  const endGeo = beamEndGeometry();
-  // 卷首的清漆层原来反环境光，远看是一截灰的素管（G5 美术第二轮）
-  const endLac = new THREE.MeshPhysicalMaterial({ color: 0x1c0d09, roughness: 0.45, clearcoat: 0.25, clearcoatRoughness: 0.45, envMapIntensity: 0.3, side: THREE.DoubleSide });
-  for (const sx of [-1, 1]) {
-    const end = new THREE.Mesh(endGeo, endLac);
-    end.castShadow = true;
-    end.position.set(sx * (BEAM_LEN / 2 - 0.05), BEAM_Y - 0.31, 0);
-    end.scale.x = sx;
-    root.add(end);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), mats.gold);
-    for (const z of [-0.31, 0.31]) {
-      const e = eye.clone();
-      e.position.set(sx * (BEAM_LEN / 2 + 0.78), BEAM_Y + 0.78, z);
-      root.add(e);
-    }
-  }
-  // 两根虡：漆木立柱，上下铜箍；脚下一只铜座（鼓形，上有一圈蟠螭纹带的凸棱、一个承柱的方銎）
-  const baseMat = body.clone();
-  baseMat.color = new THREE.Color(0.95, 0.78, 0.55);
-  for (const sx of [-1, 1]) {
-    const x = sx * (BEAM_LEN / 2 - 0.9);
-    const post = box(0.46, BEAM_Y - 1.2, 0.46, endLac, 0.05);
-    post.position.set(x, (BEAM_Y - 1.2) / 2 + 1.2, 0);
-    root.add(post);
-    for (const y of [1.45, BEAM_Y - 0.62]) {
-      const band = box(0.56, 0.2, 0.56, baseMat, 0.03);
-      band.position.set(x, y, 0);
-      root.add(band);
-    }
-    const base = new THREE.Mesh(
-      new THREE.LatheGeometry(
-        (
-          [
-            [0.0, 0.0],
-            [1.15, 0.0],
-            [1.2, 0.08],
-            [1.12, 0.18],
-            [1.18, 0.3],
-            [1.05, 0.55],
-            [0.8, 0.86],
-            [0.62, 0.98],
-            [0.5, 1.02],
-            [0.42, 1.2],
-            [0.0, 1.2],
-          ] as [number, number][]
-        ).map(([r, y]) => new THREE.Vector2(r, y)),
-        40,
-      ),
-      baseMat,
-    );
-    base.castShadow = base.receiveShadow = true;
-    base.position.set(x, 0, 0);
-    root.add(base);
-    // 座上一圈乳钉
-    const nub = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 6), baseMat);
-    for (let k = 0; k < 12; k++) {
-      const t = (k / 12) * Math.PI * 2;
-      const n = nub.clone();
-      n.position.set(x + Math.cos(t) * 1.0, 0.62, Math.sin(t) * 1.0);
-      root.add(n);
-    }
-  }
+  root.add(buildFrame(mats, BEAM_LEN, BEAM_Y));
 
   // 钩：铜钩从梁上垂下，勾着钟的斡
   const hookGeo = new THREE.TorusGeometry(0.16, 0.035, 8, 20, Math.PI * 1.4);

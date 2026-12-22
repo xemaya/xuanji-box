@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ease, tween, wait } from '../../engine/tween';
+import { ease, HAUL_HIT, jolt, tween, wait } from '../../engine/tween';
 import { box, hitMat, shadowed } from '../mats';
 import type { L3Env } from './env3';
 import { L3_FLAG, L3_SAVE, readSync, releaseOne, SYNC_K, SYNC_S, syncSolved, toggleLadder, wheelScene, type Sync } from './logic';
@@ -7,6 +7,20 @@ import { H1, JI, PL, TX, WR, WX, WY, WZ } from './xiaoyang';
 
 const STEP_K = (Math.PI * 2) / SYNC_K;
 const STEP_S = (Math.PI * 2) / SYNC_S;
+
+/** 一格走到七成就到头：前头水斗往下沉，越沉越快；到头被天关卡住，往回弹一下才停 */
+const CATCH = 0.7;
+const notch = (kick: number) => (t: number) => {
+  if (t < CATCH) return (t / CATCH) ** 1.7;
+  const u = (t - CATCH) / (1 - CATCH);
+  return 1 - kick * Math.sin(u * Math.PI * 2) * (1 - u);
+};
+/** 天衡跟着点头：天关先抬起来放过一斗，轮子到头那一下又落回去挡住 */
+const nod = (t: number) => {
+  if (t < CATCH) return Math.sin(Math.min(1, t / 0.24) * Math.PI * 0.5);
+  const u = (t - CATCH) / (1 - CATCH);
+  return u < 0.4 ? 1 - (u / 0.4) ** 2 : -0.16 * Math.sin(((u - 0.4) / 0.6) * Math.PI);
+};
 
 /**
  * 三、对时：红的对着针。大水轮上一只红斗，门里的画轮上一幅红框的画，各对一根金针。
@@ -140,6 +154,7 @@ export function setupSync(env: L3Env, aligned: () => void) {
   const drawWheels = () => {
     xy.wheel.rotation.z = Math.PI / 2 + shown.k * STEP_K;
     xy.jiLun.rotation.z = shown.c * STEP_S;
+    xy.bucket(has(L3_FLAG.pots), shown.k - Math.round(shown.k));
   };
   setHung(s[2]);
   drawWheels();
@@ -193,17 +208,24 @@ export function setupSync(env: L3Env, aligned: () => void) {
     const dc = s[2];
     s = next;
     save();
-    sfx.clunk(n > 8 ? 0.35 : 0.6);
     // 起头一格慢一点，走上八格就快起来：绕一整圈也只要几秒
+    const dur = n > 8 ? 0.17 : 0.32;
+    const go = notch(n > 8 ? 0.05 : 0.1);
+    // 响和那一顿都落在卡住的一刻
+    void wait(dur * CATCH).then(() => {
+      sfx.clunk(n > 8 ? 0.35 : 0.6);
+      if (!n) jolt(rig, 0.008, 0.16);
+    });
     await tween(
-      n > 8 ? 0.17 : 0.32,
-      (k) => {
+      dur,
+      (t) => {
+        const k = go(t);
         shown.k = k0 - k;
         shown.c = c0 + dc * k;
-        th.rotation.z = 0.03 * Math.sin(k * Math.PI);
+        th.rotation.z = 0.034 * nod(t);
         drawWheels();
       },
-      n ? (k) => k : ease.out,
+      ease.linear,
     );
     th.rotation.z = 0;
     shown.k = s[0];
@@ -293,7 +315,7 @@ export function setupSync(env: L3Env, aligned: () => void) {
       s = toggleLadder(s);
       save();
       sfx.latch();
-      await tween(0.32, (k) => setHung(s[2] ? k : 1 - k), ease.inOut);
+      await tween(0.45, (k) => setHung(s[2] ? k : 1 - k), s[2] ? ease.settle : ease.thud);
       hud.say(s[2] ? '链子挂上了，两只轮子连在一起。' : '链子摘开了，两只轮子各走各的。', 2.6);
       busy.on = false;
       await check();
@@ -317,16 +339,20 @@ export function setupSync(env: L3Env, aligned: () => void) {
     stepRun: async () => {
       const k0 = shown.k;
       const c0 = shown.c;
-      sfx.clunk(0.8);
+      void wait(0.9 * HAUL_HIT).then(() => {
+        sfx.clunk(0.8);
+        jolt(rig, 0.01, 0.2);
+      });
       await tween(
         0.9,
-        (k) => {
+        (t) => {
+          const k = ease.haul(t);
           shown.k = k0 - k;
           shown.c = c0 + k;
-          th.rotation.z = 0.04 * Math.sin(k * Math.PI);
+          th.rotation.z = 0.034 * nod((t / HAUL_HIT) * CATCH);
           drawWheels();
         },
-        ease.inOut,
+        ease.linear,
       );
       th.rotation.z = 0;
     },

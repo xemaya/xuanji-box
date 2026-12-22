@@ -3,6 +3,7 @@ import { buildComparison } from './compare8';
 import { mapHints, PLATE8, armOf } from './logic';
 import { passage, closing } from '../passage';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ease, lerp, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
 import { buildLens, ITEMS } from '../items';
@@ -292,6 +293,8 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     cur.head = 0;
     fig.look.rotation.set(0, 0, 0);
     fig.arms.L.swing.rotation.x = 0;
+    // 这一关左手一直摊着等镜子（第七关手里那支籥收起来了）
+    fig.arms.L.cradle(true);
     rk = ziPauses(s) && s[1] ? 1 : 0;
     applyR();
     show();
@@ -1284,7 +1287,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     // 补光从烛那边、略靠镜头一侧打向匣子的东南角
     warm.position.set(CANDLE.x + 0.4, 2.6, CANDLE.z + 1.0);
   };
-  dressScreen(root);
+  const lacquer = dressScreen(root, ctx.mats);
   let readyK = 0;
   stage.onUpdate((dt) => {
     if (!started()) return;
@@ -1338,14 +1341,12 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
         [2.6 + n, 0.3],
         [4.5 + n, 0.11],
       ];
-      for (const [a, len] of drips) {
-        const d = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, len, 3, 6), wax);
-        d.position.set(Math.cos(a) * 0.101, 0.4 - len / 2 - 0.012, Math.sin(a) * 0.101);
-        const lip = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), wax);
-        lip.position.set(Math.cos(a) * 0.088, 0.398, Math.sin(a) * 0.088);
-        lip.scale.y = 0.55;
-        w.add(d, lip);
-      }
+      // 三道蜡泪并成一件，十来支蜡省下六七十次绘制
+      const runs = drips.flatMap(([a, len]) => [
+        new THREE.CapsuleGeometry(0.016, len, 3, 6).translate(Math.cos(a) * 0.101, 0.4 - len / 2 - 0.012, Math.sin(a) * 0.101),
+        new THREE.SphereGeometry(0.028, 8, 6).scale(1, 0.55, 1).translate(Math.cos(a) * 0.088, 0.398, Math.sin(a) * 0.088),
+      ]);
+      w.add(new THREE.Mesh(mergeGeometries(runs)!, wax));
     });
   };
   stage.onUpdate(() => {
@@ -1405,7 +1406,11 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     farWarm.visible = started();
     farWarm.intensity = 30 * (1 - 0.7 * k);
     screenMoon.visible = started();
-    screenMoon.intensity = 170;
+    screenMoon.intensity = 60;
+    moon.dust.warm(k);
+    // 寅时月从西窗斜进来，正照着漆屏：金线从下往上亮一遍
+    const w = moon.lastWake(5);
+    lacquer.light({ warm: k, awake: moon.dust.level(3), wave: w < 0 ? 0 : Math.min(1, w / 0.2) * Math.exp(-Math.max(0, w - 1.2) * 1.2), front: Math.min(1.2, w / 1.6) });
     (halo.material as THREE.SpriteMaterial).opacity = 0.3 * k;
     const f = halo.parent as THREE.Sprite | null;
     if (f) halo.scale.set(1.5 / Math.max(0.01, f.scale.x), 1.5 / Math.max(0.01, f.scale.y), 1);
@@ -1556,6 +1561,8 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     moon.room8.visible = true;
     makeCandle();
     dressCandles();
+    moon.dust.cover(stage.scene);
+    if (get<number>(L8_SAVE.nights, 0) > 0 || has(L8_FLAG.zhao) || has(PLATE8.pending)) moon.dust.awake();
     // 冷玩 2026-12-12 #7：字幕说「案头那支烛还没点」，匣子近景里看得见两支没点的烛（本关这支，和书斋原有、站在匣后的那支），
     // 只有本关这支点得着，点另一支没有任何回应。书案上的烛都认：点哪支都是点灯（烛光本来就是一起亮的，room.mood.candle）
     if (!deskCandles) {

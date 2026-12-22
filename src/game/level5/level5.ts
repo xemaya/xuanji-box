@@ -3,7 +3,7 @@ import { FOCUS_KEY, FOCUS_LOCK, focusHints, focused, readFocus } from './logic';
 import { passage, closing, nextChapter } from '../passage';
 import * as THREE from 'three';
 import type { DragCtx } from '../../engine/interact';
-import { ease, tween, wait } from '../../engine/tween';
+import { ease, HAUL_HIT, jolt, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
 import { L6_FLAG } from '../level6/logic';
 import type { Room } from '../room';
@@ -337,12 +337,13 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     state.set(L5_FLAG.men);
     sc = sceneFromFlags(has, get);
     sfx.latch();
-    await tween(1.8, (k) => st.setDoors(k), ease.inOut);
+    void wait(1.9 * HAUL_HIT).then(() => jolt(rig, 0.012));
+    await tween(1.9, (k) => st.setDoors(k), ease.haul);
     layout();
     refresh(false);
     await wait(0.4);
     sfx.slide(0.7);
-    await tween(0.9, (k) => st.setDrawer(k), ease.out);
+    await tween(1.0, (k) => st.setDrawer(k), ease.haul);
     st.drawerMirror.visible = true;
     // 推近到照壁：门后的玉璧、抽屉里的镜子（拿到线索这一拍）
     await rig.go('bi5', 1.6);
@@ -388,9 +389,10 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     sfx.stone(1.3);
     glow.日.to = glow.月.to = 0;
     void tween(1.2, (k) => st.dim(k), ease.inOut);
-    await tween(1.5, (k) => st.jadeTurn(k), ease.inOut);
+    await tween(1.6, (k) => st.jadeTurn(k), ease.stiff);
+    jolt(rig, 0.01);
     sfx.paper();
-    await tween(0.9, (k) => st.noteOut(k), ease.out);
+    await tween(0.9, (k) => st.noteOut(k), ease.settle);
     hud.say('玉璧转了半格，中间的孔里退出来一小卷纸。', 6);
     input.locked = false;
     busy = false;
@@ -954,6 +956,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
         map: src.map ?? null,
         transparent: true,
         opacity: m.opacity * 0.22,
+        forceSinglePass: true, // 双面半透明默认画两遍，每帧改材质版本号，阴影就每帧重画
         depthWrite: false,
         side: m.side,
       });

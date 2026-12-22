@@ -3,6 +3,7 @@ import { passage, closing, nextChapter } from '../passage';
 import * as THREE from 'three';
 import { twistTracker } from '../../engine/interact';
 import { clamp, ease, tween, wait } from '../../engine/tween';
+import { Stream } from '../../engine/water';
 import { makePickup } from '../box';
 import type { Ctx } from '../ctx';
 import { beamMat } from '../finaleFx';
@@ -154,9 +155,8 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   const pourG = new THREE.Group();
   const pourer = buildEwer(mats);
   pourG.add(pourer);
-  const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.01, 1, 8), new THREE.MeshBasicMaterial({ color: 0xbfe9f2, transparent: true, opacity: 0.6, depthWrite: false }));
-  stream.geometry.translate(0, -0.5, 0);
-  pourG.add(stream);
+  const stream = new Stream(0.02);
+  pourG.add(stream.group);
   pourG.visible = false;
   arm.base.add(pourG);
 
@@ -194,7 +194,8 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
   const ghost = (m: THREE.Material) => {
     const copy = m.clone();
     copy.transparent = true;
-    copy.opacity *= .035;
+    // 新铸的环身棱多、反光也多，再淡一档
+    copy.opacity *= m.vertexColors ? .014 : .035;
     copy.depthWrite = false;
     return copy;
   };
@@ -341,26 +342,38 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
     // 壶嘴（模型的 +X）朝中柱
     pourG.rotation.y = Math.atan2(dz, -dx);
     pourer.rotation.z = 0;
-    stream.visible = false;
+    stream.head = stream.tail = 0;
+    stream.tick(0);
     pourG.visible = true;
     const TILT = 0.95;
     const tip = new THREE.Vector3();
     const place = (k: number) => {
       pourer.rotation.z = -TILT * k;
       tip.copy(EWER_TIP).applyAxisAngle(new THREE.Vector3(0, 0, 1), -TILT * k);
-      stream.position.copy(tip);
     };
     await tween(0.35, (k) => pourG.scale.setScalar(0.4 + 0.6 * k), ease.out);
     await tween(0.6, place, ease.inOutSine);
-    stream.visible = true;
-    // 水柱从壶嘴落到槽里
+    // 水从壶嘴带着一点往前的劲儿出来，弯一下，直落进槽里；头先到，槽里的水才开始涨
     const drop = pourG.position.y + tip.y - 0.37;
+    stream.path([tip.clone(), tip.clone().add(new THREE.Vector3(0.05, -0.02, 0)), tip.clone().add(new THREE.Vector3(0.1, -0.16, 0)), tip.clone().add(new THREE.Vector3(0.12, -drop, 0))]);
+    let now = 0;
+    const run = (sec: number, fn: (k: number) => void, e?: (k: number) => number) => {
+      const from = now;
+      return tween(sec, (k) => {
+        now = from + k * sec;
+        stream.tick(now);
+        fn(e ? e(k) : k);
+      });
+    };
     for (let i = 0; i < 6; i++) sfx.pluck(900 + ((i * 173) % 500), 0.12, i * 0.28);
-    void tween(0.25, (k) => (stream.scale.y = Math.max(0.01, drop * k)));
-    await tween(2.2, (k) => (wet = k), ease.inOutSine);
-    await tween(0.2, (k) => (stream.scale.x = stream.scale.z = 1 - k));
-    stream.visible = false;
-    stream.scale.set(1, 1, 1);
+    await run(0.22, (k) => (stream.head = k * k));
+    stream.head = 1;
+    arm.ripple.still(2.4);
+    await run(2.0, (k) => (wet = k), ease.inOutSine);
+    await run(0.2, (k) => (stream.tail = k * k));
+    stream.tail = 1;
+    stream.tick(now);
+    void tween(3, (k) => arm.ripple.still(2.4 - 2.1 * k), ease.out);
     await tween(0.45, (k) => place(1 - k), ease.inOutSine);
     await tween(0.3, (k) => pourG.scale.setScalar(1 - 0.6 * k), ease.in);
     pourG.visible = false;
@@ -1070,10 +1083,11 @@ export function buildLevel2(ctx: Ctx, room: Room): void {
       lt.position.y = tileRest(lifted, _a).y + 0.09 + Math.sin(t * 3) * 0.008;
     }
 
-    // 钮顶的转向弧：凑近底座、还没校平的时候才显；手里拧着的那一枚最亮
-    const hintOn = rig.current.id === 'armilBase' && active() && !state.has('l2_level');
+    // 钮顶的转向弧：水倒完、还没人拧过，才一明一暗地招呼一下；拧过一次就只留手里那一枚的，别的淡淡一圈
+    const hintOn = rig.current.id === 'armilBase' && active() && !state.has('l2_level') && ((state.has('l2_water') && !pourG.visible) || grabbed >= 0 || adjusting >= 0);
+    const fresh = SCREW_START.every((v, i) => h[i] === v);
     twistMats.forEach((m, i) => {
-      const to = !hintOn ? 0 : (grabbed >= 0 ? grabbed : adjusting) === i ? 1 : grabbed >= 0 || adjusting >= 0 ? 0.1 : 0.34 + 0.14 * Math.sin(t * 2.4);
+      const to = !hintOn ? 0 : (grabbed >= 0 ? grabbed : adjusting) === i ? 1 : grabbed >= 0 || adjusting >= 0 ? 0.08 : fresh ? 0.3 + 0.14 * Math.sin(t * 2.4) : 0.1;
       m.opacity += (to - m.opacity) * Math.min(1, dt * 8);
     });
 

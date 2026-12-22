@@ -178,7 +178,7 @@ export function setupFinale(
     await tween(0.7, (k) => {
       parts.pin.position.y = 0.02 + 0.5 * k;
       parts.pin.rotation.z = 0.6 * k;
-    }, ease.out);
+    }, ease.stiff);
     parts.pin.visible = false;
     await rig.go('esc', 1.4);
     await wait(0.8);

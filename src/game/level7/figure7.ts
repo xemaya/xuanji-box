@@ -5,6 +5,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Mats } from '../mats';
 import { ITEMS7 } from './items7';
 import { L7_ITEM, ORGANS, type Organ } from './logic';
+import { type Arm, buildArm, weld } from './limbs7';
+import { clamp01, curveOn, easeSine, fuseTrim, GB, lerp, PI, ringOn, shadowed, Shell, ss, type SurfFn, type SurfPt, tube, V } from './shell7';
 import { envScale, l7Image, useL7Tex } from './tex7';
 
 /**
@@ -17,272 +19,6 @@ import { envScale, l7Image, useL7Tex } from './tex7';
  *
  * 坐标：铜人自己的局部空间，转座底面 y = 0、座面 y = 0.6，面朝 +Z，它自己的左手在 +X。
  */
-
-const PI = Math.PI;
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
-const ss = (a: number, b: number, x: number) => {
-  const t = clamp01((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-};
-const easeSine = (t: number) => 0.5 - 0.5 * Math.cos(PI * clamp01(t));
-const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-
-function shadowed<T extends THREE.Object3D>(o: T): T {
-  o.traverse((m) => {
-    if ((m as THREE.Mesh).isMesh) {
-      m.castShadow = true;
-      m.receiveShadow = true;
-    }
-  });
-  return o;
-}
-
-// =====================================================================
-//  几何拼装（样机原样）
-// =====================================================================
-
-/** 自己写法线、顶点色、分组的几何拼装器 */
-class GB {
-  p: number[] = [];
-  n: number[] = [];
-  uv: number[] = [];
-  c: number[] = [];
-  idx: number[] = [];
-  private groups: { start: number; count: number; mat: number }[] = [];
-  private gStart = 0;
-  private gMat = 0;
-  vert(p: THREE.Vector3, n: THREE.Vector3, u: number, v: number, col = 1): number {
-    this.p.push(p.x, p.y, p.z);
-    this.n.push(n.x, n.y, n.z);
-    this.uv.push(u, v);
-    this.c.push(col, col, col);
-    return this.p.length / 3 - 1;
-  }
-  private P(i: number) {
-    return V(this.p[i * 3], this.p[i * 3 + 1], this.p[i * 3 + 2]);
-  }
-  private N(i: number) {
-    return V(this.n[i * 3], this.n[i * 3 + 1], this.n[i * 3 + 2]);
-  }
-  /** 四边形；按顶点法线自动定绕向 */
-  quad(a: number, b: number, c: number, d: number): void {
-    const pa = this.P(a);
-    const fn = this.P(b).sub(pa).cross(this.P(c).sub(pa));
-    if (fn.lengthSq() < 1e-14) fn.copy(this.P(c).sub(pa).cross(this.P(d).sub(pa)));
-    const want = this.N(a).add(this.N(b)).add(this.N(c)).add(this.N(d));
-    if (fn.dot(want) >= 0) this.idx.push(a, b, c, a, c, d);
-    else this.idx.push(a, c, b, a, d, c);
-  }
-  group(mat: number): void {
-    const end = this.idx.length;
-    if (end > this.gStart) this.groups.push({ start: this.gStart, count: end - this.gStart, mat: this.gMat });
-    this.gStart = end;
-    this.gMat = mat;
-  }
-  build(): THREE.BufferGeometry {
-    this.group(0);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    g.setIndex(this.idx);
-    for (const gr of this.groups) g.addGroup(gr.start, gr.count, gr.mat);
-    return g;
-  }
-}
-
-interface SurfPt {
-  p: THREE.Vector3;
-  n: THREE.Vector3;
-}
-type SurfFn = (a: number, b: number, off?: number) => SurfPt;
-
-interface ShellSpec {
-  /** 截面 [半径, 高]，自下而上 */
-  prof: [number, number][];
-  phi0?: number;
-  phi1?: number;
-  t?: number;
-  sx?: number;
-  sz?: number;
-  rows?: number;
-  seg?: number;
-  wear?: number;
-  uvP?: number;
-  band?: number;
-}
-
-/** 回转甲片：截面绕 Y 轴转一段角度（phi=0 朝 +Z，phi 增大转向 +X），再按椭圆压扁，有厚度、有包边 */
-class Shell {
-  phi0: number;
-  phi1: number;
-  t: number;
-  sx: number;
-  sz: number;
-  full: boolean;
-  dense: THREE.Vector2[];
-  constructor(public s: ShellSpec) {
-    this.phi0 = s.phi0 ?? 0;
-    this.phi1 = s.phi1 ?? PI * 2;
-    this.full = this.phi1 - this.phi0 >= PI * 2 - 1e-4;
-    this.t = s.t ?? 0.03;
-    this.sx = s.sx ?? 1;
-    this.sz = s.sz ?? 1;
-    const curve = new THREE.SplineCurve(s.prof.map(([r, y]) => new THREE.Vector2(r, y)));
-    this.dense = curve.getSpacedPoints(240);
-  }
-  private curvePts(n: number): THREE.Vector2[] {
-    const curve = new THREE.SplineCurve(this.s.prof.map(([r, y]) => new THREE.Vector2(r, y)));
-    return curve.getSpacedPoints(n - 1);
-  }
-  private prof(y: number): [number, THREE.Vector2] {
-    const d = this.dense;
-    let i = 0;
-    for (; i < d.length - 2; i++) if ((d[i].y - y) * (d[i + 1].y - y) <= 0) break;
-    const a = d[i];
-    const b = d[i + 1];
-    const k = Math.abs(b.y - a.y) < 1e-9 ? 0 : (y - a.y) / (b.y - a.y);
-    const tan = b.clone().sub(a).normalize();
-    return [lerp(a.x, b.x, clamp01(k)), tan];
-  }
-  private normal(tan: THREE.Vector2, phi: number): THREE.Vector3 {
-    const nr = tan.y;
-    const ny = -tan.x;
-    return V((nr * Math.sin(phi)) / this.sx, ny, (nr * Math.cos(phi)) / this.sz).normalize();
-  }
-  at: SurfFn = (y, phi, off = 0) => {
-    const [r, tan] = this.prof(y);
-    const n = this.normal(tan, phi);
-    const p = V(r * this.sx * Math.sin(phi), y, r * this.sz * Math.cos(phi)).addScaledVector(n, off);
-    return { p, n };
-  };
-  geo(): THREE.BufferGeometry {
-    const R = this.s.rows ?? 40;
-    const S = this.s.seg ?? 64;
-    const pts = this.curvePts(R);
-    const P = this.s.uvP ?? 1.6;
-    const wear = this.s.wear ?? 0.35;
-    const t = this.t;
-    const gb = new GB();
-    const arc: number[] = [0];
-    for (let i = 1; i < R; i++) arc.push(arc[i - 1] + pts[i].distanceTo(pts[i - 1]));
-    const total = arc[R - 1];
-    const tans = pts.map((p, i) => {
-      const a = pts[Math.max(0, i - 1)];
-      const b = pts[Math.min(R - 1, i + 1)];
-      return b.clone().sub(a).normalize();
-    });
-    const rMax = Math.max(...pts.map((p) => p.x));
-    const phis: number[] = [];
-    for (let j = 0; j <= S; j++) phis.push(lerp(this.phi0, this.phi1, j / S));
-    const edgeCol = (i: number, j: number) => {
-      let d = Math.min(arc[i], total - arc[i]);
-      if (!this.full) d = Math.min(d, Math.min(phis[j] - this.phi0, this.phi1 - phis[j]) * pts[i].x);
-      return 1 + wear * Math.exp(-d / 0.035);
-    };
-    const pos = (i: number, j: number, inner: boolean) => {
-      const pr = pts[i];
-      const tan = tans[i];
-      const r = inner ? pr.x - t * tan.y : pr.x;
-      const y = inner ? pr.y + t * tan.x : pr.y;
-      return V(r * this.sx * Math.sin(phis[j]), y, r * this.sz * Math.cos(phis[j]));
-    };
-    const outer: number[][] = [];
-    const inner: number[][] = [];
-    gb.group(0);
-    for (let i = 0; i < R; i++) {
-      outer.push([]);
-      for (let j = 0; j <= S; j++) {
-        const n = this.normal(tans[i], phis[j]);
-        const u = this.s.band ? (j / S) * this.s.band : (phis[j] * rMax * (this.sx + this.sz)) / 2 / P;
-        const v = this.s.band ? arc[i] / total : arc[i] / P;
-        outer[i].push(gb.vert(pos(i, j, false), n, u, v, edgeCol(i, j)));
-      }
-    }
-    for (let i = 0; i < R - 1; i++) for (let j = 0; j < S; j++) gb.quad(outer[i][j], outer[i][j + 1], outer[i + 1][j + 1], outer[i + 1][j]);
-    gb.group(1);
-    for (let i = 0; i < R; i++) {
-      inner.push([]);
-      for (let j = 0; j <= S; j++) {
-        const n = this.normal(tans[i], phis[j]).negate();
-        inner[i].push(gb.vert(pos(i, j, true), n, (phis[j] * rMax) / P, arc[i] / P, 0.7));
-      }
-    }
-    for (let i = 0; i < R - 1; i++) for (let j = 0; j < S; j++) gb.quad(inner[i][j], inner[i][j + 1], inner[i + 1][j + 1], inner[i + 1][j]);
-    gb.group(0);
-    const rim = 1 + wear * 1.1;
-    for (const [i, sgn] of [
-      [0, -1],
-      [R - 1, 1],
-    ] as const) {
-      const a: number[] = [];
-      const b: number[] = [];
-      for (let j = 0; j <= S; j++) {
-        const tn = tans[i];
-        const n = V(tn.x * Math.sin(phis[j]), tn.y, tn.x * Math.cos(phis[j])).multiplyScalar(sgn).normalize();
-        a.push(gb.vert(pos(i, j, false), n, j / S, 0, rim));
-        b.push(gb.vert(pos(i, j, true), n, j / S, 0.02, rim));
-      }
-      for (let j = 0; j < S; j++) gb.quad(a[j], a[j + 1], b[j + 1], b[j]);
-    }
-    if (!this.full) {
-      for (const [j, sgn] of [
-        [0, -1],
-        [S, 1],
-      ] as const) {
-        const a: number[] = [];
-        const b: number[] = [];
-        const ph = phis[j];
-        const n = V(Math.cos(ph) * this.sx, 0, -Math.sin(ph) * this.sz)
-          .multiplyScalar(sgn)
-          .normalize();
-        for (let i = 0; i < R; i++) {
-          a.push(gb.vert(pos(i, j, false), n, arc[i] / P, 0, rim));
-          b.push(gb.vert(pos(i, j, true), n, arc[i] / P, 0.02, rim));
-        }
-        for (let i = 0; i < R - 1; i++) gb.quad(a[i], a[i + 1], b[i + 1], b[i]);
-      }
-    }
-    return gb.build();
-  }
-}
-
-function curveOn(fn: SurfFn, knots: [number, number][], off: number): THREE.CatmullRomCurve3 {
-  return new THREE.CatmullRomCurve3(
-    knots.map(([a, b]) => fn(a, b, off).p),
-    false,
-    'centripetal',
-  );
-}
-function tube(curve: THREE.Curve<THREE.Vector3>, r: number, mat: THREE.Material, closed = false): THREE.Mesh {
-  const steps = curve instanceof THREE.LineCurve3 ? 1 : Math.max(8, Math.ceil(curve.getLength() / 0.015));
-  return shadowed(new THREE.Mesh(new THREE.TubeGeometry(curve, steps, r, 6, closed), mat));
-}
-
-/** 铆钉和嵌线只随所在甲片运动。装配时按材质并成一件，铰链和拨舌各自保留。 */
-function fuseTrim(group: THREE.Group, material: THREE.Material) {
-  const pieces = group.children.filter((o): o is THREE.Mesh =>
-    o instanceof THREE.Mesh && o.material === material && !o.children.length && !!o.geometry.index);
-  if (pieces.length < 2) return;
-  const geometry = mergeGeometries(pieces.map(m => {
-    m.updateMatrix();
-    return m.geometry.clone().applyMatrix4(m.matrix);
-  }));
-  if (!geometry) return;
-  group.remove(...pieces);
-  const trim = new THREE.Mesh(geometry, material);
-  trim.userData.preciseBox = true;
-  group.add(trim);
-}
-
-/** 一圈（或一段）沿甲片走的线 */
-function ringOn(sh: Shell, y: number, p0: number, p1: number, off: number, r: number, mat: THREE.Material, n = 48): THREE.Mesh {
-  const pts: [number, number][] = [];
-  for (let k = 0; k <= n; k++) pts.push([y, lerp(p0, p1, k / n)]);
-  return tube(curveOn(sh.at, pts, off), r, mat);
-}
 
 // =====================================================================
 //  材质
@@ -313,6 +49,9 @@ export interface FigMats {
   boneRelief: THREE.MeshStandardMaterial;
   /** 扇面：薄铜折成褶，平着着色（一褶一面，明暗相间），两面都画 */
   leaf: THREE.MeshStandardMaterial;
+  /** 两臂的素铜、錾花铜（limbs7）：和甲片、胸甲同一份铜，顶点色大于一点二的凸处磨出金来 */
+  limb: THREE.MeshStandardMaterial;
+  limbChased: THREE.MeshStandardMaterial;
   /** 护心镜的镜背（AI 铜镜背浮雕） */
   mirror: THREE.MeshStandardMaterial;
   /** 胸甲、背甲：鱼子地缠枝錾花（第三轮美术评审：胸甲要有母题的錾花，纹样尺度缩小） */
@@ -346,6 +85,8 @@ export interface Tone {
   gold: number;
   /** 老铜底再乘多少（壳的里面、缝更暗） */
   base?: number;
+  /** 凸处（顶点色 1.1 … 1.6）磨出多少金：甲片的边、指节、颧骨、鼻梁 */
+  wear?: number;
 }
 
 function patina(mat: THREE.MeshStandardMaterial, k = 1, tone?: Tone): void {
@@ -353,6 +94,7 @@ function patina(mat: THREE.MeshStandardMaterial, k = 1, tone?: Tone): void {
     sh.uniforms.uPatina = { value: k };
     sh.uniforms.uTone = { value: new THREE.Vector3(tone?.lo ?? 0, tone?.hi ?? 1, tone ? tone.gold : -1) };
     sh.uniforms.uToneBase = { value: tone?.base ?? 1 };
+    sh.uniforms.uWear = { value: tone?.wear ?? 0 };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vPat;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPat = position;');
@@ -371,6 +113,7 @@ float patNoise(vec3 x) {
 float patK = 0.0;
 uniform vec3 uTone;
 uniform float uToneBase;
+uniform float uWear;
 float toneHi = 0.0;`,
       )
       .replace(
@@ -380,6 +123,9 @@ float toneHi = 0.0;`,
 if (uTone.z >= 0.0) {
   float tl = dot(sampledDiffuseColor.rgb, vec3(0.333));
   toneHi = smoothstep(uTone.x, uTone.y, tl);
+#ifdef USE_COLOR
+  toneHi = max(toneHi, uWear * smoothstep(1.1, 1.6, vColor.r) * (0.55 + 0.45 * smoothstep(0.0, uTone.x, tl)));
+#endif
   // 底：暗褐橄榄（贴图本身很橙，乘不出橄榄色，往一个定的老铜色上靠，留三成贴图自己的色相），凹处压到三成五
   float shade = 0.35 + 0.65 * smoothstep(0.0, uTone.x, tl);
   vec3 olive = mix(diffuseColor.rgb * 0.5, vec3(0.115, 0.078, 0.033), 0.7) * shade * uToneBase;
@@ -413,7 +159,7 @@ if (uTone.z >= 0.0) {
       )
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - 0.7 * patK;');
   };
-  mat.customProgramCacheKey = () => 'l7patina2';
+  mat.customProgramCacheKey = () => 'l7patina3';
 }
 
 /**
@@ -542,13 +288,12 @@ function figMats(m: Mats): FigMats {
   patina(boneRelief, 1, T_BASE);
   useL7Tex(bone, 'l7_bronze', { repeat: [1.6, 1.6], bump: 0.5 });
   useL7Tex(boneRelief, 'l7_bronze', { repeat: [1.1, 1.1], bump: 2.2 });
-  // 扇面（G5 补扇骨）：同一份铜，平着着色，褶的一面迎光一面背光
+  // 扇面（G5 补扇骨）：同一份铜，平着着色，褶的一面迎光一面背光；翟羽纹在 limbs7 的 buildFan 里画
   const leaf = bz.clone();
   leaf.vertexColors = false;
   leaf.flatShading = true;
-  leaf.side = THREE.DoubleSide;
-  patina(leaf, 1, T_BASE);
-  useL7Tex(leaf, 'l7_bronze', { repeat: [2.4, 1.2], bump: 0.4 });
+  leaf.bumpScale = 1.4;
+  patina(leaf, 0, { lo: 0.1, hi: 0.4, gold: 0.95 });
   // 面板的框、合页：箍带那一份铜，不读顶点色（框是管子、合页是圆柱，没有顶点色）
   const trim = band.clone();
   trim.vertexColors = false;
@@ -607,6 +352,12 @@ function figMats(m: Mats): FigMats {
   robe.color = new THREE.Color(0.72, 0.55, 0.39);
   patina(robe, 1, { lo: 0.32, hi: 0.6, gold: 0.85 });
   useL7Tex(robe, 'l7_robe', { wrap: THREE.ClampToEdgeWrapping, bump: 2.4 });
+  const limb = bz.clone();
+  patina(limb, 1, { ...T_BASE, wear: 0.75 });
+  useL7Tex(limb, 'l7_bronze', { repeat: [2, 2], bump: 0.5 });
+  const limbChased = chased.clone();
+  patina(limbChased, 1, { lo: 0.2, hi: 0.42, gold: 0.85, wear: 0.8 });
+  useL7Tex(limbChased, 'l7_chanzhi', { repeat: [2.2, 2.2], bump: 1.6 });
   const dragon = new THREE.MeshStandardMaterial({
     // 比底纹亮一档、糙度低：龙身在鱼子地上跳出来（主次）
     color: new THREE.Color(1.3, 1.08, 0.8),
@@ -620,14 +371,15 @@ function figMats(m: Mats): FigMats {
   });
   useL7Tex(dragon, 'l7_dragon', { wrap: THREE.ClampToEdgeWrapping, bump: 3, alpha: true, show: true });
   const face = bz.clone();
-  face.roughness = 0.3;
-  patina(face, 1, { lo: 0.5, hi: 0.9, gold: 0 });
-  useL7Tex(face, 'l7_bronze', { repeat: [5, 5], bump: 0.12 });
+  face.roughness = 0.34;
+  // 凸处（眉骨、鼻梁、颧、唇、下巴）磨亮，凹处留着铸皮：明暗在 maskGeo 的顶点色里
+  patina(face, 1, { lo: 0.5, hi: 0.9, gold: 0.5, base: 1.5, wear: 0.9 });
+  useL7Tex(face, 'l7_bronze', { repeat: [5, 5], bump: 0.35 });
   return {
     bz, bzIn, dark, gold, goldDim, relief, band,
     pair: [bz, bzIn], facePair: [face, bzIn], reliefPair: [relief, bzIn], bandPair: [band, bzIn],
     boxwood, groove, eye, slot, lacquer,
-    bone, boneRelief, leaf, mirror, chased, robe, dragon, trim, jade, matte, silk,
+    bone, boneRelief, leaf, limb, limbChased, mirror, chased, robe, dragon, trim, jade, matte, silk,
   };
 }
 
@@ -977,9 +729,11 @@ function maskGeo(): THREE.BufferGeometry {
     for (let j = 0; j < C; j++) {
       const [fx, fy] = fxy(i, j);
       const s = maskAt(fx, fy);
-      const edge = Math.min(j, C - 1 - j, i, R - 1 - i);
       // 边上不再提亮：原来面具边一圈亮线，正好把「贴上去的一张脸」描了出来
-      const col = Math.min(1.5, Math.max(0.4, 1 + cav(fx, fy) * 110)) * (edge < 2 ? 1 : 1);
+      // 磨亮的地方：手常摸到的几处高点；凹处照曲率压暗
+      const ax = Math.abs(fx);
+      const rub = 0.42 * g2(fx, fy, 0, -0.12, 0.1, 0.26) + 0.3 * g2(ax, fy, 0.55, -0.16, 0.2, 0.2) + 0.3 * g2(ax, fy, 0.42, 0.36, 0.3, 0.07) + 0.3 * g2(fx, fy, 0, -0.84, 0.2, 0.1) + 0.24 * g2(fx, fy, 0, 0.58, 0.4, 0.16);
+      const col = Math.min(1.6, Math.max(0.4, 1.04 + cav(fx, fy) * 120 + rub));
       front[i].push(gb.vert(s.p, s.n, (fx * MK.hw) / 0.7 + 0.5, (fy * MK.hh) / 0.7, col));
     }
   }
@@ -1118,285 +872,6 @@ function ghost(len = 0.42): Ghost {
   root.add(side);
   root.visible = false;
   return { root, side, arm, mat };
-}
-
-// =====================================================================
-//  手、扇
-// =====================================================================
-
-export interface Fan {
-  root: THREE.Group;
-  blades: THREE.Object3D[];
-  /** 张开的角度（0 合 … π 全开） */
-  set(spread: number): void;
-}
-/**
- * 折扇：扇骨、扇钉、骨间扇面（G5 交付单第 5 栏，主 session 定补：原来是 11 片宽扇片叠压，近看是一叠铜片）。
- * 扇骨从扇钉放出去，两边的大骨宽、厚，黑漆嵌金线；扇面从骨长五成半起到梢头，薄铜折成褶，上下沿各一道金边，下面露骨。
- * 合起来是一束，半开四分之一圆，全开半圆。漆屏上的银片是照铜人自己的影子烘出来的（station7 的 bake），跟着这把扇走
- */
-function buildFan(M: FigMats, n = 13, L = 0.95): Fan {
-  const root = new THREE.Group();
-  const blades: THREE.Object3D[] = [];
-  const DZ = 0.0085;
-  const zOf = (i: number) => (i - (n - 1) / 2) * DZ;
-  // 骨：根部一个圆头套在扇钉上，往梢头收窄
-  const ribShape = (w0: number, w1: number, len: number) => {
-    const sh = new THREE.Shape();
-    sh.moveTo(-w0, -0.02);
-    sh.lineTo(-w1, -len);
-    sh.quadraticCurveTo(0, -len - w1 * 0.8, w1, -len);
-    sh.lineTo(w0, -0.02);
-    sh.absarc(0, 0, w0, 0, PI, false);
-    return sh;
-  };
-  const ribGeo = new THREE.ExtrudeGeometry(ribShape(0.021, 0.011, L * 0.95), { depth: 0.005, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 1, curveSegments: 8 });
-  ribGeo.translate(0, 0, -0.0025);
-  const guardGeo = new THREE.ExtrudeGeometry(ribShape(0.034, 0.022, L), { depth: 0.009, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 1, curveSegments: 8 });
-  guardGeo.translate(0, 0, -0.0045);
-  for (let i = 0; i < n; i++) {
-    const b = new THREE.Group();
-    const guard = i === 0 || i === n - 1;
-    b.add(new THREE.Mesh(guard ? guardGeo : ribGeo, guard ? M.lacquer : M.bone));
-    if (guard) {
-      // 大骨外面嵌一道金线
-      const zs = (i === 0 ? -1 : 1) * 0.0085;
-      b.add(tube(new THREE.LineCurve3(V(0, -0.075, zs), V(0, -L + 0.045, zs)), 0.0042, M.gold));
-    }
-    b.position.z = zOf(i);
-    root.add(b);
-    blades.push(b);
-  }
-  // 扇钉：一根金轴穿过所有骨，两头圆帽、垫圈
-  const pinLen = n * DZ + 0.03;
-  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, pinLen, 14), M.gold);
-  pin.rotation.x = PI / 2;
-  root.add(pin);
-  for (const sgn of [-1, 1]) {
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.036, 18, 8, 0, PI * 2, 0, PI / 2).scale(1, 0.5, 1), M.gold);
-    cap.rotation.x = (sgn * PI) / 2;
-    cap.position.z = (sgn * pinLen) / 2;
-    root.add(cap);
-    const washer = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.006, 6, 20), M.gold);
-    washer.position.z = (sgn * (pinLen - 0.012)) / 2;
-    root.add(washer);
-  }
-  // 扇面：一根骨一道褶。列：骨、褶、骨、褶……；行：下金边、面、上金边
-  const cols = 2 * (n - 1) + 1;
-  // 扇面从骨长五成半起（四成时全开举过头，竖屏 0.6 画幅里右珠只露四成多：原来宽扇片之间半径中段有楔形的空，珠从空里露出来）
-  const RAD = [0.55 * L, 0.58 * L, 0.9 * L, 0.955 * L];
-  const rows = RAD.length;
-  const pos = new Float32Array(cols * rows * 3);
-  const uvs = new Float32Array(cols * rows * 2);
-  for (let r = 0; r < rows; r++)
-    for (let c = 0; c < cols; c++) {
-      uvs[(r * cols + c) * 2] = (c / (cols - 1)) * 3;
-      uvs[(r * cols + c) * 2 + 1] = RAD[r] / L;
-    }
-  const index: number[] = [];
-  const leafGeo = new THREE.BufferGeometry();
-  for (let r = 0; r < rows - 1; r++) {
-    const start = index.length;
-    for (let c = 0; c < cols - 1; c++) {
-      const a = r * cols + c;
-      const b = a + 1;
-      const d = a + cols;
-      const e = d + 1;
-      index.push(a, d, b, b, d, e);
-    }
-    leafGeo.addGroup(start, index.length - start, r === 1 ? 0 : 1);
-  }
-  leafGeo.setIndex(index);
-  leafGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  leafGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  leafGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), L * 1.05);
-  const leafMesh = new THREE.Mesh(leafGeo, [M.leaf, M.gold]);
-  // 扇面是一整张半圆，它自己的盒子转到世界里四个角远远支出去；checkFrame 照顶点查（level7 的 expandByObject）
-  leafMesh.userData.preciseBox = true;
-  root.add(leafMesh);
-  const setLeaf = (spread: number) => {
-    // 褶深：全开最深，合起来收成一条
-    const amp = 0.024 * Math.min(1, spread / 1.2);
-    for (let c = 0; c < cols; c++) {
-      const t = c / 2;
-      const th = (spread * t) / (n - 1);
-      const sn = Math.sin(th);
-      const cs = Math.cos(th);
-      for (let r = 0; r < rows; r++) {
-        const R = RAD[r];
-        const q = (r * cols + c) * 3;
-        pos[q] = R * sn;
-        pos[q + 1] = -R * cs;
-        pos[q + 2] = zOf(0) + t * DZ + (c % 2 ? amp * (R / RAD[rows - 1]) : 0);
-      }
-    }
-    leafGeo.attributes.position.needsUpdate = true;
-    leafGeo.computeVertexNormals();
-    // 盒子跟着褶走（three 只在第一次用到时算一次，checkFrame 拿它查扇出没出画）
-    leafGeo.computeBoundingBox();
-  };
-  setLeaf(0);
-  shadowed(root);
-  return {
-    root,
-    blades,
-    set(spread: number) {
-      blades.forEach((b, i) => (b.rotation.z = (spread * i) / (n - 1)));
-      setLeaf(spread);
-    },
-  };
-}
-
-export interface Arm {
-  root: THREE.Group;
-  /** 肩：rotation.z = 外展角（0 垂直向下，π/2 平，150° 举） */
-  swing: THREE.Group;
-  hum: THREE.Group;
-  fore: THREE.Group;
-  hand: THREE.Group;
-  /** 手腕（右腕的小展脚跟着它） */
-  wrist: THREE.Object3D;
-  fan: Fan;
-  up: Shell;
-  foreSh: Shell;
-}
-const SH = { x: 0.78, y: 4.42 };
-
-function buildArm(M: FigMats, side: 1 | -1, fanBlades: number): Arm {
-  const root = new THREE.Group();
-  root.scale.x = side;
-  const swing = new THREE.Group();
-  swing.position.set(SH.x, SH.y, 0);
-  root.add(swing);
-  const upper = new THREE.Group();
-  swing.add(upper);
-  upper.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 32, 20), M.dark));
-  // 披膊：一片圆顶 + 两片叠甲
-  const pa0 = PI / 2 - 1.42;
-  const pa1 = PI / 2 + 1.5;
-  const paulG = new THREE.Group();
-  paulG.position.set(0.02, 0.0, 0);
-  paulG.rotation.z = 0.14;
-  upper.add(paulG);
-  const paul: [number, number][][] = [
-    [
-      [0.05, 0.29],
-      [0.16, 0.27],
-      [0.255, 0.19],
-      [0.305, 0.07],
-      [0.318, -0.04],
-    ],
-    [
-      [0.302, -0.02],
-      [0.312, -0.09],
-      [0.31, -0.16],
-    ],
-    [
-      [0.29, -0.13],
-      [0.298, -0.2],
-      [0.294, -0.27],
-    ],
-  ];
-  paul.forEach((pr, i) => {
-    const sh = new Shell({ prof: pr, phi0: pa0, phi1: pa1, t: 0.02, sz: 0.94, rows: i === 0 ? 26 : 12, seg: 48, wear: 0.55 });
-    paulG.add(shellMesh(sh, M, 'relief'));
-    paulG.add(ringOn(sh, pr[pr.length - 1][1] + 0.008, pa0 + 0.015, pa1 - 0.015, 0.003, 0.0075, M.gold, 24));
-    if (i === 0) for (let k = 0; k < 7; k++) paulG.add(rivet(M, sh.at(0.15, lerp(pa0 + 0.25, pa1 - 0.25, k / 6), 0), 0.012));
-  });
-  fuseTrim(paulG, M.gold);
-  const hum = new THREE.Group();
-  upper.add(hum);
-  const up = new Shell({
-    prof: [
-      [0.12, -0.86],
-      [0.145, -0.64],
-      [0.168, -0.4],
-      [0.165, -0.14],
-    ],
-    t: 0.03,
-    sz: 0.92,
-    rows: 24,
-    seg: 48,
-  });
-  hum.add(shellMesh(up, M));
-  hum.add(ringOn(up, -0.82, 0, PI * 2, 0.004, 0.011, M.gold, 40));
-  const elbow = new THREE.Group();
-  elbow.position.y = -0.95;
-  // 肘微屈，手在身前一点（剪影里手臂还是直的一条）
-  elbow.rotation.x = -0.16;
-  hum.add(elbow);
-  const fore = new THREE.Group();
-  elbow.add(fore);
-  fore.add(axle(M, 0.082, 0.27, 'x'));
-  const cop = new THREE.Mesh(new THREE.SphereGeometry(0.13, 24, 12, 0, PI * 2, 0, PI / 2.2), M.bone);
-  cop.rotation.x = -PI / 2;
-  cop.position.z = -0.05;
-  cop.scale.set(0.95, 1.1, 0.75);
-  fore.add(shadowed(cop));
-  const foreSh = new Shell({
-    prof: [
-      [0.12, -0.1],
-      [0.138, -0.28],
-      [0.118, -0.55],
-      [0.088, -0.75],
-    ],
-    t: 0.026,
-    sz: 0.9,
-    rows: 22,
-    seg: 48,
-  });
-  fore.add(shellMesh(foreSh, M));
-  const br = new Shell({
-    prof: [
-      [0.152, -0.22],
-      [0.148, -0.45],
-      [0.128, -0.68],
-    ],
-    phi0: PI / 2 - 1.0,
-    phi1: PI / 2 + 1.3,
-    t: 0.018,
-    sz: 0.92,
-    rows: 16,
-    seg: 32,
-    wear: 0.55,
-  });
-  fore.add(shellMesh(br, M, 'relief'));
-  for (const y of [-0.215, -0.685]) fore.add(ringOn(br, y, PI / 2 - 0.98, PI / 2 + 1.28, 0.003, 0.007, M.gold, 16));
-  for (const y of [-0.3, -0.6]) fore.add(rivet(M, br.at(y, PI / 2 + 0.15, 0)));
-  const wristRing = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.02, 10, 32), M.gold);
-  wristRing.rotation.x = PI / 2;
-  wristRing.position.y = -0.76;
-  fore.add(wristRing);
-  fuseTrim(fore, M.gold);
-  const wrist = new THREE.Object3D();
-  wrist.position.y = -0.8;
-  fore.add(wrist);
-  // 手：一块錾花铜板（不做五根圆筒手指），掌心朝前，握着扇轴
-  const hand = new THREE.Group();
-  hand.position.y = -0.82;
-  fore.add(hand);
-  const palm = new THREE.Mesh(new RoundedBoxGeometry(0.19, 0.26, 0.05, 3, 0.022), M.boneRelief);
-  palm.position.set(0, -0.13, 0.01);
-  hand.add(palm);
-  const thumb = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.13, 0.05, 2, 0.02), M.bone);
-  thumb.position.set(-0.1, -0.1, 0.03);
-  thumb.rotation.z = -0.35;
-  hand.add(thumb);
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.06, 24), M.dark);
-  cuff.position.y = -0.01;
-  hand.add(cuff);
-  // 扇装在手板下端、掌后让开一截，扇面微微前倾：举过头全开时让开幞头的右珠（G3 自动检查搜出来的，见幞头那段）
-  const fan = buildFan(M, fanBlades);
-  fan.root.position.set(0, -0.24, -0.22);
-  fan.root.rotation.x = -0.4;
-  hand.add(fan.root);
-  // 掌后一截铜柄接到扇轴上
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.24, 14), M.gold);
-  stem.rotation.x = PI / 2;
-  stem.position.set(0, -0.24, -0.11);
-  hand.add(stem);
-  shadowed(root);
-  return { root, swing, hum, fore, hand, wrist, fan, up, foreSh };
 }
 
 // =====================================================================
@@ -1968,22 +1443,35 @@ export function buildFigure(mats: Mats): Figure {
   heartLight.position.set(0, 4.0, 0.3);
   torso.add(heartLight);
 
-  // ---- 颈 ----
-  [
-    [4.6, 0.25, 0.08],
-    [4.68, 0.21, 0.08],
-    [4.76, 0.185, 0.08],
-  ].forEach(([y, r, h]) => {
-    const n = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r, h, 40), M.bone);
-    n.scale.z = 0.92;
-    n.position.y = y;
-    torso.add(shadowed(n));
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.98, 0.009, 8, 40), mats.gold);
-    ring.rotation.x = PI / 2;
-    ring.position.y = y + h / 2;
-    ring.scale.y = 0.92;
-    torso.add(ring);
-  });
+  // ---- 颈：一圈立领（肩甲上口收进来，两道绳箍，口上翻一线），领里是颈球，头在球上歪 ----
+  {
+    const c = new THREE.Group();
+    const lathe = (pts: [number, number, number][], mat: THREE.Material) => {
+      const g = new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 48);
+      const col: number[] = [];
+      for (let j = 0; j <= 48; j++) for (const [, , k] of pts) col.push(k, k, k);
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      return new THREE.Mesh(g, mat);
+    };
+    c.add(lathe([[0.315, 4.635, 0.6], [0.29, 4.655, 1.2], [0.262, 4.664, 0.9], [0.24, 4.672, 0.5], [0.226, 4.69, 0.8], [0.217, 4.725, 1], [0.213, 4.765, 1], [0.217, 4.79, 1.3], [0.224, 4.804, 1.6], [0.22, 4.812, 1.6], [0.208, 4.806, 1], [0.2, 4.76, 0.5], [0.196, 4.66, 0.4]], M.limbChased));
+    for (const [y, r, t] of [[4.667, 0.246, 0.011], [4.802, 0.223, 0.0075]]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, t, 8, 56), mats.gold);
+      ring.rotation.x = PI / 2;
+      ring.position.y = y;
+      c.add(ring);
+    }
+    c.add(lathe([[0.186, 4.66, 0.6], [0.176, 4.74, 0.7], [0.17, 4.78, 0.9], [0.166, 4.83, 0.9], [0.15, 4.87, 0.6]], M.limb));
+    // 领上一圈小钉
+    const pin = new THREE.SphereGeometry(0.0085, 10, 6);
+    for (let j = 0; j < 14; j++) {
+      const f = ((j + 0.5) / 14) * PI * 2;
+      const p = new THREE.Mesh(pin, mats.gold);
+      p.position.set(0.2165 * Math.sin(f), 4.742, 0.2165 * Math.cos(f));
+      c.add(p);
+    }
+    c.scale.z = 0.94;
+    weld(c, torso, M);
+  }
 
   // ---- 头：歪（z）里面套一个瞥（y） ----
   const head = new THREE.Group();
@@ -2201,11 +1689,10 @@ export function buildFigure(mats: Mats): Figure {
   }
 
   // ---- 四肢 ----
-  const L = buildArm(M, 1, 5);
-  const R = buildArm(M, -1, 13);
-  torso.add(L.root, R.root);
-  // 左手是一柄合着的扇，一直不开（左手不在金线上）
-  L.fan.set(0);
+  const L = buildArm(M, 1);
+  const R = buildArm(M, -1);
+  const fan = R.fan!;
+  torso.add(L.root, R.root, L.seat, R.seat);
 
   // ---- 小展脚 ×4 ----
   const levers: Lever[] = [];
@@ -2252,7 +1739,7 @@ export function buildFigure(mats: Mats): Figure {
   }
   const fanZone = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.12, 24, 1, false, -PI / 2, PI), hit());
   fanZone.rotation.x = PI / 2;
-  R.fan.root.add(fanZone);
+  fan.root.add(fanZone);
   limbZones.push(fanZone);
   const handZone = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 8), hit());
   handZone.position.y = -0.15;
@@ -2283,18 +1770,30 @@ export function buildFigure(mats: Mats): Figure {
       [4.6, -1.2],
     ]);
     // 第三节：右肩 → 右臂外侧 → 腕 → 手板 → 扇轴（R 的局部是镜像的：外侧 phi = π/2）
-    segs[2].piece(R.hum, [V(0.13, -0.05, 0.12), V(0.17, -0.2, 0.06)]);
+    // 披膊外面走一段，臂钏、袖口上跨过去（各高出一线），手背 → 指节 → 扇柄
+    segs[2].piece(R.hum, [V(0.15, -0.06, 0.255), V(0.2, -0.2, 0.17), V(0.219, -0.34, 0.105), V(0.228, -0.475, 0.098)]);
+    segs[2].on(R.hum, R.clasp.at, [
+      [-0.515, PI / 2 - 0.4],
+      [-0.57, PI / 2 - 0.38],
+      [-0.62, PI / 2 - 0.36],
+    ], 0.01);
     segs[2].on(R.hum, R.up.at, [
-      [-0.3, PI / 2 - 0.25],
-      [-0.55, PI / 2 - 0.15],
-      [-0.84, PI / 2 - 0.1],
-    ]);
+      [-0.64, PI / 2 - 0.36],
+      [-0.7, PI / 2 - 0.33],
+      [-0.76, PI / 2 - 0.3],
+    ], 0.012);
     segs[2].on(R.fore, R.foreSh.at, [
-      [-0.12, PI / 2 - 0.5],
-      [-0.4, PI / 2 - 0.4],
-      [-0.72, PI / 2 - 0.3],
-    ]);
-    segs[2].piece(R.hand, [V(0.06, -0.02, 0.06), V(0.05, -0.12, 0.04), V(0.0, -0.24, -0.02)]);
+      [-0.19, PI / 2 - 0.5],
+      [-0.33, PI / 2 - 0.45],
+      [-0.5, PI / 2 - 0.4],
+    ], 0.008);
+    segs[2].on(R.fore, R.cuff.at, [
+      [-0.535, PI / 2 - 0.4],
+      [-0.58, PI / 2 - 0.39],
+      [-0.66, PI / 2 - 0.38],
+      [-0.745, PI / 2 - 0.36],
+    ], 0.01);
+    segs[2].piece(R.hand, [V(0.078, -0.04, 0.03), V(0.082, -0.1, 0.02), V(0.078, -0.17, 0.0), V(0.07, -0.2, -0.05), V(0.03, -0.215, -0.12), V(0.02, -0.225, -0.19)]);
   }
 
   // ---- 剪影用的部位标记 ----
@@ -2307,13 +1806,13 @@ export function buildFigure(mats: Mats): Figure {
   tag(head, 'head');
   tag(L.root, 'LA');
   tag(R.root, 'RA');
-  tag(R.fan.root, 'fan');
+  tag(fan.root, 'fan');
   root.traverse((m) => {
     const mesh = m as THREE.Mesh;
     if (!mesh.isMesh) return;
     const mat = mesh.material as THREE.Material;
     if (mat && !Array.isArray(mat) && (mat as THREE.MeshBasicMaterial).visible === false) return;
-    if (mesh.userData.noShadow) return;
+    if (mesh.userData.noShadow || mesh.userData.spare) return;
     parts[mesh.userData.part as keyof Figure['parts']].push(mesh);
   });
 
@@ -2349,7 +1848,7 @@ export function buildFigure(mats: Mats): Figure {
     const [, la, ra, wr] = levers.map((lv) => lv.root.position.clone());
     if (i === 0) return [toTorso(feet.L, V(0.12, 0, 0.05)), V(0.42, 5.0, 0.25), la];
     if (i === 1) return [la, V(0.32, 4.5, 0.46), V(0, 4.42, 0.56), V(-0.32, 4.5, 0.46), ra];
-    return [ra, toTorso(R.hum, V(0.16, -0.35, 0.2)), toTorso(R.fore, V(0.1, -0.1, 0.2)), toTorso(R.fore, V(0.08, -0.5, 0.18)), wr];
+    return [ra, toTorso(R.hum, V(0.18, -0.35, 0.26)), toTorso(R.fore, V(0.12, -0.12, 0.22)), toTorso(R.fore, V(0.1, -0.5, 0.2)), wr];
   };
 
   const wristW = new THREE.Vector3();
@@ -2357,7 +1856,7 @@ export function buildFigure(mats: Mats): Figure {
     head.rotation.z = a.head;
     L.swing.rotation.z = a.LA;
     R.swing.rotation.z = a.RA;
-    R.fan.set(a.fan);
+    fan.set(a.fan);
     levers.forEach((lv, i) => (lv.arm.rotation.z = a.levers[i]));
     // 右腕的小展脚：跟着手腕的位置走，角度照躯干算
     torso.updateWorldMatrix(true, true);

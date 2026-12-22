@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
-import { box, canvasTex, FONT_KAI, FONT_SEAL, lathe, shadowed, textCanvas, type TextOpts } from '../mats';
+import { box, canvasTex, FONT_KAI, FONT_SEAL, gearGeometry, lathe, shadowed, textCanvas, variant, type TextOpts } from '../mats';
+import { wait } from '../../engine/tween';
+import { fuse, Pile, place, stock } from './craft3';
 import { POT_BASE, POT_CAP, POT_MARK, SYNC_S } from './logic';
+import { PL, TX, TZ, W1, D1, H1, Y1, W2, D2, Y2B, H2, Y2, JI, WX, WY, WZ, WR, BUCKETS, U, B0, POT_X, POT_Z, POT_R, POT_FRONT, RULER_X, TANK, HOUSE, GATE_X } from './size3';
 import { hourPicture } from './pictures3';
+import { buildSlab, stoneMat, type Basin, type Slab } from './stone3';
 import { useL3Tex } from './tex3';
+import { buildWater, Pour, type PotWater } from './water3';
+import { buildWheel } from './wheel3';
+import { buildBoard, buildDragon, buildHouse, buildPots, buildStands, buildTank } from './works3';
 
 /**
  * 水运仪象台小样（第三关主角器物）。苏颂、韩公廉《新仪象法要》的水运仪象台，师父在案角做的一具小样，
@@ -14,46 +21,11 @@ import { useL3Tex } from './tex3';
  *   右前：枢轮（36 斗）、天衡、龙口；枢轮轴后端一枚链轮，天梯（链）连到木阁的报时轮；
  *   右后：三级阶台上日、月、星三壶，朝前各开一条长窗；最高处天池，水闸的闸架挂在天池左边。
  *
+ * 木作铜作的手法在 craft3.ts，枢轮 wheel3.ts，三壶、阶台、天池、闸架、龙头 works3.ts / dragon3.ts，石座面 stone3.ts，水 water3.ts。
  * 会动的机关各自一个模块：闸架上的四根杆 gate3.ts，渴乌和三壶 pots3.ts，扳手、链子、金针 sync3.ts，木人 muren3.ts。
  */
 
-export const PL = 0.3; // 座厚
-// ---- 木阁
-export const TX = -1.2;
-export const TZ = 0.1;
-export const W1 = 1.5; // 一层宽
-export const D1 = 1.4;
-export const H1 = 1.9; // 一层高
-export const Y1 = PL + H1;
-export const W2 = 1.24;
-export const D2 = 1.16;
-export const Y2B = Y1 + 0.26; // 二层底
-export const H2 = 0.86;
-export const Y2 = Y2B + H2;
-/** 画轮的轴心（局部）：立在阁门里头，靠前，斜着看也不被楹柱挡 */
-export const JI = { y: PL + 0.12 + 0.84, z: TZ + 0.42, k: 0.94 };
-// ---- 枢轮
-export const WX = 0.95;
-export const WY = PL + 1.3;
-export const WZ = 0.22;
-export const WR = 1.0;
-export const BUCKETS = 36;
-// ---- 三壶（一格的高）
-export const U = 0.1;
-export const B0 = 2.75; // 星壶壶底：高过天衡的横梁，三壶的长窗从正面看不被它挡
-export const POT_X = [2.12, 1.55, 0.98]; // 日、月、星
-export const POT_Z = -0.92;
-export const POT_R = 0.22;
-/** 长窗、立尺所在的那个面（局部 z） */
-export const POT_FRONT = POT_Z + POT_R;
-/** 共用的立尺立在星壶左边 */
-export const RULER_X = 0.5;
-// ---- 天池（正压在日壶上头）与水闸的闸架（挂在天池左边，不挡池里）
-export const TANK = { x: 2.14, z: -0.92, w: 0.74, d: 0.7, y0: 4.12, y1: 4.44 };
-/** 闸架：中心 x、y，外框边长；z 是正面。里头四根杆的摆法见 gate3.ts */
-export const HOUSE = { x: 1.15, y: 4.6, w: 1.0, z: -0.7 };
-/** 天池出水：闸板在天池正面左端，水从底下一根弯铜管流进月壶 */
-export const GATE_X = TANK.x - 0.3;
+export * from './size3';
 
 export interface Xiaoyang {
   root: THREE.Group;
@@ -69,12 +41,18 @@ export interface Xiaoyang {
   setGate(dy: number): void;
   /** 天池里的水：1 满，0 放干 */
   setTank(k: number): void;
-  /** 闸口那一道水：0..1 */
-  setStream(k: number): void;
+  /** 开闸、断流：闸口 → 小铜斗 → 弯管 → 月壶 */
+  pour(on: boolean): Promise<void>;
   /** 三壶水量（格，可带小数） */
   setPots(level: readonly number[]): void;
   /** 第 i 只壶眼下画着的水面高（局部 y） */
   surface(i: number): number;
+  /** 三壶里的水：滴一滴、晃一下 */
+  water: PotWater[];
+  /** 轮顶那只斗：接着水没有，离停稳的那一格还差多少格 */
+  bucket(on: boolean, k: number): void;
+  /** 一滴落进轮顶的斗 */
+  bucketDrop(): void;
   wheel: THREE.Group;
   jiLun: THREE.Group;
   /** 天衡（绕支点转）、天关（右头垂下，挡着水斗） */
@@ -272,22 +250,30 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   useL3Tex(pillarMat, 'l3_pillar', { repeat: [0.32, 1.1], bump: 0.025 });
   const beamMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(1.1, 1.0, 0.96), roughness: 0.7 });
   useL3Tex(beamMat, 'l3_pillar', { repeat: [2, 0.5], bump: 0.015 });
-  const bucketMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(1.2, 1.08, 0.95), roughness: 0.5, metalness: 0.35 });
-  useL3Tex(bucketMat, 'l3_bucket', { repeat: [0.5, 0.5], bump: 0.01 });
-  const strapMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(1.1, 1.0, 0.92), roughness: 0.55, metalness: 0.4 });
-  useL3Tex(strapMat, 'l3_bucket', { repeat: [1, 1], bump: 0.012 });
+  const tubMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(1.2, 1.08, 0.95), roughness: 0.5, metalness: 0.35 });
+  useL3Tex(tubMat, 'l3_bucket', { repeat: [0.5, 0.5], bump: 0.01 });
   // 闸架的框：雷纹铜板，压暗，好让框里的四根杆跳出来
   const faceMat = new THREE.MeshStandardMaterial({ map: mats.tex.bronze, color: new THREE.Color(0.62, 0.5, 0.36), metalness: 1, roughness: 0.5 });
-  useL3Tex(faceMat, 'l3_drum', { repeat: [0.45, 0.45], bump: 0.045 });
+  useL3Tex(faceMat, 'l3_drum', { repeat: [1, 1], bump: 0.03 });
   // 「红的对着针」：红斗、红框、壶上的红线是同一种红，自己带一点光，暗处也认得
   const redMat = new THREE.MeshStandardMaterial({ color: 0xc02a1c, emissive: 0xa82012, emissiveIntensity: 0.75, roughness: 0.42 });
   const tileMat = new THREE.MeshStandardMaterial({ color: 0x23201d, roughness: 0.62, metalness: 0.15 });
   const darkInside = new THREE.MeshStandardMaterial({ color: 0x0b0806, roughness: 1 });
   const tickMat = new THREE.MeshStandardMaterial({ color: 0xe9be68, emissive: 0xd8a850, emissiveIntensity: 0.7, metalness: 0.6, roughness: 0.4 });
-  const water = new THREE.MeshPhysicalMaterial({ color: 0x0d2026, roughness: 0.06, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.88 });
-  // 壶里的水：隔着长窗看，要在暗处认得出高低，自己带一点光
-  const potBody = new THREE.MeshStandardMaterial({ color: 0x2c8796, emissive: 0x1b7284, emissiveIntensity: 0.55, roughness: 0.2, transparent: true, opacity: 0.82, depthWrite: false });
-  const potSkin = new THREE.MeshStandardMaterial({ color: 0x5fb4c2, emissive: 0x57aebb, emissiveIntensity: 0.55, roughness: 0.2 });
+  // 三堆料：座上不动的（溅着水的地方发黑、长铜绿）、干爽处的、壶身
+  const st = stock(
+    mats,
+    'root',
+    `float wetAt(vec3 p) {
+  float w = 0.95 * smoothstep(0.62, 0.0, p.y - 0.3) * smoothstep(1.7, 0.7, distance(p.xz, vec2(0.95, 0.0)));
+  float top = p.x > 1.83 ? 3.35 : (p.x > 1.26 ? 3.05 : 2.75);
+  float under = step(p.y, top) * step(p.z, -0.55) * step(0.66, p.x);
+  w = max(w, 0.72 * under * smoothstep(0.75, 0.0, top - p.y));
+  return max(w, 0.7 * step(p.x, 1.16) * step(0.3, p.x) * step(-0.75, p.z) * step(2.55, p.y) * smoothstep(2.86, 2.72, p.y));
+}`,
+  );
+  const dry = stock(mats, 'dry', 'float wetAt(vec3 p) { return 0.0; }');
+  const pile = new Pile();
 
   // =====================================================================
   //  座
@@ -295,9 +281,12 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   const base = box(4.7, PL - 0.06, 2.9, mats.wood, 0.05);
   base.position.set(0.1, (PL - 0.06) / 2 + 0.06, -0.1);
   root.add(base);
-  const band = box(4.76, 0.05, 2.96, mats.bronzeDark, 0.01);
-  band.position.set(0.1, PL - 0.02, -0.1);
-  root.add(band);
+  // 座面：一块青石，轮底一方浅池，沟通到退水壶
+  const slab: Slab = { x: 0.1, z: -0.1, w: 4.72, d: 2.92, y: PL + 0.005 };
+  const basin: Basin = { x: WX, z: WZ, w: 1.46, d: 0.46, to: [0.3, -0.95] };
+  root.add(buildSlab(slab, basin, stoneMat(slab, basin)));
+  // 石面底下压一道铜线脚
+  pile.block(st.hoop, [4.78, 0.03, 2.98], [0.1, PL - 0.062, -0.1], { c: 0.008 });
   const apronF = box(4.5, 0.16, 0.04, mats.carved, 0.01);
   apronF.position.set(0.1, 0.15, 1.36);
   root.add(apronF);
@@ -403,22 +392,42 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   const jlRim = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.02, 8, 64), mats.bronze);
   jlRim.position.z = 0.03;
   jiLun.add(jlRim);
-  for (let i = 0; i < SYNC_S; i++) {
-    // 第 0 幅在正上方，往后一幅顺着排；轮子每走一格，后一幅转到针下
-    const a = Math.PI / 2 - (i * Math.PI * 2) / SYNC_S;
-    const tex = canvasTex(hourPicture(i));
-    const pic = new THREE.Mesh(new THREE.CircleGeometry(0.1, 32), new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.42, roughness: 0.7 }));
-    pic.position.set(Math.cos(a) * 0.475, Math.sin(a) * 0.475, 0.03);
-    pic.rotation.z = a - Math.PI / 2;
-    jiLun.add(pic);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(i ? 0.103 : 0.108, i ? 0.007 : 0.02, 8, 36), i ? mats.bronze : redMat);
-    ring.position.copy(pic.position);
-    ring.position.z = i ? 0.032 : 0.036;
-    jiLun.add(shadowed(ring));
+  // 十二幅画拼在一张图上，一次画完。第 0 幅在正上方，往后一幅顺着排；轮子每走一格，后一幅转到针下
+  {
+    const PX = 256;
+    const sheet = document.createElement('canvas');
+    sheet.width = PX * 4;
+    sheet.height = PX * 3;
+    const g = sheet.getContext('2d')!;
+    const pics = new Pile();
+    const face = new THREE.MeshStandardMaterial({ emissive: 0xffffff, emissiveIntensity: 0.42, roughness: 0.55 });
+    const rings = new Pile();
+    for (let i = 0; i < SYNC_S; i++) {
+      const a = Math.PI / 2 - (i * Math.PI * 2) / SYNC_S;
+      const [cx, cy] = [i % 4, Math.floor(i / 4)];
+      g.drawImage(hourPicture(i), cx * PX, cy * PX);
+      const geo = new THREE.CircleGeometry(0.1, 32);
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, (cx + 0.5 + (uv.getX(k) - 0.5) * 0.985) / 4, 1 - (cy + 0.5 - (uv.getY(k) - 0.5) * 0.985) / 3);
+      const [x, y] = [Math.cos(a) * 0.475, Math.sin(a) * 0.475];
+      pics.add(face, geo, place([x, y, 0.03], [0, 0, a - Math.PI / 2]));
+      rings.hoop(i ? mats.bronze : redMat, i ? 0.103 : 0.108, i ? 0.008 : 0.02, [x, y, i ? 0.032 : 0.036], 'z', 36);
+      // 两幅之间一颗小钉
+      const m = a - Math.PI / SYNC_S;
+      rings.nail(mats.gold, 0.0085, [Math.cos(m) * 0.475, Math.sin(m) * 0.475, 0.026], 'z');
+    }
+    face.map = face.emissiveMap = canvasTex(sheet);
+    // 盘面错两道金线，正中一朵八瓣的铜花
+    for (const r of [0.355, 0.342, 0.592]) rings.hoop(mats.gold, r, r > 0.35 && r < 0.4 ? 0.0045 : 0.0025, [0, 0, 0.026], 'z', 96, 6);
+    rings.turned(mats.bronze, [[0.115, 0.024], [0.115, 0.034], [0.104, 0.04], [0.07, 0.042], [0.062, 0.06], [0.05, 0.072], [0.03, 0.078], [0, 0.08]], [0, 0, 0], 'z', 32);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      rings.ball(mats.bronze, 1, [Math.cos(a) * 0.133, Math.sin(a) * 0.133, 0.026], [0.046, 0.043, 0.012], [0, 0, a]);
+      rings.nail(mats.gold, 0.008, [Math.cos(a + 0.39) * 0.09, Math.sin(a + 0.39) * 0.09, 0.041], 'z');
+    }
+    pics.build(jiLun);
+    rings.build(jiLun);
   }
-  const jlHub = box(0.16, 0.16, 0.08, mats.bronze, 0.03);
-  jlHub.position.z = 0.05;
-  jiLun.add(jlHub);
   // 木阁右壁伸出一只铜托，托着链子这一头的链轮
   const jlAxle = box(0.3, 0.07, 0.07, mats.bronzeDark, 0.01);
   jlAxle.position.set(W1 / 2 + 0.13, JI.y, WZ - 0.4 - TZ);
@@ -453,10 +462,10 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     col.position.set((sx * W2) / 2, Y2B + H2 / 2, D2 / 2 - 0.02);
     ge.add(col);
   }
-  const frame = box(W2 - 0.26, H2 - 0.16, 0.04, mats.bronzeDark, 0.01);
+  const frame = box(W2 - 0.26, H2 - 0.16, 0.04, variant(dry.timber, { color: new THREE.Color(0.5, 0.5, 0.46), roughness: 0.9 }), 0.01);
   frame.position.set(0, Y2B + H2 / 2, D2 / 2 - 0.0);
   ge.add(frame);
-  const st2Lat = new THREE.Mesh(new THREE.PlaneGeometry(W2 - 0.34, H2 - 0.24), glyphMat(latticeCanvas(W2 - 0.34, H2 - 0.24), 0xd8ac5c, 0.4));
+  const st2Lat = new THREE.Mesh(new THREE.PlaneGeometry(W2 - 0.34, H2 - 0.24), glyphMat(latticeCanvas(W2 - 0.34, H2 - 0.24), 0xa88446, 0.2));
   st2Lat.position.set(0, Y2B + H2 / 2, D2 / 2 + 0.022);
   ge.add(st2Lat);
   // 顶台：二层檐上一圈栏杆，正中一只空着的铜座（浑仪砍了；第八关镜子的一处托）
@@ -513,95 +522,46 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   // =====================================================================
   //  枢轮
   // =====================================================================
-  const wheel = new THREE.Group();
-  wheel.position.set(WX, WY, WZ);
+  const wheel = buildWheel(mats, pile, st);
   root.add(wheel);
-  const RZ = 0.17; // 两片轮辋的半距
-  const spokes = new THREE.InstancedMesh(new THREE.BoxGeometry(WR - 0.14, 0.045, 0.045), strapMat, 24);
-  const partAt = new THREE.Matrix4();
-  wheel.add(shadowed(spokes));
-  for (const sz of [-1, 1]) {
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(WR - 0.12, 0.03, 10, 96), mats.bronze);
-    rim.position.z = sz * RZ;
-    wheel.add(shadowed(rim));
-    const rim2 = new THREE.Mesh(new THREE.TorusGeometry(WR * 0.42, 0.022, 8, 64), mats.bronzeDark);
-    rim2.position.z = sz * RZ;
-    wheel.add(shadowed(rim2));
-    for (let i = 0; i < 12; i++) {
-      const a = (i * Math.PI * 2) / 12;
-      partAt.makeRotationZ(a).setPosition(Math.cos(a) * (WR - 0.14) * 0.5, Math.sin(a) * (WR - 0.14) * 0.5, sz * RZ);
-      spokes.setMatrixAt(i + (sz > 0 ? 12 : 0), partAt);
-    }
-  }
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, RZ * 2 + 0.12, 24).rotateX(Math.PI / 2), mats.bronze);
-  wheel.add(shadowed(hub));
-  for (const sz of [-1, 1]) {
-    const boss = lathe(
-      [
-        [0, 0],
-        [0.1, 0],
-        [0.07, 0.06],
-        [0, 0.08],
-      ],
-      mats.bronze,
-      20,
-    );
-    boss.rotation.y = sz > 0 ? 0 : Math.PI;
-    boss.position.z = sz * (RZ + 0.06);
-    wheel.add(boss);
-  }
-  // 36 只水斗：铜包木，开口朝外；首斗朱漆
-  const bucketGeo = new THREE.BoxGeometry(0.14, 0.12, RZ * 2 + 0.06);
-  const lipGeo = new THREE.PlaneGeometry(0.11, RZ * 2).rotateX(-Math.PI / 2).translate(0, 0.0605, 0);
-  const buckets = new THREE.InstancedMesh(bucketGeo, bucketMat, BUCKETS - 1);
-  const lips = new THREE.InstancedMesh(lipGeo, darkInside, BUCKETS);
-  const firstBucket = new THREE.Mesh(bucketGeo, redMat);
-  wheel.add(shadowed(firstBucket), shadowed(buckets), lips);
-  for (let i = 0; i < BUCKETS; i++) {
-    const a = (i * Math.PI * 2) / BUCKETS;
-    partAt.makeRotationZ(a - Math.PI / 2).setPosition(Math.cos(a) * (WR - 0.04), Math.sin(a) * (WR - 0.04), 0);
-    if (i === 0) firstBucket.applyMatrix4(partAt);
-    else buckets.setMatrixAt(i - 1, partAt);
-    lips.setMatrixAt(i, partAt);
-  }
-  // 轴、轴后的链轮
-  const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.95, 12).rotateX(Math.PI / 2), mats.iron);
-  axle.position.set(WX, WY, WZ - 0.2);
-  root.add(axle);
-  // 轮架：前后两副人字架
-  for (const sz of [-1, 1]) {
-    for (const sx of [-1, 1]) {
-      const leg = box(0.08, WY - PL + 0.1, 0.08, mats.woodDark, 0.01);
-      const len = Math.hypot(0.42, WY - PL);
-      leg.scale.y = len / (WY - PL + 0.1);
-      leg.position.set(WX + sx * 0.21, PL + (WY - PL) / 2, WZ + sz * (RZ + 0.17));
-      leg.rotation.z = sx * Math.atan2(0.42, WY - PL);
-      root.add(leg);
-    }
-    for (const sx of [-1, 1]) {
-      const shoe = box(0.16, 0.08, 0.14, mats.bronzeDark, 0.01);
-      shoe.position.set(WX + sx * 0.42, PL + 0.04, WZ + sz * (RZ + 0.17));
-      root.add(shoe);
-    }
-    const bearing = box(0.2, 0.14, 0.12, mats.bronze, 0.02);
-    bearing.position.set(WX, WY, WZ + sz * (RZ + 0.17));
-    root.add(bearing);
-  }
 
   // ---- 天衡：一根横杆，天关从右头垂下来挡斗
   const tianheng = new THREE.Group();
   const POST_X = WX - WR - 0.01; // 支柱贴着枢轮左沿后头：再往左就贴上木阁了
   const postH = WY + WR + 0.24; // 横梁压低：三壶的长窗和壶座上的名牌从正面看，不被它挡着
-  const tpost = box(0.1, postH - PL, 0.1, mats.wood, 0.01);
-  tpost.position.set(POST_X, PL + (postH - PL) / 2, WZ - 0.34);
-  root.add(tpost);
+  {
+    const z = WZ - 0.34;
+    pile.block(st.timber, [0.1, postH - PL - 0.06, 0.1], [POST_X, PL + (postH - PL - 0.06) / 2, z], { c: 0.01 });
+    pile.block(st.cast, [0.18, 0.026, 0.18], [POST_X, PL + 0.018, z], { c: 0.007 });
+    pile.block(st.cast, [0.13, 0.07, 0.13], [POST_X, PL + 0.062, z], { c: 0.01 });
+    for (const y of [PL + 0.75, WY + 0.2, postH - 0.34]) {
+      pile.block(st.hoop, [0.116, 0.03, 0.116], [POST_X, y, z], { c: 0.004 });
+      pile.nail(st.cast, 0.0095, [POST_X, y, z + 0.058], 'z');
+    }
+    // 柱脚两根斜撑，榫进柱身
+    for (const f of [-1, 1]) pile.block(st.timber, [0.05, 0.42, 0.045], [POST_X, PL + 0.18, z + f * 0.13], { rot: [-f * 0.62, 0, 0], c: 0.006 });
+    // 柱头一只铜叉，夹着横梁的轴
+    pile.block(st.cast, [0.122, 0.05, 0.122], [POST_X, postH - 0.082, z], { c: 0.008 });
+    for (const f of [-1, 1]) pile.block(st.cast, [0.086, 0.13, 0.016], [POST_X, postH - 0.012, z + f * 0.053], { c: 0.006, shape: (v) => (v.x *= 0.8 - v.y * 2.4) });
+  }
   tianheng.position.set(POST_X, postH, WZ - 0.34);
   root.add(tianheng);
-  const beam = box(1.75, 0.07, 0.07, strapMat, 0.01);
-  beam.position.x = 0.55;
-  tianheng.add(beam);
-  const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.16, 16).rotateX(Math.PI / 2), mats.bronze);
-  tianheng.add(shadowed(pivot));
+  {
+    // 横梁：支点处最厚，两头收细；三道铜箍，两头包铜，左头坠一只铜权
+    const b = new Pile();
+    const span = (x0: number, x1: number, h0: number, h1: number) =>
+      b.block(dry.timber, [x1 - x0, 0.08, 0.066], [(x0 + x1) / 2, 0, 0], { c: 0.007, shape: (v) => (v.y *= (h0 + (h1 - h0) * (v.x / (x1 - x0) + 0.5)) / 0.08) });
+    span(-0.325, 0, 0.056, 0.08);
+    span(0, 1.425, 0.08, 0.05);
+    for (const [x, h] of [[-0.31, 0.066], [-0.16, 0.08], [0.3, 0.084], [0.72, 0.076], [1.06, 0.07], [1.41, 0.062]]) b.block(x < -0.3 || x > 1.4 ? dry.cast : dry.hoop, [x < -0.3 || x > 1.4 ? 0.042 : 0.03, h, 0.078], [x, 0, 0], { c: 0.004 });
+    b.turned(dry.cast, [[0, -0.075], [0.034, -0.075], [0.04, -0.07], [0.04, 0.07], [0.034, 0.075], [0.014, 0.078], [0, 0.086]], [0, 0, 0], 'z', 20);
+    // 插竹签的铜鼻
+    b.block(dry.cast, [0.066, 0.046, 0.05], [0.12, 0, 0.056], { c: 0.008 });
+    // 铜权
+    b.rod(dry.hoop, 0.005, 0.07, [-0.26, -0.06, 0], 'y', 6);
+    b.turned(dry.cast, [[0, -0.19], [0.036, -0.19], [0.046, -0.178], [0.05, -0.15], [0.042, -0.122], [0.024, -0.106], [0.014, -0.1], [0.014, -0.09], [0, -0.088]], [-0.26, 0, 0], 'y', 24);
+    b.build(tianheng);
+  }
   // 天关（右头垂下）：脚停在水斗外沿的上方挡斗，不伸进斗圈。
   // 斗圈外沿 1.02，脚离轮轴约 1.09，天衡点头（±0.04 弧度）也碰不到斗；扳手的金头伸在轮面前头。
   const GUAN_LEN = 0.17;
@@ -612,63 +572,16 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   guanFoot.position.set(WR + 0.19, -GUAN_LEN, 0.22);
   tianheng.add(guanFoot);
 
-  // ---- 龙口：平水壶出水，悬在轮顶偏左的水斗上，朝右下
-  // 嘴尖正好在轮顶（x = WX）上方：冷玩时有人把首斗停在「龙头底下」，差了一格（原来嘴尖偏右 0.08，龙身又在左边）
-  const LONG = new THREE.Vector3(WX - 0.4, WY + WR + 0.22, WZ);
-  const dragon = new THREE.Group();
-  dragon.position.copy(LONG);
-  dragon.rotation.z = -0.45;
-  root.add(dragon);
-  {
-    const neck = lathe(
-      [
-        [0.05, 0],
-        [0.065, 0.1],
-        [0.085, 0.2],
-        [0.065, 0.28],
-        [0, 0.3],
-      ],
-      mats.bronze,
-      20,
-    );
-    neck.rotation.y = -Math.PI / 2; // 轴朝 -X：脖子在左，嘴朝右
-    neck.position.x = 0.3;
-    dragon.add(neck);
-    const jaw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 12).rotateZ(-Math.PI / 2), mats.bronze);
-    jaw.position.set(0.37, -0.02, 0);
-    dragon.add(shadowed(jaw));
-    for (const s of [-1, 1]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.12, 8), mats.gold);
-      horn.position.set(0.06, 0.1, s * 0.035);
-      horn.rotation.z = 0.9;
-      dragon.add(horn);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), mats.gold);
-      eye.position.set(0.18, 0.05, s * 0.05);
-      dragon.add(eye);
-      const whisker = box(0.12, 0.006, 0.006, mats.gold);
-      whisker.position.set(0.36, -0.04, s * 0.05);
-      whisker.rotation.z = -0.4;
-      dragon.add(whisker);
-    }
-  }
-  // 星壶壶底接出的水管，绕到龙颈后头
-  {
-    const a = new THREE.Vector3(POT_X[2], B0 + 0.04, POT_Z + POT_R);
-    const b = new THREE.Vector3(LONG.x - 0.02, LONG.y + 0.02, WZ - 0.04);
-    const mid = new THREE.Vector3(a.x, a.y - 0.05, (a.z + b.z) / 2);
-    const curve = new THREE.CatmullRomCurve3([a, mid, b]);
-    const pipe = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.028, 8, false), mats.bronzeDark);
-    root.add(shadowed(pipe));
-  }
+  // ---- 龙口：星壶出水，悬在轮顶那只水斗上（dragon3.ts）
+  const mouth = buildDragon(pile, st);
 
   // ---- 天梯：枢轮轴后端的链轮 → 木阁报时轮轴的链轮
   const chain = new THREE.Group();
   const sprA = new THREE.Vector3(WX, WY, WZ - 0.45);
   const sprB = new THREE.Vector3(TX + W1 / 2 + 0.25, jiLun.position.y, sprA.z);
   for (const p of [sprA, sprB]) {
-    const spr = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.04, 18).rotateX(Math.PI / 2), mats.bronze);
-    spr.position.copy(p);
-    root.add(shadowed(spr));
+    pile.add(dry.cast, gearGeometry(14, 0.118, 0.03, 0.03), place([p.x, p.y, p.z]));
+    pile.turned(dry.hoop, [[0.03, -0.034], [0.052, -0.034], [0.052, 0.034], [0.03, 0.034]], [p.x, p.y, p.z], 'z', 20);
   }
   {
     // 链：两条直段 + 两头半圈，一节一节
@@ -715,43 +628,9 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   // =====================================================================
   //  水路：三级阶台、三壶、共用刻度、天池、闸箱
   // =====================================================================
-  // 阶台：每壶一根方墩，墩顶就是壶底
-  POT_X.forEach((x, i) => {
-    const top = B0 + POT_BASE[i] * U;
-    // 四根立柱 + 两道横枨，不做实墩（实墩是一面红墙，挡掉阶台的层次）
-    for (const sx of [-1, 1])
-      for (const sz of [-1, 1]) {
-        const leg = box(0.06, top - 0.02 - PL, 0.06, mats.woodDark, 0.01);
-        leg.position.set(x + sx * 0.2, PL + (top - 0.02 - PL) / 2, POT_Z + sz * 0.22);
-        root.add(leg);
-        // 榫卯处的铜件：柱脚铜靴、柱头和两道横枨交接处一道铜箍
-        const shoe = box(0.085, 0.05, 0.085, mats.bronze, 0.008);
-        shoe.position.set(leg.position.x, PL + 0.025, leg.position.z);
-        root.add(shoe);
-        for (const yy of [PL + 0.35, top - 0.35, top - 0.07]) {
-          const band = box(0.074, 0.03, 0.074, mats.bronzeDark, 0.005);
-          band.position.set(leg.position.x, yy, leg.position.z);
-          root.add(band);
-        }
-      }
-    for (const yy of [PL + 0.35, top - 0.35]) {
-      const rail = box(0.46, 0.05, 0.5, mats.woodDark, 0.01);
-      rail.position.set(x, yy, POT_Z);
-      rail.scale.set(1, 1, 0.12);
-      rail.position.z = POT_Z + 0.22;
-      root.add(rail);
-    }
-    const cap = box(0.54, 0.04, 0.6, mats.bronzeDark, 0.01);
-    cap.position.set(x, top - 0.02, POT_Z);
-    root.add(cap);
-  });
+  buildStands(pile, st);
   // 三壶后面一块素背板（刻度不画在这儿：离壶太远，斜着看对不上水面）
-  const topAll = B0 + (POT_BASE[0] + POT_CAP[0]) * U;
-  const boardH = topAll - B0 + 0.16;
-  const BX = (POT_X[0] + POT_X[2]) / 2;
-  const board = box(1.72, boardH, 0.04, mats.woodDark, 0.01);
-  board.position.set(BX, B0 - 0.04 + boardH / 2, POT_Z - 0.32);
-  root.add(board);
+  buildBoard(pile, st, (POT_X[0] + POT_X[2]) / 2, 1.72, (POT_BASE[0] + POT_CAP[0]) * U + 0.16);
   // 共用刻度：星壶左边一根立尺，和三只壶的长窗在同一个面上，一格一道，双数刻字；红线在二
   {
     const top = 12 * U;
@@ -759,9 +638,13 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     const ruler = box(w, top + 0.16, 0.03, mats.woodDark, 0.008);
     ruler.position.set(RULER_X, B0 + top / 2, POT_FRONT - 0.02);
     root.add(ruler);
-    const foot = box(0.05, B0 - PL, 0.05, mats.woodDark, 0.008);
-    foot.position.set(RULER_X, PL + (B0 - PL) / 2, POT_FRONT - 0.03);
-    root.add(foot);
+    pile.block(st.timber, [0.055, B0 - PL - 0.02, 0.055], [RULER_X, PL + (B0 - PL) / 2, POT_FRONT - 0.035], { c: 0.007 });
+    pile.block(st.cast, [0.11, 0.05, 0.11], [RULER_X, PL + 0.03, POT_FRONT - 0.035], { c: 0.008 });
+    // 尺两头包铜
+    for (const y of [B0 - 0.088, B0 + top + 0.088]) {
+      pile.block(dry.cast, [w + 0.022, 0.034, 0.048], [RULER_X, y, POT_FRONT - 0.02], { c: 0.006 });
+      pile.nail(mats.gold, 0.009, [RULER_X, y, POT_FRONT + 0.004], 'z');
+    }
     const ppu = 700;
     const c = document.createElement('canvas');
     c.width = Math.round(w * ppu);
@@ -789,199 +672,73 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     root.add(line);
   }
   // 三壶：铜壶，敞口，朝前一条长窗，看得见里头的水面；窗沿一格一道金线
-  const potWater: { body: THREE.Mesh; skin: THREE.Mesh }[] = [];
-  const shownPots = [0, 0, 0];
-  const HALF = 0.62; // 长窗的半角
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0xbfd8d8, roughness: 0.08, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }); // 分两遍画会让阴影缓存每帧都重画
-  const shell = mats.bronze.clone();
-  shell.side = THREE.DoubleSide;
-  shell.onBeforeCompile = mats.bronze.onBeforeCompile;
-  shell.customProgramCacheKey = mats.bronze.customProgramCacheKey;
-  /** 绕壶一圈里的一段（phi = 0 正对玩家） */
-  const wallOf = (pts: [number, number][], from: number, len: number, mat: THREE.Material, seg = 36) =>
-    new THREE.Mesh(new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg, from, len), mat);
-  const rail = POT_R + 0.003;
-  POT_X.forEach((x, i) => {
-    const y0 = B0 + POT_BASE[i] * U;
-    const h = POT_CAP[i] * U;
-    const pot = new THREE.Group();
-    pot.position.set(x, y0, POT_Z);
-    root.add(pot);
-    // 壶身：除了长窗那一段，内外两层
-    pot.add(
-      wallOf([[POT_R, 0], [POT_R, h]], HALF, Math.PI * 2 - HALF * 2, shell),
-      wallOf([[POT_R - 0.014, 0], [POT_R - 0.014, h]], HALF, Math.PI * 2 - HALF * 2, shell),
-      wallOf([[0, -0.03], [POT_R + 0.02, -0.03], [POT_R + 0.02, -0.004], [0, -0.004]], 0, Math.PI * 2, shell, 48),
-      wallOf([[POT_R - 0.014, h], [POT_R - 0.014, h + 0.03], [POT_R + 0.012, h + 0.034], [POT_R + 0.03, h + 0.016], [POT_R, h - 0.004]], 0, Math.PI * 2, shell, 48),
-      wallOf([[POT_R - 0.004, 0], [POT_R - 0.004, h]], -HALF, HALF * 2, glass, 16),
-    );
-    // 窗沿两道金边，左右各一排刻度：一格一道
-    for (const sx of [-1, 1]) {
-      const edge = box(0.016, h, 0.016, mats.gold, 0.004);
-      edge.position.set(Math.sin(sx * HALF) * rail, h / 2, Math.cos(HALF) * rail);
-      pot.add(edge);
-      for (let k = 1; k < POT_CAP[i]; k++) {
-        const t = wallOf([[rail, k * U - 0.004], [rail, k * U + 0.004]], sx > 0 ? HALF - 0.2 : -HALF, 0.2, tickMat, 4);
-        pot.add(t);
-      }
-    }
+  const wall = variant(st.cast, { side: THREE.DoubleSide });
+  wall.userData.grain = 1.7;
+  buildPots(mats, root, pile, st, wall, tickMat);
+  {
     // 星壶的红线：绕壶一道红箍，正好两格高
-    if (i === 2) {
-      const mark = new THREE.Mesh(new THREE.TorusGeometry(POT_R + 0.004, 0.0085, 8, 48).rotateX(Math.PI / 2), redMat);
-      mark.position.y = POT_MARK * U;
-      pot.add(mark);
-    }
+    const mark = new THREE.Mesh(new THREE.TorusGeometry(POT_R + 0.004, 0.0085, 8, 48).rotateX(Math.PI / 2), redMat);
+    mark.position.set(POT_X[2], B0 + POT_MARK * U, POT_Z);
+    root.add(mark);
+  }
+  POT_X.forEach((x, i) => {
     // 壶名刻在壶座正面的一块铜牌上
+    const y = B0 + POT_BASE[i] * U - 0.1;
     const tx = i === 2 ? x + 0.14 : x; // 星壶正面当中有出水管，名牌让到右边
-    const tag = box(0.17, 0.12, 0.02, mats.bronzeDark, 0.006);
-    tag.position.set(tx, y0 - 0.1, POT_Z + 0.305);
-    root.add(tag);
+    pile.block(dry.hoop, [0.18, 0.125, 0.02], [tx, y, POT_Z + 0.305], { c: 0.005 });
+    for (const f of [-1, 1]) pile.nail(mats.gold, 0.0055, [tx + f * 0.077, y, POT_Z + 0.315], 'z');
     const nm = glyph(['日', '月', '星'][i], 0.1, 0.1, { font: FONT_SEAL }, 0xe9be68, 0.95);
-    nm.position.set(tx, y0 - 0.1, POT_Z + 0.317);
+    nm.position.set(tx, y, POT_Z + 0.317);
     root.add(nm);
-    // 水：一段圆柱（隔着窗看），顶上一片亮的水面
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(POT_R - 0.02, POT_R - 0.02, 1, 36, 1, true).translate(0, 0.5, 0), potBody);
-    const skin = new THREE.Mesh(new THREE.CylinderGeometry(POT_R - 0.018, POT_R - 0.018, 0.008, 36), potSkin);
-    body.renderOrder = 1;
-    pot.add(body, skin);
-    potWater.push({ body, skin });
   });
+  const shownPots = [0, 0, 0];
   // 退水壶：座右后角
-  const sink = lathe(
-    [
-      [0, 0],
-      [0.2, 0],
-      [0.24, 0.12],
-      [0.22, 0.24],
-      [0.2, 0.25],
-      [0, 0.25],
-    ],
-    mats.bronzeDark,
-    32,
-  );
-  sink.rotation.x = -Math.PI / 2;
-  sink.position.set(0.3, PL, -0.95);
-  root.add(sink);
+  pile.turned(st.cast, [[0, 0], [0.17, 0], [0.18, 0.012], [0.165, 0.03], [0.205, 0.07], [0.238, 0.12], [0.232, 0.18], [0.2, 0.222], [0.196, 0.236], [0.222, 0.25], [0.22, 0.262], [0.19, 0.262], [0.176, 0.24], [0.19, 0.2], [0.2, 0.12], [0, 0.05]], [0.3, PL, -0.95], 'y', 36);
+  for (const y of [0.09, 0.15]) pile.hoop(st.cast, y > 0.1 ? 0.238 : 0.224, 0.006, [0.3, PL + y, -0.95], 'y', 40, 6);
 
-  // 天池：一只方铜槽，四根柱立在阶台后
-  const tank = new THREE.Group();
-  root.add(tank);
-  const tw = TANK.w;
-  const td = TANK.d;
-  const th = TANK.y1 - TANK.y0;
-  {
-    const floor = box(tw, 0.04, td, strapMat, 0.01);
-    floor.position.set(TANK.x, TANK.y0 + 0.02, TANK.z);
-    tank.add(floor);
-    for (const [w, d, x, z] of [
-      [tw, 0.04, TANK.x, TANK.z + td / 2],
-      [tw, 0.04, TANK.x, TANK.z - td / 2],
-      [0.04, td, TANK.x + tw / 2, TANK.z],
-      [0.04, td, TANK.x - tw / 2, TANK.z],
-    ]) {
-      const wall = box(w, th, d, bucketMat, 0.005);
-      wall.position.set(x, TANK.y0 + th / 2, z);
-      tank.add(wall);
-    }
-    // 沿口一圈压条，中间敞着（看得见池里）
-    for (const [w, d, x, z] of [
-      [tw + 0.08, 0.06, TANK.x, TANK.z + td / 2],
-      [tw + 0.08, 0.06, TANK.x, TANK.z - td / 2],
-      [0.06, td + 0.08, TANK.x + tw / 2, TANK.z],
-      [0.06, td + 0.08, TANK.x - tw / 2, TANK.z],
-    ]) {
-      const lip = box(w, 0.035, d, mats.bronze, 0.008);
-      lip.position.set(x, TANK.y1, z);
-      tank.add(lip);
-    }
-    for (const [sx, sz] of [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ]) {
-      const col = box(0.07, TANK.y0 - PL, 0.07, mats.woodDark, 0.01);
-      col.position.set(TANK.x + (sx * (tw - 0.1)) / 2, PL + (TANK.y0 - PL) / 2, TANK.z + (sz * (td + 0.1)) / 2);
-      tank.add(col);
-    }
-  }
-  // 天池里的水
-  const tankWater = new THREE.Mesh(new THREE.PlaneGeometry(tw - 0.08, td - 0.08).rotateX(-Math.PI / 2), water);
-  tankWater.position.set(TANK.x, TANK.y1 - 0.06, TANK.z);
-  root.add(tankWater);
-  // ---- 水闸的闸架：挂在天池左边。四根杆在 gate3.ts，这里是框、背板和撑脚
-  {
-    const { x, y, w, z } = HOUSE;
-    const D = 0.12;
-    const backing = new THREE.MeshStandardMaterial({ color: 0x16110d, roughness: 0.9 });
-    const backP = box(w - 0.06, w - 0.06, 0.03, backing);
-    backP.position.set(x, y, z - 0.075);
-    root.add(backP);
-    const skinP = box(w, w, 0.03, mats.woodDark, 0.01);
-    skinP.position.set(x, y, z - 0.105);
-    root.add(skinP);
-    for (const sx of [-1, 1]) {
-      const side = box(0.08, w, D, faceMat, 0.012);
-      side.position.set(x + sx * (w / 2 - 0.04), y, z - 0.01);
-      root.add(side);
-      const tb = box(w + 0.06, 0.08, D + 0.02, faceMat, 0.012);
-      tb.position.set(x, y + sx * (w / 2 - 0.04), z - 0.01);
-      root.add(tb);
-      // 内沿一圈金线
-      const g1 = box(0.008, w - 0.16, 0.008, mats.gold);
-      g1.position.set(x + sx * (w / 2 - 0.082), y, z + 0.05);
-      const g2 = box(w - 0.16, 0.008, 0.008, mats.gold);
-      g2.position.set(x, y + sx * (w / 2 - 0.082), z + 0.05);
-      root.add(g1, g2);
-      for (const sy of [-1, 1]) {
-        const boss = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), mats.gold);
-        boss.position.set(x + sx * (w / 2 - 0.04), y + sy * (w / 2 - 0.04), z + 0.06);
-        root.add(boss);
-      }
-      const y0 = y - w / 2;
-      const brace = box(0.05, 0.05, 0.6, mats.bronzeDark, 0.01);
-      brace.position.set(x + sx * 0.36, y0 + 0.06, z - 0.42);
-      root.add(brace);
-      const strut = box(0.05, y0 - B0 + 0.1, 0.05, mats.woodDark, 0.01);
-      strut.position.set(x + sx * 0.36, B0 + (y0 - B0 + 0.1) / 2, z - 0.7);
-      root.add(strut);
-    }
-  }
+  // 天池、水闸的闸架。四根杆在 gate3.ts
+  const spout = buildTank(pile, st, tubMat);
+  buildHouse(pile, st, faceMat);
+
   // 闸板：天池正面左端的一块铜板，挡着一道出水口；金头的杆抬到顶，它才提过口子（抬一档还盖着）
   const GATE_Y = TANK.y0 + 0.13;
+  const front = TANK.z + TANK.d / 2;
   const holeP = box(0.16, 0.05, 0.02, new THREE.MeshBasicMaterial({ color: 0x030506 }));
-  holeP.position.set(GATE_X, TANK.y0 + 0.13, TANK.z + td / 2 + 0.014);
+  holeP.position.set(GATE_X, TANK.y0 + 0.13, front + 0.014);
   root.add(holeP);
-  const gate = box(0.22, 0.25, 0.024, mats.gold, 0.006);
-  gate.position.set(GATE_X, GATE_Y, TANK.z + td / 2 + 0.036);
+  const gate = new THREE.Group();
+  gate.position.set(GATE_X, GATE_Y, front + 0.036);
   root.add(gate);
-  for (const sx of [-1, 1]) {
-    const guide = box(0.03, 0.42, 0.05, mats.bronzeDark, 0.006);
-    guide.position.set(GATE_X + sx * 0.13, TANK.y0 + 0.2, TANK.z + td / 2 + 0.034);
-    root.add(guide);
-  }
-  // 出水的弯铜管：从天池底下斜着伸到月壶口上
-  const mouthP = new THREE.Vector3(POT_X[1] + 0.05, B0 + (POT_BASE[1] + POT_CAP[1]) * U + 0.13, POT_Z + 0.02);
   {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(GATE_X - 0.02, TANK.y0 + 0.03, TANK.z + 0.24),
-      new THREE.Vector3(GATE_X - 0.04, TANK.y0 - 0.1, TANK.z + 0.22),
-      new THREE.Vector3((GATE_X + mouthP.x) / 2 - 0.02, (TANK.y0 + mouthP.y) / 2 - 0.02, TANK.z + 0.12),
-      new THREE.Vector3(mouthP.x + 0.02, mouthP.y + 0.08, mouthP.z),
-      mouthP,
-    ]);
-    root.add(shadowed(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.036, 12, false), mats.bronze)));
-    const lipR = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.01, 8, 24).rotateX(Math.PI / 2), mats.gold);
-    lipR.position.copy(mouthP);
-    root.add(lipR);
+    const b = new Pile();
+    b.block(mats.bronze, [0.21, 0.24, 0.016], [0, 0, 0], { c: 0.004 });
+    for (const f of [-1, 1]) {
+      b.block(dry.hoop, [0.018, 0.25, 0.024], [f * 0.1, 0, 0], { c: 0.004 });
+      b.block(dry.hoop, [0.22, 0.018, 0.024], [0, f * 0.116, 0], { c: 0.004 });
+      for (const g of [-1, 1]) b.nail(mats.gold, 0.008, [f * 0.072, g * 0.088, 0.008], 'z');
+    }
+    // 正中一只衔环的钮
+    b.nail(mats.gold, 0.026, [0, 0.03, 0.008], 'z');
+    b.hoop(mats.gold, 0.034, 0.0055, [0, -0.004, 0.02], 'z', 28, 7);
+    b.build(gate);
   }
-  // 一道水：管口落进月壶
-  const streamMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 0.75, 0.85), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-  const s1 = new THREE.Vector3(mouthP.x, B0 + POT_BASE[1] * U + 0.02, mouthP.z);
-  const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, mouthP.y - s1.y, 10, 1, true), streamMat);
-  stream.position.copy(mouthP).add(s1).multiplyScalar(0.5);
-  stream.visible = false;
-  root.add(stream);
+
+  // 不动的都攒齐了，并成一种料一件；阁里的雕花、瓦、栏杆另并
+  pile.build(root);
+  fuse(jiLun);
+  fuse(ge, [jiLun]);
+  fuse(root, [ge, wheel, tianheng, chain, gate]);
+
+  // =====================================================================
+  //  水
+  // =====================================================================
+  const water = buildWater(root);
+  // 闸口喷进小铜斗，再从弯管口落进月壶
+  const sluice = new Pour(root, 0.026).along([spout.hole, spout.hole.clone().add(new THREE.Vector3(0, -0.02, 0.045)), spout.cup.clone().add(new THREE.Vector3(0, 0.06, 0)), spout.cup]);
+  const MOON = 1;
+  const fall = new Pour(root, 0.028).down(spout.mouth.clone().add(new THREE.Vector3(0, 0.01, 0)), () => water.pots[MOON].y(), () =>
+    water.pots[MOON].drop(0.05 + (Math.random() - 0.5) * 0.03, 0.02 + (Math.random() - 0.5) * 0.03, 2.2),
+  );
 
   // =====================================================================
   //  点了就凑近的范围
@@ -1014,8 +771,6 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     const mat = m.material as THREE.Material;
     if (mat.transparent || mat instanceof THREE.MeshBasicMaterial || m.geometry.boundingSphere!.radius < 0.035) m.castShadow = false;
   });
-  // 加色的、刻字的不投影
-  stream.castShadow = false;
 
   // =====================================================================
   //  状态
@@ -1023,26 +778,27 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   const setGate = (dy: number) => {
     gate.position.y = GATE_Y + dy;
   };
-  const setTank = (k: number) => {
-    tankWater.visible = k > 0.01;
-    tankWater.position.y = TANK.y0 + 0.05 + (th - 0.11) * k;
-  };
-  const setStream = (k: number) => {
-    stream.visible = k > 0.01;
-    streamMat.opacity = 0.55 * k;
-  };
   const setPots = (lv: readonly number[]) => {
     lv.forEach((v, i) => {
       shownPots[i] = v;
-      const { body, skin } = potWater[i];
-      body.visible = skin.visible = v > 0.02;
-      body.scale.y = Math.max(0.001, v * U);
-      skin.position.y = v * U;
+      water.pots[i].set(v);
     });
+  };
+  const pour = async (on: boolean) => {
+    if (on) {
+      void sluice.open(0.16);
+      await wait(0.32);
+      await fall.open(0.2);
+    } else {
+      void sluice.close(0.2);
+      await wait(0.3);
+      await fall.close(0.2);
+      water.pots[MOON].slosh(0.05, 0.4);
+    }
   };
   const surface = (i: number) => B0 + (POT_BASE[i] + shownPots[i]) * U;
   setPots([0, 0, 0]);
-  setTank(1);
+  water.tank(1);
 
   const at = {
     whole: new THREE.Vector3(0.15, 2.45, 0),
@@ -1050,12 +806,10 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     gate: new THREE.Vector3(HOUSE.x, HOUSE.y, HOUSE.z),
   };
 
-  let streamT = 0;
-  const update = (dt: number) => {
-    if (stream.visible) {
-      streamT += dt;
-      stream.scale.x = stream.scale.z = 1 + 0.12 * Math.sin(streamT * 23);
-    }
+  const update = (dt: number, t: number) => {
+    water.tick(dt, t);
+    sluice.tick(t);
+    fall.tick(t);
   };
 
   return {
@@ -1067,8 +821,11 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     zoneGe,
     at,
     setGate,
-    setTank,
-    setStream,
+    setTank: water.tank,
+    pour,
+    water: water.pots,
+    bucket: water.bucket,
+    bucketDrop: water.bucketDrop,
     setPots,
     surface,
     wheel,
@@ -1076,7 +833,7 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     tianheng,
     guan,
     chain,
-    mouth: new THREE.Vector3(WX, WY + WR + 0.01, WZ),
+    mouth,
     sinkMouth: new THREE.Vector3(0.3, PL + 0.25, -0.95),
     update,
   };

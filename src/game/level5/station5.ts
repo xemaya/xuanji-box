@@ -4,6 +4,7 @@ import { buildLens } from '../items';
 import { chartOfSky, starmapCanvas } from '../level8/starmap';
 import type { Sky } from '../sky';
 import { box, canvasTex, disc, hitMat, lathe, shadowed, SUNLIT, variant } from '../mats';
+import { lowSun } from '../study';
 import { backdrop, brushes, deskProps, screenLeaves, screenOrnaments } from './decor5';
 import { BAND, carveCanvas, flowerCanvas, K, specksCanvas } from './flower5';
 import { DX, DY, L5_DESK, SCREEN, SEATS, SUN_SEAT, type Pic, type Trace } from './logic';
@@ -241,25 +242,60 @@ function glowSprite(size: number, color = 0xfff0d0): THREE.Sprite {
   return s;
 }
 
-/** 窗棂的影子（正午日光的图案）：直棂窗，两道横档 */
-function latticeCookie(): THREE.Texture {
+/** 窗光的半张角：盖得住案面，也盖得住案西边那片地 */
+const WIN_A = 0.5;
+/**
+ * 南窗的影子。正中那一块照旧落在案南边（位置、粗细都没动：镜花落不到那里）；
+ * 往下的窗格照着案外的方砖地。中间隔一道宽横档：案上那一截和北屏的上半截仍在暗里，花才看得清。
+ */
+function windowCookie(from: THREE.Vector3, to: THREE.Vector3): THREE.Texture {
+  const N = 1024;
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = c.height = N;
   const g = c.getContext('2d')!;
   g.fillStyle = '#000';
-  g.fillRect(0, 0, 256, 256);
+  g.fillRect(0, 0, N, N);
+  // 真窗（南墙 z = 45，宽 11.5，窗台 −2.5）投到这盏灯的画面里
+  const cam = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(WIN_A * 2), 1, 1, 100);
+  cam.position.copy(from);
+  cam.lookAt(to);
+  cam.updateMatrixWorld();
+  const at = (x: number, y: number): [number, number] => {
+    const v = new THREE.Vector3(x, y, 45).project(cam);
+    return [((v.x + 1) / 2) * N, ((1 - v.y) / 2) * N];
+  };
+  const quad = (x0: number, x1: number, y0: number, y1: number, col: string) => {
+    g.fillStyle = col;
+    g.beginPath();
+    for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) g.lineTo(...at(x, y));
+    g.fill();
+  };
+  g.save();
+  g.beginPath();
+  g.rect(0, N * 0.665, N, N);
+  g.clip();
+  quad(-5.75, 5.75, -2.5, 15, '#fff');
+  for (let i = 0; i <= 10; i++) quad(-5.75 + i * 1.15 - (i % 5 ? 0.1 : 0.24), -5.75 + i * 1.15 + (i % 5 ? 0.1 : 0.24), -2.5, 15, '#000');
+  for (let y = -2.5; y < 15; y += 2.9) quad(-5.75, 5.75, y - 0.12, y + 0.12, '#000');
+  g.restore();
+  // 正中：原来半张角 0.21 的那一张，按张角缩进来
+  const k = Math.tan(0.21) / Math.tan(WIN_A);
+  g.save();
+  g.translate((N * (1 - k)) / 2, (N * (1 - k)) / 2);
+  g.scale((N * k) / 256, (N * k) / 256);
   g.fillStyle = '#fff';
   g.fillRect(20, 30, 216, 196);
   g.fillStyle = '#000';
-  for (let i = 1; i <= 6; i++) g.fillRect(20 + i * 30.8 - 3, 0, 6, 256);
-  g.fillRect(0, 98, 256, 7);
-  g.fillRect(0, 162, 256, 7);
-  const blur = document.createElement('canvas');
-  blur.width = blur.height = 256;
-  const b = blur.getContext('2d')!;
+  for (let i = 1; i <= 6; i++) g.fillRect(20 + i * 30.8 - 3, 28, 6, 200);
+  g.fillRect(20, 98, 216, 7);
+  g.fillRect(20, 162, 216, 7);
+  g.restore();
+  const out = document.createElement('canvas');
+  out.width = out.height = N;
+  const b = out.getContext('2d')!;
   b.filter = 'blur(4px)';
   b.drawImage(c, 0, 0);
-  return canvasTex(blur);
+  return canvasTex(out);
 }
 
 export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' | 'guest'>): Station5 {
@@ -348,7 +384,7 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
   //  围屏：北、东、西三面矮屏，黑漆断纹，细的紫檀框。东面那扇在镜头这边，做矮一截
   // =====================================================================
   // 黑漆：压暗、清漆层收一点（G3 美术评审 r1：原来那样读成烟色亚克力）
-  const lacquer = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.4, 0.34, 0.3), roughness: 0.45, clearcoat: 0.4, clearcoatRoughness: 0.38 });
+  const lacquer = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.72, 0.56, 0.45), roughness: 0.42, clearcoat: 0.55, clearcoatRoughness: 0.3 });
   useL5Tex(lacquer, 'l5_ping', { repeat: [1, 1] });
   const screenPanel = (len: number, h: number, along: 'x' | 'z', face: 1 | -1) => {
     const g = new THREE.Group();
@@ -987,10 +1023,10 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
   sun.shadow.camera.near = 8;
   sun.shadow.camera.far = 50;
   root.add(sun, sun.target);
-  const windowLight = new THREE.SpotLight(0xffd29a, 0, 0, 0.21, 0.45, 0);
-  windowLight.map = latticeCookie();
+  const windowLight = new THREE.SpotLight(0xffd29a, 0, 0, WIN_A, 0.08, 0);
   windowLight.position.copy(SUN_POS).add(V(0, 1, 2));
   windowLight.target.position.set(0.4, 0, 26.6);
+  windowLight.map = windowCookie(windowLight.position, windowLight.target.position);
   windowLight.castShadow = true;
   windowLight.shadow.mapSize.set(2048, 2048);
   windowLight.shadow.bias = -0.0004;
@@ -998,6 +1034,10 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
   windowLight.shadow.camera.near = 8;
   windowLight.shadow.camera.far = 60;
   root.add(windowLight, windowLight.target);
+  // 案面晒着日头，红木反上来的一层暖光：只有竖着的、朝下的面接得到，案面自己不接。
+  // 用半球光不用点光：点光在漆屏和错金线上各留一团橙色的亮斑，像屏后有盏灯
+  const bounce = new THREE.HemisphereLight(0x000000, 0xffa877, 0);
+  root.add(bounce);
   // 冷的天光：从北边高处来，给铜和玉一道冷边（第一关暖烛冷月在白天的替身）
   const sky = new THREE.DirectionalLight(0xa9bddb, 0);
   sky.position.set(-6, 16, 10);
@@ -1345,6 +1385,12 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
     shaftMat.uniforms.opacity.value = on * 0.4 * (1 - 0.7 * hh);
     placeShaft(spot);
     const vis = on > 0.01;
+    bounce.intensity = on * 1.8 * (1 - 0.3 * hh);
+    if (vis) {
+      lowSun.at = windowLight;
+      lowSun.gain = 0.3;
+    }
+    bounce.visible = vis;
     shaft.visible = sun.visible = windowLight.visible = sky.visible = jadeLamp.visible = endLamp.visible = vis;
     showLight(last);
   };

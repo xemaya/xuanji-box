@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { buildJadeDisc } from '../items';
+import { ripples, type Ripples } from '../../engine/water';
 import { box, canvasTex, FONT_SEAL, fretCanvas, inlay, lathe, shadowed } from '../mats';
+import { patina } from './clay';
+import { castDragons } from './dragon2';
+import { bridges, castHoops, gapLines, type Hoop, inlaidTicks, sleeves } from './hoops2';
 import { FINGER_AT, FINGER_HALF, RING_N, stopArc } from './logic';
 import { jadeL2, useL2Tex } from './tex2';
 
@@ -140,45 +144,6 @@ function goldInlay(c: HTMLCanvasElement, glow = 0): THREE.MeshStandardMaterial {
   return m;
 }
 
-/** 沿曲线扫出一条粗细会变的圆管（龙身）。u 绕身一周，v 从尾到头 */
-function sweep(curve: THREE.Curve<THREE.Vector3>, segs: number, radial: number, radius: (t: number) => number): THREE.BufferGeometry {
-  const frames = curve.computeFrenetFrames(segs, false);
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  const P = new THREE.Vector3();
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    curve.getPointAt(t, P);
-    const N = frames.normals[i];
-    const B = frames.binormals[i];
-    const r = radius(t);
-    for (let j = 0; j <= radial; j++) {
-      const a = (j / radial) * Math.PI * 2;
-      const cx = Math.cos(a);
-      const sx = Math.sin(a);
-      const dx = N.x * cx + B.x * sx;
-      const dy = N.y * cx + B.y * sx;
-      const dz = N.z * cx + B.z * sx;
-      pos.push(P.x + dx * r, P.y + dy * r, P.z + dz * r);
-      nor.push(dx, dy, dz);
-      uv.push(j / radial, t);
-      if (i < segs && j < radial) {
-        const p0 = i * (radial + 1) + j;
-        const p1 = p0 + radial + 1;
-        idx.push(p0, p1, p0 + 1, p1, p1 + 1, p0 + 1);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  return g;
-}
-
 /** 鳞：一排压一排的半圆瓦，亮处是鳞尖。当凹凸贴图用 */
 function scaleTexture(): THREE.CanvasTexture {
   const W = 256;
@@ -211,65 +176,8 @@ function scaleTexture(): THREE.CanvasTexture {
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(3, 15);
+  t.repeat.set(2, 2);
   return t;
-}
-
-/** 龙首：朝 +X，头顶平着好托环。角、鬃、须都是扫出来的弯管，不用圆锥拼（G3 美术评审：球拼的头、刺猬似的金刺） */
-function dragonHead(skin: THREE.Material, trim: THREE.Material, eye: THREE.Material, at: THREE.Vector3): THREE.Group {
-  const h = new THREE.Group();
-  h.position.copy(at);
-  const blob = (r: number, sx: number, sy: number, sz: number, x: number, y: number, z: number, mat = skin) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 16), mat);
-    m.scale.set(sx, sy, sz);
-    m.position.set(x, y, z);
-    h.add(m);
-    return m;
-  };
-  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const strand = (pts: THREE.Vector3[], r0: number, r1: number, mat: THREE.Material, segs = 24) => {
-    const c = new THREE.CatmullRomCurve3(pts);
-    const m = new THREE.Mesh(sweep(c, segs, 8, (t) => THREE.MathUtils.lerp(r0, r1, t)), mat);
-    h.add(m);
-    return m;
-  };
-  blob(0.17, 1.1, 0.84, 0.95, 0, 0, 0); // 颅
-  blob(0.12, 1.55, 0.66, 0.82, 0.25, -0.02, 0); // 上吻
-  blob(0.07, 1.6, 0.5, 1.2, 0.33, 0.035, 0); // 吻背一道棱
-  // 鼻：两团往上卷的鼻翼
-  for (const s of [-1, 1]) {
-    const nose = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.013, 8, 16, Math.PI * 1.4), trim);
-    nose.position.set(0.41, 0.04, s * 0.045);
-    nose.rotation.set(0, s * 0.4, 0.6);
-    h.add(nose);
-  }
-  // 下颌张开，口里一条卷舌
-  const jaw = blob(0.1, 1.55, 0.34, 0.78, 0.2, -0.15, 0);
-  jaw.rotation.z = -0.38;
-  strand([V(0.12, -0.1, 0), V(0.26, -0.13, 0), V(0.36, -0.08, 0), V(0.38, -0.02, 0)], 0.022, 0.008, trim, 16);
-  for (const s of [-1, 1]) {
-    // 目：金珠、黑瞳，眉棱压在上面
-    blob(0.036, 1, 1, 1, 0.1, 0.07, s * 0.125, trim);
-    blob(0.017, 1, 1, 0.5, 0.125, 0.075, s * 0.152, eye);
-    blob(0.055, 1.6, 0.48, 0.72, 0.08, 0.125, s * 0.11);
-    // 角：从眉后起，贴着环底往后弯，梢上翘；中段分一叉
-    strand([V(-0.06, 0.12, s * 0.08), V(-0.24, 0.17, s * 0.12), V(-0.44, 0.15, s * 0.16), V(-0.58, 0.22, s * 0.2)], 0.034, 0.006, trim);
-    strand([V(-0.3, 0.16, s * 0.13), V(-0.36, 0.24, s * 0.17), V(-0.42, 0.27, s * 0.21)], 0.016, 0.004, trim, 12);
-    // 须：从吻边飘出去，卷一圈
-    strand([V(0.36, -0.03, s * 0.08), V(0.5, -0.02, s * 0.18), V(0.54, -0.14, s * 0.27), V(0.46, -0.24, s * 0.3), V(0.4, -0.18, s * 0.33)], 0.012, 0.004, trim, 28);
-    // 牙
-    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.07, 6), trim);
-    fang.position.set(0.33, -0.08, s * 0.06);
-    fang.rotation.z = Math.PI;
-    h.add(fang);
-    // 腮后的鬃：几缕往后飘的火焰形
-    for (let k = 0; k < 4; k++) {
-      const y0 = 0.04 - k * 0.07;
-      const z0 = s * (0.13 + 0.01 * k);
-      strand([V(-0.1, y0, z0), V(-0.26, y0 - 0.02, z0 + s * 0.05), V(-0.4, y0 + 0.03, z0 + s * 0.04), V(-0.5 - 0.03 * k, y0 - 0.04, z0 + s * 0.08)], 0.03, 0.004, skin, 20);
-    }
-  }
-  return shadowed(h);
 }
 
 export interface Armillary {
@@ -280,6 +188,8 @@ export interface Armillary {
   yaw: number;
   screws: THREE.Group[];
   floats: THREE.Mesh[];
+  /** 十字槽里的水面细波 */
+  ripple: Ripples;
   drawer: THREE.Group;
   drawerBay: THREE.Group;
   eye: THREE.Object3D;
@@ -438,6 +348,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const chanMat = new THREE.MeshStandardMaterial({ color: 0x0b0d0e, roughness: 0.9, metalness: 0.2 });
   // 水面不能太镜：顶灯的镜面反射一进泛光就是一团白，正好盖住浮标
   const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x1c3a40, roughness: 0.2, metalness: 0, specularIntensity: 0.35, transparent: true, opacity: 0, clearcoat: 0.25, clearcoatRoughness: 0.2 });
+  const ripple = ripples(waterMat, { up: 'z', size: 1.1, still: 0.3 });
   const waters: THREE.Mesh[] = [];
   // 「注水取平」竖排一行，字头朝中柱（从外往里看是正的）
   const mottoCanvas = (() => {
@@ -519,6 +430,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   pool.position.y = BH + 0.06;
   base.add(pool);
   waters.push(pool);
+  pool.onBeforeRender = () => ripple.tick(performance.now() / 1000);
   // 浮标：朱漆小球，带一根金针
   const floatMat = new THREE.MeshPhysicalMaterial({ color: 0xa3211a, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 });
   const floats: THREE.Mesh[] = [];
@@ -607,136 +519,49 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   column.rotation.x = -Math.PI / 2;
   tiltG.add(column);
 
-  // 四条云龙：尾巴盘在十字臂上，身子拧着往上，头顶着地平环、嘴探出环外
-  const dragonMat = bronze.clone();
-  dragonMat.map = bronze.map!.clone();
-  dragonMat.map.repeat.set(1, 4);
-  dragonMat.map.needsUpdate = true;
-  dragonMat.bumpMap = scaleTexture();
-  dragonMat.bumpScale = 1.6;
-  dragonMat.roughness = 0.55;
-  // 全金属 + 细鳞凹凸会把冷的环境光反成一身锡灰；降一点金属度、压暖底色，龙才是铜的
-  dragonMat.metalness = 0.75;
-  dragonMat.color.setRGB(1.35, 0.95, 0.55);
+  // 四条云龙：尾巴绕着云座盘一圈，身子拧着往上，头顶住地平环，一只前爪从外沿扣住（dragon2.ts）
+  const RING_Y = CY - BH - 0.062; // 地平环的底面
+  const dragonSkin = patina(bronze.clone());
+  dragonSkin.metalness = 0.85;
+  dragonSkin.roughness = 0.58;
+  dragonSkin.color.setRGB(1.25, 1.12, 0.84);
   // AI 贴图 l2_dragon（铜鳞，颜色 + 凹凸同一张）；没到之前用程序化的鳞
-  useL2Tex(dragonMat, 'l2_dragon', { repeat: [2, 12], bump: 0.5 });
-  // 鳍、爪、角、须：旧金色，不是亮金——满身亮金刺像刺猬
-  const finMat = mats.gold.clone();
-  finMat.color.multiplyScalar(0.62);
-  finMat.roughness = 0.5;
-  const RING_Y = CY - BH - 0.05; // 地平环的底面
-  const UP = new THREE.Vector3(0, 1, 0);
-  const dragons: THREE.Group[] = [];
-  for (let i = 0; i < 4; i++) {
-    const a = Math.PI / 4 + (i * Math.PI) / 2;
-    const g = new THREE.Group();
-    g.rotation.y = -a;
-    const flip = i % 2 ? -1 : 1; // 相邻两条朝相反的方向拧
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.82, 0.12, -0.2 * flip),
-      new THREE.Vector3(1.12, 0.07, 0.16 * flip),
-      new THREE.Vector3(1.5, 0.42, 0.34 * flip),
-      new THREE.Vector3(1.3, 1.02, -0.3 * flip),
-      new THREE.Vector3(1.72, 1.62, 0.26 * flip),
-      new THREE.Vector3(2.04, 2.16, -0.1 * flip),
-      new THREE.Vector3(2.14, RING_Y - 0.22, 0),
-    ]);
-    const radius = (t: number) => 0.045 + 0.095 * THREE.MathUtils.smoothstep(t, 0, 0.3) - 0.02 * THREE.MathUtils.smoothstep(t, 0.75, 1);
-    g.add(shadowed(new THREE.Mesh(sweep(curve, 96, 14, radius), dragonMat)));
-    // 背鳍：沿着脊背密密的一排小齿，往尾巴那边倒，两头收小
-    const P = new THREE.Vector3();
-    const T = new THREE.Vector3();
-    const O = new THREE.Vector3();
-    const FINS = 24;
-    for (let k = 0; k < FINS; k++) {
-      const t = 0.06 + (k / (FINS - 1)) * 0.86;
-      curve.getPointAt(t, P);
-      curve.getTangentAt(t, T);
-      O.set(P.x, 0, P.z).normalize().multiplyScalar(0.75).add(UP.clone().multiplyScalar(0.5));
-      O.addScaledVector(T, -O.dot(T)).normalize();
-      const out = O.clone();
-      O.addScaledVector(T, -0.55).normalize();
-      const size = 0.55 + 0.45 * Math.sin(Math.PI * (k / (FINS - 1)));
-      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.1, 4), finMat);
-      fin.quaternion.setFromUnitVectors(UP, O);
-      // 鳍面顺着身子：把鳍的扁面转到与切线共面
-      const tl = T.clone().applyQuaternion(fin.quaternion.clone().invert());
-      fin.rotateY(-Math.atan2(tl.z, tl.x));
-      fin.scale.set(size, size, 0.28 * size);
-      fin.position.copy(P).addScaledVector(out, radius(t) + 0.03 * size);
-      g.add(fin);
-    }
-    // 一对前肢：从身侧探出去，爪张着
-    const legAt = curve.getPointAt(0.58, new THREE.Vector3());
-    for (const sz of [-1, 1]) {
-      const leg = new THREE.CatmullRomCurve3([
-        legAt.clone(),
-        legAt.clone().add(new THREE.Vector3(0.05, 0.05, sz * 0.2)),
-        legAt.clone().add(new THREE.Vector3(0.17, -0.02, sz * 0.27)),
-        legAt.clone().add(new THREE.Vector3(0.27, -0.1, sz * 0.25)),
-      ]);
-      const limb = new THREE.Mesh(sweep(leg, 20, 8, (t) => 0.062 - 0.024 * t), dragonMat);
-      g.add(shadowed(limb));
-      const wrist = leg.getPointAt(1);
-      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), dragonMat);
-      paw.position.copy(wrist);
-      paw.scale.set(1.2, 0.8, 1.1);
-      g.add(paw);
-      for (let c = 0; c < 4; c++) {
-        // 三趾朝前张开，一趾在后
-        const back = c === 3;
-        const dir = back ? new THREE.Vector3(-0.5, -0.8, 0) : new THREE.Vector3(0.75, -0.6, (c - 1) * 0.5);
-        dir.normalize();
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.1, 6), finMat);
-        claw.quaternion.setFromUnitVectors(UP, dir);
-        claw.position.copy(wrist).addScaledVector(dir, 0.085);
-        g.add(claw);
-      }
-    }
-    g.add(dragonHead(dragonMat, finMat, mats.bronzeDark, new THREE.Vector3(2.2, RING_Y - 0.17, 0)));
-    // 尾梢压着一朵云
-    const cloud = lathe(
-      [
-        [0, 0],
-        [0.3, 0],
-        [0.33, 0.04],
-        [0.24, 0.09],
-        [0.12, 0.11],
-        [0, 0.11],
-      ],
-      mats.bronzeDark,
-      24,
-    );
-    cloud.rotation.x = -Math.PI / 2;
-    cloud.position.set(0.98, 0, 0);
-    cloud.scale.set(1.25, 1, 1);
-    g.add(cloud);
-    tiltG.add(g);
-    dragons.push(g);
-  }
+  dragonSkin.bumpMap = scaleTexture();
+  dragonSkin.bumpScale = 1.6;
+  useL2Tex(dragonSkin, 'l2_dragon', { bump: 1.4 });
+  const dragonCast = patina(bronze.clone());
+  dragonCast.roughness = 0.56;
+  const dragons = castDragons(RING_Y, dragonSkin, dragonCast);
+  tiltG.add(...dragons);
 
   // ---------- 六合仪 ----------
   const sphere = new THREE.Group();
   sphere.position.y = CY - BH;
   tiltG.add(sphere);
-  const horizon = band(2.08, 2.44, 0.1, mats.bronze, ringFace);
-  horizon.rotation.x = Math.PI / 2;
-  sphere.add(horizon);
+  // 地平环、子午双环、卯酉环固定在一起，并成两张网：素铜的环身（起线、凹槽、卡箍、铆钉、嵌金刻度）和带云纹的大面
+  const lie = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  const stand = new THREE.Matrix4().makeRotationY(Math.PI / 2);
+  const horizon: Hoop = { rIn: 2.08, rOut: 2.44, thick: 0.1, at: lie, face: true, seg: 128 };
+  const merid = [-1, 1].map((sx): Hoop => ({ rIn: 2.14, rOut: R_MERID + 0.02, thick: 0.055, at: new THREE.Matrix4().makeTranslation(sx * 0.075, 0, 0).multiply(stand), face: true }));
+  const pv: Hoop = { rIn: 2.2, rOut: 2.3, thick: 0.05, at: new THREE.Matrix4(), face: false };
+  const D = Math.PI / 180;
+  const ringCast = patina(bronze.clone());
+  ringCast.roughness = 0.5;
+  sphere.add(
+    ...castHoops([horizon, ...merid, pv], ringCast, ringFace, [
+      // 卡箍夹在两支之间，让开龙爪
+      ...sleeves(horizon, [75, 165, 255, 345].map((v) => v * D)),
+      ...bridges(R_MERID + 0.02, 0.118, stand, [62, 90, 118, 242, 298].map((v) => v * D)),
+      ...inlaidTicks(horizon, 24, 2.108, 2.158, 7.5 * D, 0.007),
+      ...inlaidTicks(horizon, 120, 2.112, 2.13, 1.5 * D, 0.003),
+    ]),
+  );
   // 地平环上的十二支
   const dirs = ['午', '未', '申', '酉', '戌', '亥', '子', '丑', '寅', '卯', '辰', '巳'];
-  const hzC = ringCanvas(2.6, 2.26, dirs, 76, { ticks: [24, 2.11, 2.16] });
+  const hzC = ringCanvas(2.6, 2.26, dirs, 76);
   const hz = flatDecal(hzC, 2.6, goldInlay(hzC));
   hz.position.y = 0.068;
   sphere.add(hz);
-  for (const sx of [-1, 1]) {
-    const m = band(2.14, R_MERID + 0.02, 0.055, mats.bronze, ringFace);
-    m.rotation.y = Math.PI / 2;
-    m.position.x = sx * 0.075;
-    sphere.add(m);
-  }
-  // 卯酉环（细一些，只为把球形撑起来）
-  const pv = band(2.2, 2.3, 0.05, mats.bronzeDark);
-  sphere.add(pv);
 
   // ---------- 极轴及其上的各环 ----------
   const axisG = new THREE.Group();
@@ -793,6 +618,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   wallDark.color.setRGB(0.4, 0.36, 0.34);
   const fingerMat = new THREE.MeshPhysicalMaterial({ color: 0xb3261a, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2, emissive: 0x7a120a, emissiveIntensity: 0.5 });
   const TOP = RING_H + 0.012;
+  const giltLine = patina(gilt.clone());
   const at = (r: number, a: number, y: number) => new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r);
   const rings = RING_R.map(([r0, r1], k) => {
     const g = new THREE.Group();
@@ -820,6 +646,10 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     body.add(lid);
     body.rotation.x = -Math.PI / 2;
     g.add(body);
+    // 两沿各起一道细线（矮过拨齿的底）
+    const lines = new THREE.Mesh(gapLines(r0, r1, TOP + 0.001, -Math.PI / 2 + half, Math.PI * 1.5 - half), k === 0 ? giltLine : ringCast);
+    lines.receiveShadow = true;
+    body.add(lines);
     // 缺口两侧包金：远看也认得出口在哪儿
     for (const sx of [-1, 1]) {
       const cheek = box(0.03, RING_H * 2 + 0.05, r1 - r0 + 0.035, cheeks[k], 0.008);
@@ -890,15 +720,20 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   const four = new THREE.Group();
   four.visible = false;
   axisG.add(four);
-  const ringA = band(1.24, 1.36, 0.07, mats.bronze, ringFace);
-  four.add(ringA);
-  const ringB = band(1.14, 1.24, 0.055, mats.bronze, ringFace);
-  ringB.rotation.y = Math.PI / 2;
-  four.add(ringB);
+  four.add(
+    ...castHoops(
+      [
+        { rIn: 1.24, rOut: 1.36, thick: 0.07, at: new THREE.Matrix4(), face: true },
+        { rIn: 1.14, rOut: 1.24, thick: 0.055, at: stand, face: true },
+      ],
+      ringCast,
+      ringFace,
+    ),
+  );
   const decG = new THREE.Group();
   four.add(decG);
-  const ringC = band(0.64, 0.74, 0.05, gilt);
-  decG.add(ringC);
+  const giltCast = patina(gilt.clone());
+  decG.add(...castHoops([{ rIn: 0.64, rOut: 0.74, thick: 0.05, at: new THREE.Matrix4(), face: false, seg: 96 }], giltCast, giltCast));
   const jade = buildJadeDisc(mats);
   jade.rotation.x = -Math.PI / 2;
   jade.scale.setScalar(1.25);
@@ -954,6 +789,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     yaw: northYaw,
     screws,
     floats,
+    ripple,
     drawer,
     drawerBay,
     eye,

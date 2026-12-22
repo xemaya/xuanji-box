@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { canvasTex } from '../mats';
+import { lowSun } from '../study';
 
 /**
  * 第六关自己的一处位置：书斋北侧（-Z），书案后方靠北墙（WORLD「书斋里有什么」）。
  * 钟磬架立在地上，候气案摆在架前，谱架在架脚右前方。架后不补墙：书斋四壁那一圈失焦的书房画（room.ts）
- * 就是背景，和第一关同一个房间、同一种纵深（G3 美术评审：补的平墙像空舞台）。脚下补一片暗的方砖地，
- * 斜阳的光斑、钟架的影子落在上面，边上渐隐进房间本来的黑地。
+ * 就是背景，和第一关同一个房间、同一种纵深（G3 美术评审：补的平墙像空舞台）。脚下就是书斋的方砖地；
+ * 斜阳的光斑、钟和钟架的影子落在书架和砖上（study.ts 的 lowSun）。
  *
  * 方位照 WORLD：-Z 北、+X 西。午后太阳在西南，光从西窗（+X 一侧、比钟架偏南）进来，往东北走，落在北墙上。
  * 第一至第五关里这一整套都不显示（G1 条件 3：北墙在匣子正后方，不许抢第一关的画面）。
@@ -20,8 +21,6 @@ export const QI = new THREE.Vector3(0.4, FLOOR, -27.4);
 export const PU_AT = new THREE.Vector3(9.0, FLOOR, -30.2);
 /** 竖屏手机上装不下这么宽：谱架挪到圆案前面 */
 export const PU_TALL = new THREE.Vector3(0.4, FLOOR, -21.8);
-/** 北边（原来补墙的地方；现在只用来摆地面） */
-const WALL_Z = -38;
 
 /**
  * 斜阳：未初 → 未末。窗在 +X（西）、偏南。光斑罩住整架钟磬（ART 三·4：画面最亮的是主角器物），
@@ -32,55 +31,55 @@ const SUN_FROM1 = new THREE.Vector3(40, 6, -8);
 const SUN_AT0 = new THREE.Vector3(-1.5, -2.4, -34);
 const SUN_AT1 = new THREE.Vector3(-16, -4.5, -34);
 
-/** 方砖地：一尺见方的砖，缝里积灰 */
-function brickCanvas(): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = c.height = 512;
-  const g = c.getContext('2d')!;
-  const n = 4;
-  const s = 512 / n;
-  for (let i = 0; i < n; i++)
-    for (let j = 0; j < n; j++) {
-      const v = 46 + Math.random() * 14;
-      g.fillStyle = `rgb(${v + 4},${v},${v - 6})`;
-      g.fillRect(i * s, j * s, s, s);
-      for (let k = 0; k < 40; k++) {
-        g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '120,110,95'},${0.03 + Math.random() * 0.04})`;
-        g.fillRect(i * s + Math.random() * s, j * s + Math.random() * s, 6 + Math.random() * 24, 3 + Math.random() * 10);
-      }
-    }
-  g.strokeStyle = 'rgba(12,10,8,0.9)';
-  g.lineWidth = 5;
-  for (let i = 0; i <= n; i++) {
-    g.beginPath();
-    g.moveTo(i * s, 0);
-    g.lineTo(i * s, 512);
-    g.moveTo(0, i * s);
-    g.lineTo(512, i * s);
-    g.stroke();
-  }
-  return c;
-}
-
-/** 窗棂的影子：直棂窗，五根棂条，上下两道横档 */
+/** 窗棂的影子：直棂窗，五根棂条，上下两道横档；窗外一枝竹叶压在上角 */
 function latticeCookie(): THREE.Texture {
+  const N = 1024, k = N / 256;
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = c.height = N;
   const g = c.getContext('2d')!;
   g.fillStyle = '#000';
-  g.fillRect(0, 0, 256, 256);
+  g.fillRect(0, 0, N, N);
+  g.scale(k, k);
   g.fillStyle = '#fff';
   g.fillRect(40, 30, 176, 196);
   g.fillStyle = '#000';
-  for (let i = 1; i <= 6; i++) g.fillRect(40 + i * 25 - 3, 30, 7, 196);
-  g.fillRect(40, 86, 176, 8);
-  g.fillRect(40, 170, 176, 8);
-  const blur = document.createElement('canvas');
-  blur.width = blur.height = 256;
-  const b = blur.getContext('2d')!;
-  b.filter = 'blur(4px)';
+  for (let i = 1; i <= 6; i++) g.fillRect(40 + i * 25 - 3, 30, 6, 196);
+  g.fillRect(40, 86, 176, 7);
+  g.fillRect(40, 170, 176, 7);
+  // 竹叶离窗远，影子比窗棂虚、比窗棂淡
+  const leaf = document.createElement('canvas');
+  leaf.width = leaf.height = N;
+  const l = leaf.getContext('2d')!;
+  l.scale(k, k);
+  l.fillStyle = 'rgba(0,0,0,0.62)';
+  for (let i = 0; i < 46; i++) {
+    const a = Math.sin(i * 12.9898) * 43758.5, r = a - Math.floor(a), q = Math.sin(i * 78.233) * 12543.1, r2 = q - Math.floor(q);
+    // 只在左上、右上两角：中间照着钟，不去碰
+    const x = i % 2 ? 44 + r * 46 : 214 - r * 40, y = 32 + r2 * 46 * (0.4 + r);
+    l.save();
+    l.translate(x, y);
+    l.rotate((i % 2 ? 0.9 : 2.2) + (r2 - 0.5) * 0.9);
+    l.beginPath();
+    l.moveTo(0, 0);
+    l.quadraticCurveTo(9, -2.6, 21, 0);
+    l.quadraticCurveTo(9, 2.6, 0, 0);
+    l.fill();
+    l.restore();
+  }
+  const out = document.createElement('canvas');
+  out.width = out.height = N;
+  const b = out.getContext('2d')!;
+  b.filter = `blur(${1.7 * k}px)`;
   b.drawImage(c, 0, 0);
-  return canvasTex(blur);
+  b.filter = `blur(${1.9 * k}px)`;
+  b.drawImage(leaf, 0, 0);
+  return canvasTex(out);
+}
+
+/** 斜阳照进屋：书架、方砖也接它的光和影。第七关沿用同一盏灯，也从这里接上 */
+export function sunRoom(sun: THREE.SpotLight): void {
+  lowSun.at = sun;
+  lowSun.gain = 0.19;
 }
 
 export interface Station6 {
@@ -112,33 +111,6 @@ export function buildStation6(ctx: Ctx): Station6 {
   const { stage, mats } = ctx;
   const root = new THREE.Group();
   stage.scene.add(root);
-
-  // ---- 地：方砖
-  const floorTex = canvasTex(brickCanvas());
-  floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
-  // 方砖一尺多见方（一张贴图四块砖 ≈ 14 单位）
-  floorTex.repeat.set(3.6, 2.3);
-  // 边上渐隐：四周透明，接进房间本来的黑地，看不出一块板的边
-  const fade = document.createElement('canvas');
-  fade.width = fade.height = 256;
-  {
-    const g = fade.getContext('2d')!;
-    const gr = g.createRadialGradient(128, 128, 40, 128, 128, 128);
-    gr.addColorStop(0, '#fff');
-    gr.addColorStop(0.7, '#888');
-    gr.addColorStop(1, '#000');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 256, 256);
-  }
-  // 砖色偏暖一点、亮度不变：曝光提上去以后（G5 关口），灰砖铺满半张画面，整张褪成灰白（小几那张饱和度出了第一关的范围）
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(50, 32),
-    new THREE.MeshStandardMaterial({ map: floorTex, alphaMap: new THREE.CanvasTexture(fade), transparent: true, depthWrite: false, color: new THREE.Color(0.225, 0.185, 0.155), roughness: 0.9 }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, FLOOR + 0.005, WALL_Z + 16);
-  floor.receiveShadow = true;
-  root.add(floor);
 
   // ---- 斜阳：西窗进来的一束，窗棂的影子落在北墙和钟架上
   const sun = new THREE.SpotLight(0xffc27a, 0, 0, 0.26, 0.6, 0);
@@ -244,6 +216,7 @@ export function buildStation6(ctx: Ctx): Station6 {
     // 双面、乘了侧角衰减，整体比原来暗一截：底数提上去，结局太阳低了再淡一点
     shaftMat.uniforms.opacity.value = on * 0.09 * (1 - 0.4 * hour);
     shaft.visible = sun.visible = sky.visible = kick.visible = jiLamp.visible = cool.visible = on > 0.01;
+    if (on > 0.01) sunRoom(sun);
   };
   apply();
   return {

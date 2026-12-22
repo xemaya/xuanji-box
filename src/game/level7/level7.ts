@@ -1570,14 +1570,14 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       const beat = 0.5 + 0.5 * Math.sin(t * 2.4);
       handLight.intensity = 2.2 + 1.6 * beat;
       setGlow(handGlow, 0.55 + 0.45 * beat);
-      fig.arms.R.fan.root.rotation.z = 0.03 * Math.sin(t * 17);
+      fig.arms.R.fan!.root.rotation.z = 0.03 * Math.sin(t * 17);
       humT -= dt;
       if (humT <= 0) {
         humT = 14;
         hum(SONG.length, 0.035, 0.42);
       }
     } else {
-      fig.arms.R.fan.root.rotation.z = 0;
+      fig.arms.R.fan!.root.rotation.z = 0;
       setGlow(handGlow, 0);
     }
     // 透光镜照铜人：金线一闪

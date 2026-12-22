@@ -3,7 +3,8 @@ import { ease, tween, wait } from '../../engine/tween';
 import { box, canvasTex, FONT_SEAL, hitMat, lathe, shadowed } from '../mats';
 import type { L3Env } from './env3';
 import { drainStar, L3_FLAG, L3_SAVE, POT_BASE, POT_CAP, POT_MARK, POT_NAME, potsSolved, readPots, resetPots, siphon, siphonBlock } from './logic';
-import { B0, glyph, POT_FRONT, POT_R, POT_X, POT_Z, RULER_X, TANK, U } from './xiaoyang';
+import { Pour, siphonGeometry, siphonLook } from './water3';
+import { B0, glyph, POT_FRONT, POT_R, POT_X, POT_Z, RULER_X, TANK, U, WR, WY } from './xiaoyang';
 
 /**
  * 二、三壶：日、月、星三只 + 渴乌（弯铜管，虹吸）。
@@ -48,7 +49,8 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
   const top = (i: number) => B0 + (POT_BASE[i] + POT_CAP[i]) * U;
 
   // ---- 渴乌：一根弯铜管，不用时挂在星壶后头背板的钩上，弯处铸着「通水则平」
-  const tubeMat = mats.gold;
+  // 管子正面开着一道长缝，嵌着玻璃：水走到哪儿、往哪头走，隔着缝看得见
+  const look = siphonLook(mats.gold);
   const hook = new THREE.Group();
   hook.position.set(POT_X[2] - 0.02, B0 + 0.86, POT_Z - 0.2);
   root.add(hook);
@@ -70,7 +72,7 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
     new THREE.Vector3(0.14, -0.06, 0),
     new THREE.Vector3(0.14, -0.3, 0),
   ]);
-  const rest = shadowed(new THREE.Mesh(new THREE.TubeGeometry(restCurve, 40, 0.02, 10, false), tubeMat));
+  const rest = shadowed(new THREE.Mesh(siphonGeometry(restCurve), look.mat));
   hook.add(rest);
   // 看着像能拿起来拖的零件（2026-12-22 冷玩先拖后点，都没回应）：点它、拖它，都告诉怎么接
   const pipeHit = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.12), hitMat());
@@ -82,29 +84,31 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
   };
   input.add(pipeHit, { name: '弯铜管', views: ['pots'], enabled: () => can() && rest.visible, onClick: howTo, onDragStart: howTo });
 
-  /** 挂在两壶之间的那一根：每次现做。曲线留着，水珠沿它走 */
-  let live: { mesh: THREE.Mesh; curve: THREE.CatmullRomCurve3 } | null = null;
-  const hang = (a: number, b: number) => {
+  /** 挂在两壶之间的那一根：每次现做 */
+  let live: { mesh: THREE.Mesh } | null = null;
+  /** out：进水那只壶里，管口停在多高（正好是水停下来的地方：水涨到管口，就断流了）。不写就两头都插到底 */
+  const hang = (a: number, b: number, to = -1, out = 0) => {
+    const end = (i: number) => (i === to ? out : B0 + POT_BASE[i] * U + 0.04);
     const ya = top(a);
     const yb = top(b);
     const peak = Math.max(ya, yb) + 0.12;
     const z = POT_Z + 0.06;
     const curve = new THREE.CatmullRomCurve3(
       [
-        new THREE.Vector3(POT_X[a], B0 + POT_BASE[a] * U + 0.04, z),
+        new THREE.Vector3(POT_X[a], end(a), z),
         new THREE.Vector3(POT_X[a], ya + 0.02, z),
         new THREE.Vector3(POT_X[a] + (POT_X[b] - POT_X[a]) * 0.2, peak, z),
         new THREE.Vector3(POT_X[b] - (POT_X[b] - POT_X[a]) * 0.2, peak, z),
         new THREE.Vector3(POT_X[b], yb + 0.02, z),
-        new THREE.Vector3(POT_X[b], B0 + POT_BASE[b] * U + 0.04, z),
+        new THREE.Vector3(POT_X[b], end(b), z),
       ],
       false,
       'catmullrom',
       0.2,
     );
-    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 80, 0.02, 10, false), tubeMat);
+    const mesh = new THREE.Mesh(siphonGeometry(curve), look.mat);
     root.add(shadowed(mesh));
-    return { mesh, curve };
+    return { mesh };
   };
   const unhang = () => {
     if (!live) return;
@@ -112,11 +116,9 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
     live.mesh.geometry.dispose();
     live = null;
   };
-  // 流的时候，管子上几颗亮水珠顺着流的方向走
-  const beads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.026, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.15, 1.3), transparent: true, opacity: 0.8 }), 7);
-  beads.frustumCulled = false;
-  beads.visible = false;
-  root.add(beads);
+  /** 从管口落进壶里的那一股 */
+  const spill = new Pour(root, 0.021);
+  const jitter = () => (Math.random() - 0.5) * 0.03;
 
   // ---- 比水面的细线：先点的那只壶拉一条，贯通三壶到立尺；点了第二只，那只也拉一条，中间一枚箭头从高指到低
   const thread = () => {
@@ -166,11 +168,11 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
   const save = () => state.set(L3_SAVE.pots, pots.slice());
 
   /** 水量从现在慢慢变到 b */
-  const flowTo = async (b: number[], perUnit = 0.34) => {
+  const flowTo = async (b: number[], perUnit = 0.3, least = 0.4) => {
     const a = pots.slice();
     const n = Math.max(...b.map((v, i) => Math.abs(v - a[i])));
     pots = b.slice();
-    await tween(Math.max(0.4, n * perUnit), (k) => xy.setPots(a.map((v, i) => v + (b[i] - v) * k)), ease.inOut);
+    await tween(Math.max(0.4, least + n * perUnit), (k) => xy.setPots(a.map((v, i) => v + (b[i] - v) * k)), ease.inOut);
     save();
     xy.setPots(pots);
   };
@@ -209,9 +211,11 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
     sfx.tick(0.8);
     await wait(0.75);
     rest.visible = false;
-    live = hang(a, b);
+    const sink = r ? (r[a] > pots[a] ? a : b) : -1;
+    const lip = r ? B0 + (POT_BASE[sink] + r[sink]) * U + 0.022 : 0;
+    live = hang(a, b, sink, lip);
     sfx.click();
-    await wait(0.3);
+    await wait(0.25);
     arrow.visible = false;
     if (!r) {
       sfx.deny();
@@ -222,16 +226,29 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
     } else {
       const [from, to] = r[a] < pots[a] ? [a, b] : [b, a];
       const starMoved = r[2] !== pots[2];
-      const dir = from === a ? 1 : -1;
-      beads.visible = true;
-      beads.userData.dir = dir;
+      // 水先沿管子走过去，再从管口落下来；落点一圈圈涟漪，两边水面一升一降
+      look.flow.dir = from === a ? 1 : -1;
+      look.flow.tail = 0;
       sfx.slide(0.6, 0.5);
       for (let i = 0; i < 4; i++) sfx.pluck(520 + i * 60, 0.05, i * 0.18);
       hud.hush();
+      await tween(0.24, (k) => (look.flow.head = k), ease.in);
+      const w = xy.water;
+      let sip = 0;
+      spill.down(new THREE.Vector3(POT_X[to], lip, POT_Z + 0.06), () => w[to].y(), () => {
+        w[to].drop(jitter(), 0.06 + jitter(), 1.9);
+        if (sip++ % 2) w[from].drop(jitter(), 0.06 + jitter(), 0.8);
+      });
+      void spill.open(0.12);
       await flowTo(r);
-      beads.visible = false;
+      void tween(0.2, (k) => (look.flow.tail = k), ease.in).then(() => (look.flow.head = look.flow.tail = 0));
+      void spill.close(0.08);
+      // 停了以后，两边都还晃几下
+      w[to].drop(0, 0.06, 2.4);
+      w[to].slosh(0.045, 1.2);
+      w[from].slosh(0.03, 1.9);
       hud.say(`${POT_NAME[from]}壶的水流进${POT_NAME[to]}壶${POT_BASE[to] > POT_BASE[from] ? '，往上流的' : ''}。${amounts(r)}。${starMoved ? markNote(r) : ''}`, 5);
-      await wait(0.5);
+      await wait(0.35);
     }
     unhang();
     rest.visible = true;
@@ -303,11 +320,10 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
     root.add(shadowed(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.022, 8, false), mats.bronzeDark)));
   }
   // 退水壶口落下来的一道水
-  const splashMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 0.75, 0.85), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-  const splash = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, 0.2, 8, 1, true), splashMat);
-  splash.position.copy(xy.sinkMouth).add(new THREE.Vector3(0.05, -0.05, 0));
-  splash.visible = false;
-  root.add(splash);
+  const drain = new Pour(root, 0.015).down(xy.sinkMouth.clone().add(new THREE.Vector3(0.05, 0.055, 0)), () => xy.sinkMouth.y - 0.16);
+  /** 星壶正往外放：龙头口那一侧的水面打着旋 */
+  let draining = false;
+  let nextSwirl = 0;
   const tapHit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.26), hitMat());
   tapHit.position.copy(tap.position).add(new THREE.Vector3(-0.06, 0.06, 0.04));
   root.add(tapHit);
@@ -324,12 +340,12 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
         if (!r) {
           hud.say('这是放水的龙头。星壶本来就是空的。', 2.6);
         } else {
-          splash.visible = true;
           sfx.slide(0.9, 0.5);
-          void tween(0.3, (k) => (splashMat.opacity = 0.5 * k));
-          await flowTo(r, 0.22);
-          await tween(0.3, (k) => (splashMat.opacity = 0.5 * (1 - k)));
-          splash.visible = false;
+          void drain.open(0.15);
+          draining = true;
+          await flowTo(r, 0.22, 0);
+          draining = false;
+          await drain.close(0.25);
           hud.say(`星壶的水放掉了。${amounts(r)}。`, 4);
         }
         await tween(0.2, (k) => (tapTurn.rotation.y = ((1 - k) * Math.PI) / 2));
@@ -391,51 +407,67 @@ export function setupPots(env: L3Env, solved: () => Promise<void>) {
         sfx.gear(0.8);
         void tween(1.4, (k) => (crankWheel.rotation.z = -k * Math.PI * 4), ease.inOut);
         const to = resetPots();
-        await flowTo(to, 0.25);
+        await flowTo(to, 0.25, 0);
+        to.forEach((_, i) => xy.water[i].slosh(0.035, i));
         hud.say(`水都打了回去，从头来：${amounts(to)}。`, 4);
       });
     },
   });
 
   // ---- 龙口滴水：星壶在红线上时，一颗一颗落进枢轮的水斗
-  // 远处也能看见这滴水。用透明水色和环境高光，避免为一颗水珠重画整间书斋做折射。
-  const dropMat = new THREE.MeshStandardMaterial({ color: 0xb4dfeb, roughness: 0.06, transparent: true, opacity: 0.46, depthWrite: false });
-  const drop = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), dropMat);
-  drop.scale.y = 1.4;
-  drop.visible = false;
-  root.add(drop);
+  // 舌尖上先鼓起一颗，挂不住了才掉；落进斗里溅起三粒小的
+  const dropMat = new THREE.MeshStandardMaterial({ color: 0xbfe6ee, roughness: 0.05, transparent: true, opacity: 0.8, depthWrite: false, emissive: 0x8fd6e2, emissiveIntensity: 0.42 });
+  const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.0165, 12, 9), dropMat, 4);
+  drops.frustumCulled = false;
+  drops.renderOrder = 3;
+  drops.visible = false;
+  root.add(drops);
   let dripping = false;
   let dt0 = 0;
+  let landed = false;
   const drip = (on: boolean) => {
-    dripping = on;
-    drop.visible = on;
+    dripping = drops.visible = on;
+    xy.bucket(on, 0);
   };
   const m4 = new THREE.Matrix4();
-  const v3 = new THREE.Vector3();
-  let beadT = 0;
-  stage.onUpdate((dt) => {
+  stage.onUpdate((dt, t) => {
+    look.tick(t);
+    spill.tick(t);
+    drain.tick(t);
+    if (draining && t > nextSwirl) {
+      nextSwirl = t + 0.17;
+      xy.water[2].drop(-0.12, 0.08 + jitter(), 0.7 + Math.random() * 0.6);
+    }
     if (ring.visible) (ring.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.1 + 0.5 * Math.sin(stage.time * 5);
     if (picked !== null && rig.current.id !== 'pots') pick(null);
     lineOf.forEach((p, k) => {
       if (p !== null) lines[k].position.y = xy.surface(p);
     });
-    if (beads.visible && live) {
-      beadT = (beadT + dt * 0.55) % 1;
-      for (let i = 0; i < beads.count; i++) {
-        const k = (beadT + i / beads.count) % 1;
-        live.curve.getPointAt(beads.userData.dir > 0 ? k : 1 - k, v3);
-        beads.setMatrixAt(i, m4.makeTranslation(v3));
-      }
-      beads.instanceMatrix.needsUpdate = true;
-    }
     if (!dripping) return;
     dt0 += dt;
     const P = 0.9;
     const k = (dt0 % P) / P;
-    const fall = 0.26;
-    drop.position.copy(xy.mouth);
-    drop.position.y -= fall * k * k;
-    drop.visible = k < 0.92;
+    const HANG = 0.42;
+    const LAND = 0.66;
+    const deep = xy.mouth.y - (WY + WR - 0.03);
+    if (k < LAND) {
+      landed = false;
+      const f = Math.max(0, (k - HANG) / (LAND - HANG));
+      const s = Math.min(1, 0.25 + k * 2.1);
+      drops.setMatrixAt(0, m4.makeScale(s * (1 - 0.18 * f), s * (1.15 + 0.75 * f), s * (1 - 0.18 * f)).setPosition(xy.mouth.x, xy.mouth.y - 0.008 * s - deep * f * f, xy.mouth.z));
+      for (let i = 1; i < 4; i++) drops.setMatrixAt(i, m4.makeScale(0, 0, 0));
+    } else {
+      if (!landed) xy.bucketDrop();
+      landed = true;
+      const f = (k - LAND) / (1 - LAND);
+      drops.setMatrixAt(0, m4.makeScale(0, 0, 0));
+      for (let i = 1; i < 4; i++) {
+        const a = i * 2.1 + Math.floor(dt0 / P) * 1.3;
+        const s = 0.42 * (1 - f);
+        drops.setMatrixAt(i, m4.makeScale(s, s, s).setPosition(xy.mouth.x + Math.cos(a) * 0.055 * f, xy.mouth.y - deep + 0.32 * f * (1 - f), xy.mouth.z + Math.sin(a) * 0.055 * f));
+      }
+    }
+    drops.instanceMatrix.needsUpdate = true;
     if (dt0 % P < dt && (rig.current.id === 'esc' || rig.current.id === 'pots')) sfx.pluck(1500 + 50 * Math.floor(Math.random() * 5), 0.025); // 只取五个音高：拨弦按音高缓存，随机浮点数会每 0.9 秒新合成一段、永不释放
   });
 

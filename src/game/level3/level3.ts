@@ -130,21 +130,22 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   slip.root.rotation.y = SLIP_YAW;
   scene.add(slip.root);
 
-  // 小样自己的补光：主光照不到案右角（ART：不压全场的光，给它一盏局部灯）
-  const lamp = new THREE.SpotLight(0xffc890, 0, 22, 0.42, 0.7, 1.6);
-  lamp.position.copy(W(new THREE.Vector3(1.5, 8.5, 6.5)));
-  lamp.target.position.copy(W(new THREE.Vector3(0.3, 2.2, 0)));
+  // 小样自己的补光：主光照不到这张条案（ART：不压全场的光，给它一盏局部灯）。
+  // 从左前方打过来，和案角那支烛一个方向：正面亮、右侧暗，一进来先看见它
+  const lamp = new THREE.SpotLight(0xffc890, 0, 22, 0.36, 0.8, 1.6);
+  lamp.position.copy(W(new THREE.Vector3(-2.6, 6.2, 8.2)));
+  lamp.target.position.copy(W(new THREE.Vector3(0.4, 2.2, 0)));
   lamp.visible = false;
   lamp.castShadow = true;
   lamp.shadow.mapSize.set(1024, 1024);
   lamp.shadow.bias = -0.0004;
   lamp.shadow.normalBias = 0.02;
   scene.add(lamp, lamp.target);
-  // 天池那一角从背后打一道冷边（月光）
+  // 右后方一道月光，勾出天池、阶台和水斗的边
   const rim = new THREE.SpotLight(0x9fb8ff, 0, 16, 0.5, 0.8, 1.6);
   rim.visible = false;
-  rim.position.copy(W(new THREE.Vector3(-1.5, 7.5, -5.5)));
-  rim.target.position.copy(W(new THREE.Vector3(1.4, 3.8, -0.8)));
+  rim.position.copy(W(new THREE.Vector3(5.5, 5.2, -5)));
+  rim.target.position.copy(W(new THREE.Vector3(0.9, 2.6, -0.2)));
   scene.add(rim, rim.target);
 
   // =====================================================================
@@ -273,11 +274,25 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     inv.drop();
     inv.refresh();
   };
+  // 退到远处看，灯提起来，先看见机器；凑近了收回去，铜件不发白。结局另有天光，那时不动
+  const LAMP = 168;
+  const RIM = 46;
+  let wide = 0;
+  const light = () => {
+    lamp.intensity = LAMP * (1 + 0.95 * wide);
+    rim.intensity = RIM * (1 + 1.3 * wide);
+  };
   const begin = () => {
     lamp.visible = rim.visible = true;
-    lamp.intensity = 120;
-    rim.intensity = 60;
+    light();
   };
+  stage.onUpdate((dt) => {
+    if (!lamp.visible || !lamp.intensity || has(L3_FLAG.finale)) return;
+    const to = rig.current.id === 'desk3' ? 1 : rig.current.id === 'xy' ? 0.45 : 0;
+    if (Math.abs(to - wide) < 1e-3) return;
+    wide += (to - wide) * (1 - Math.exp(-dt * 3.5));
+    light();
+  });
 
   ctx.startL3 = passage(ctx, 3, 'desk3', () => {
     ctx.l2?.dormant();

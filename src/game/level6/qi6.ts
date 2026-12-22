@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { forge, forgeDone } from '../../engine/forge';
 import type { Ctx } from '../ctx';
 import { canvasTex, hitMat } from '../mats';
 import { buildHuangzhong } from './huangzhong6';
@@ -70,16 +71,28 @@ export interface Qi {
 }
 
 function ashTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d')!;
-  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  r.addColorStop(0, 'rgba(255,255,255,1)');
-  r.addColorStop(0.4, 'rgba(255,255,255,0.45)');
-  r.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = r;
-  g.fillRect(0, 0, 64, 64);
-  return canvasTex(c);
+  const c = forge(128, 128, `void main() {
+  vec2 q = uv * 2.0 - 1.0;
+  float n = fbm(uv * vec2(4.0), vec2(4.0), 5, 13u), m = fbm(uv * vec2(9.0), vec2(9.0), 4, 29u);
+  float r = length(q) + 0.55 * (n - 0.5);
+  float a = pow(1.0 - smoothstep(0.0, 0.92, r), 1.6) * (0.55 + 0.9 * m) * (1.0 - smoothstep(0.7, 0.98, length(q)));
+  frag = vec4(1.0, 1.0, 1.0, clamp(a, 0.0, 1.0)); }`);
+  forgeDone();
+  return canvasTex(c ?? document.createElement('canvas'));
+}
+
+/** 案面上的浮灰：管脚周围积着一圈，往外散成薄薄一层；中间几道是袖子拂过的 */
+function dustCanvas(): HTMLCanvasElement | null {
+  return forge(1024, 1024, `void main() {
+  vec2 q = (uv * 2.0 - 1.0) * ${QI_R.toFixed(2)};
+  float r = length(q), a = atan(q.x, -q.y);
+  float k = a / 6.2831853 * 12.0;
+  float foot = length(vec2((fract(k + 0.5) - 0.5) * 6.2831853 / 12.0 * ${MOUTH_R.toFixed(2)}, r - ${MOUTH_R.toFixed(2)}));
+  float n = fbm(uv * vec2(9.0), vec2(9.0), 6, 7u), g = noise(uv * vec2(420.0), vec2(420.0), 3u), w = fbm(uv * vec2(3.0) + 0.2, vec2(3.0), 4, 51u);
+  float heap = 1.0 - smoothstep(0.24, 0.62 + 0.3 * (n - 0.5), foot);
+  float film = smoothstep(0.36, 0.7, n) * (1.0 - smoothstep(2.3, 3.35, r)) * smoothstep(1.35, 1.6, r) * (0.35 + 0.65 * smoothstep(0.42, 0.6, w));
+  float al = max(heap * (0.35 + 0.5 * n), film * 0.4) * (0.45 + 0.8 * g);
+  frag = vec4(vec3(0.62 + 0.3 * g), clamp(al * 0.8, 0.0, 0.55)); }`);
 }
 
 /** 一圈勾连卷云：错金细线。band = 0 画成平直的一条（案身），1 画成一圈（案面） */
@@ -278,6 +291,22 @@ export function buildQi(ctx: Ctx): Qi {
     root.add(band);
   }
 
+  // 浮灰一层：贴着案面，在金线上、灰线下
+  {
+    const c = dustCanvas();
+    forgeDone();
+    if (c) {
+      const film = new THREE.Mesh(
+        new THREE.PlaneGeometry(QI_R * 2, QI_R * 2).rotateX(-Math.PI / 2),
+        new THREE.MeshStandardMaterial({ map: canvasTex(c), color: 0x7d7062, roughness: 1, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      );
+      film.position.y = top + 0.013;
+      film.receiveShadow = true;
+      film.renderOrder = 3;
+      root.add(film);
+    }
+  }
+
   // ---- 十二根铜管：管身、管口一道圆唇、管脚一道箍，合成一个网格；里壁和灰另两个
   const mouths = TUBE_H.map((h, i) => dirOf(i).multiplyScalar(MOUTH_R).setY(top + h));
   const feet = TUBE_H.map((_, i) => dirOf(i).multiplyScalar(MOUTH_R).setY(top));
@@ -383,7 +412,7 @@ export function buildQi(ctx: Ctx): Qi {
   root.add(tableZone);
 
   // ---- 灰飞粒子：一个池子
-  const N = 900;
+  const N = 1400;
   const geo = new THREE.BufferGeometry();
   const P = new Float32Array(N * 3);
   const A = new Float32Array(N);
@@ -393,10 +422,10 @@ export function buildQi(ctx: Ctx): Qi {
   geo.setAttribute('size', new THREE.BufferAttribute(S, 1));
   const ptsMat = new THREE.ShaderMaterial({
     uniforms: { map: { value: ashTexture() }, color: { value: new THREE.Color(1.0, 0.88, 0.7) }, uScale: { value: 1200 } },
-    vertexShader: `uniform float uScale; attribute float alpha; attribute float size; varying float vA;
-      void main(){ vA = alpha; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * uScale / -mv.z; gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform sampler2D map; uniform vec3 color; varying float vA;
-      void main(){ float a = texture2D(map, gl_PointCoord).a * vA; if (a < 0.003) discard; gl_FragColor = vec4(color * a, a); }`,
+    vertexShader: `uniform float uScale; attribute float alpha; attribute float size; varying float vA; varying vec2 vR;
+      void main(){ vA = alpha; float r = float(gl_VertexID) * 2.399 + alpha * 0.8; vR = vec2(cos(r), sin(r)); vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * uScale / -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform sampler2D map; uniform vec3 color; varying float vA; varying vec2 vR;
+      void main(){ vec2 q = gl_PointCoord - 0.5; float a = texture2D(map, vec2(q.x * vR.x - q.y * vR.y, q.x * vR.y + q.y * vR.x) + 0.5).a * vA; if (a < 0.003) discard; gl_FragColor = vec4(color * a, a); }`,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -410,6 +439,8 @@ export function buildQi(ctx: Ctx): Qi {
   const maxLife = new Float32Array(N);
   /** 每粒的最亮程度：软烟 0.3；灰粒（斜阳里一闪一闪的亮点）0.9 */
   const amax = new Float32Array(N);
+  /** 0 软烟，1 灰粒，2 落回来的灰（抛出去、落到案面上、歇一会儿） */
+  const kind = new Uint8Array(N);
   let next = 0;
   // 管口一亮：铜口里一圈暖光（加色），加一盏跟着最近一次灰飞走的小暖灯，把管口周围的紫檀照亮一下。
   // 灰飞是这一关的主反馈（G3 关口条件 3）：远看、静帧里都要一眼看出是哪一管
@@ -455,10 +486,11 @@ export function buildQi(ctx: Ctx): Qi {
       vel[i * 3 + 1] = (p.flat ? 0.2 + Math.random() * 0.4 : 1.4 + Math.random() * 1.6) * p.strength;
       vel[i * 3 + 2] = Math.sin(a) * (out + Math.random() * 0.12);
       life[i] = 0;
-      maxLife[i] = 1.6 + Math.random() * 1.6;
-      S[i] = (p.flat ? 0.05 : 0.1) + Math.random() * 0.12;
+      maxLife[i] = (p.flat ? 1.6 : 2.2) + Math.random() * 1.6;
+      S[i] = (p.flat ? 0.05 : 0.14) + Math.random() * 0.14;
       A[i] = 0;
-      amax[i] = p.flat ? 0.3 : 0.42;
+      kind[i] = 0;
+      amax[i] = p.flat ? 0.3 : 0.55;
       // 前四成是灰粒：细、亮、升得快，聚成一根细柱
       if (!p.flat && k < p.n * 0.4) {
         P[i * 3] = p.at.x + Math.cos(a) * r * 0.5;
@@ -467,8 +499,29 @@ export function buildQi(ctx: Ctx): Qi {
         vel[i * 3 + 2] *= 0.5;
         vel[i * 3 + 1] = (2.4 + Math.random() * 2.2) * p.strength;
         maxLife[i] = 1.4 + Math.random() * 1.4;
-        S[i] = 0.06 + Math.random() * 0.05;
+        S[i] = 0.05 + Math.random() * 0.045;
         amax[i] = 1;
+        kind[i] = 1;
+      } else if (!p.flat && k < p.n * 0.62) {
+        // 抛出去的灰：一小把，画一道弧落回案面
+        const v = 0.35 + Math.random() * 0.75;
+        vel[i * 3] = Math.cos(a) * v;
+        vel[i * 3 + 2] = Math.sin(a) * v;
+        vel[i * 3 + 1] = (1.1 + Math.random() * 1.5) * p.strength;
+        maxLife[i] = 3.2 + Math.random() * 2.2;
+        S[i] = 0.035 + Math.random() * 0.04;
+        amax[i] = 0.62;
+        kind[i] = 2;
+      } else if (!p.flat && p.strength > 0.5) {
+        // 软烟：不是一口气全喷出来（那样抱成一团棉花），先猛后缓吐大半秒，管口到顶上连成一缕，越往上越散、越淡
+        const late = Math.random() ** 1.4;
+        P[i * 3] = p.at.x + Math.cos(a) * r * 0.55;
+        P[i * 3 + 2] = p.at.z + Math.sin(a) * r * 0.55;
+        life[i] = -0.85 * late;
+        vel[i * 3 + 1] = (3.3 - 2.3 * late) * (0.6 + Math.random() * 0.55) * p.strength;
+        maxLife[i] = 2.4 + Math.random() * 1.9;
+        S[i] = 0.12 + Math.random() * 0.12;
+        amax[i] = 0.4 - 0.12 * late;
       }
     }
   };
@@ -611,7 +664,7 @@ export function buildQi(ctx: Ctx): Qi {
     huangzhong,
     lacquer: [zitan],
     puff(i, strength = 1) {
-      emit({ at: mouths[i], n: Math.round(170 * strength), strength });
+      emit({ at: mouths[i], n: Math.round(230 * strength), strength });
       glowT[i] = 0;
       mouthGlow[i].visible = true;
       puffLamp.position.copy(mouths[i]).setY(mouths[i].y + 0.35);
@@ -737,21 +790,41 @@ export function buildQi(ctx: Ctx): Qi {
       for (let i = 0; i < N; i++) {
         if (maxLife[i] <= 0) continue;
         life[i] += dt;
+        if (life[i] < 0) {
+          A[i] = 0;
+          continue;
+        }
         const k = life[i] / maxLife[i];
         if (k >= 1) {
           maxLife[i] = 0;
           A[i] = 0;
           continue;
         }
+        if (kind[i] === 2) {
+          // 落回来的灰：到了案面就停住，出了案沿接着往下掉
+          const onTable = P[i * 3] ** 2 + P[i * 3 + 2] ** 2 < (QI_R - 0.05) ** 2;
+          vel[i * 3 + 1] -= 3.4 * dt;
+          for (let q = 0; q < 3; q++) P[i * 3 + q] += vel[i * 3 + q] * dt;
+          if (onTable && P[i * 3 + 1] < top + 0.03) {
+            P[i * 3 + 1] = top + 0.03;
+            vel[i * 3] = vel[i * 3 + 1] = vel[i * 3 + 2] = 0;
+          }
+          A[i] = Math.min(1, k * 12) * Math.min(1, (1 - k) * 2.2) * amax[i] * (vel[i * 3 + 1] === 0 ? 0.5 : 1);
+          continue;
+        }
+        // 烟柱不是直的：越往上越绕，两股气互相拧着走
+        const sway = Math.min(1, life[i] * 1.6) * (kind[i] ? 0.8 : 1.5) * dt;
+        vel[i * 3] += Math.sin(P[i * 3 + 1] * 2.3 + P[i * 3 + 2] * 1.7 + clock * 1.4) * sway;
+        vel[i * 3 + 2] += Math.cos(P[i * 3 + 1] * 1.9 - P[i * 3] * 1.5 - clock * 1.1) * sway;
         P[i * 3] += vel[i * 3] * dt;
         P[i * 3 + 1] += vel[i * 3 + 1] * dt;
         P[i * 3 + 2] += vel[i * 3 + 2] * dt;
         vel[i * 3 + 1] *= 1 - dt * 0.9;
         vel[i * 3] += (Math.random() - 0.5) * dt * 0.2;
         vel[i * 3 + 2] += (Math.random() - 0.5) * dt * 0.2;
-        S[i] += dt * (amax[i] > 0.5 ? 0.02 : 0.28);
+        S[i] += dt * (kind[i] ? 0.02 : 0.5);
         // 灰粒一闪一闪（斜阳里翻转的灰片）
-        const tw = amax[i] > 0.5 ? 0.65 + 0.35 * Math.sin(life[i] * 23 + i) : 1;
+        const tw = kind[i] === 1 ? 0.65 + 0.35 * Math.sin(life[i] * 23 + i) : 1;
         A[i] = Math.min(1, k * 8) * (1 - k) * (1 - k) * amax[i] * tw;
       }
       for (const l of [...lines]) {

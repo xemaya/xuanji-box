@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Ctx } from '../ctx';
 import type { Room } from '../room';
 import {
@@ -20,6 +21,7 @@ import {
 import { starmapCanvas } from './starmap';
 import { L5_DESK } from '../level5/logic';
 import { windowMoon } from '../study';
+import { buildDust8, Motes, Shaft, type Dust8 } from './dust8';
 import { latticeCookie, loadL8, useL8Tex, zaojingCanvas } from './tex8';
 
 /**
@@ -55,6 +57,10 @@ export interface Moon8 {
   setAsh(k: number, settle: number): void;
   /** 走完结局以后的样子（读档） */
   update(dt: number, t: number): void;
+  /** 灰、勾边、「醒」（dust8.ts） */
+  dust: Dust8;
+  /** 月光上一次送到第几个时辰那一处，过了几秒（没到过 = -1） */
+  lastWake(hour: number): number;
   /** 天盘星图那块（近观截图、DEV 自检用） */
   plate: THREE.Mesh;
   /** 本关才有的东西（藻顶、西窗下那块地）：第八关开关以后才显示 */
@@ -256,6 +262,7 @@ const REST: Readonly<Record<string, { at: V3; r: number; H: number; k: number }>
 };
 /** 月光聚光灯离落点多远（窗看不见，光照落点摆，方向照真天象） */
 const MOON_D = 60;
+const UP3: V3 = [0, 1, 0];
 
 export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart, parent: THREE.Group): Moon8 {
   const root = new THREE.Group();
@@ -275,10 +282,19 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   root.add(moon, moon.target);
   // ---------------------------------------------------------------- 落点的印子
   // 平贴在案面、车台、地上的窗影，加色、不受光、不投影、不挡点击
+  // 边化开：贴图里的圆是一刀切齐的，直接贴上去像一块垫子
+  const softEdge = (mat: THREE.MeshBasicMaterial) => {
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  { float mr = length(vMapUv - 0.5) * 2.0; diffuseColor.a *= (1.0 - smoothstep(0.42, 0.98, mr)) * 1.12; }`);
+    };
+    mat.customProgramCacheKey = () => '月印';
+    return mat;
+  };
   const marks = MARK_AT.map(({ at, r }) => {
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(r * 2, r * 2),
-      new THREE.MeshBasicMaterial({ map: cookie, color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, fog: false }),
+      softEdge(new THREE.MeshBasicMaterial({ map: cookie, color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, fog: false })),
     );
     m.rotation.x = -Math.PI / 2;
     m.position.set(at[0], at[1], at[2]);
@@ -290,6 +306,7 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
     return m;
   });
   const flash = marks.map(() => 0);
+  const since = marks.map(() => -1);
   let marksK = 0;
   let ready = 0;
   void loadL8('l8_yuechuang').then((t) => {
@@ -298,12 +315,11 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
     for (const m of marks) m.material.map = t;
   });
 
-  // 月光的光路：从窗那边斜进来的一道淡光（看得出光从哪来、落到哪）
-  const pathMat = new THREE.MeshBasicMaterial({ color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
-  const PATH_LEN = 26;
-  const path = new THREE.Mesh(beamGeo(1, 1, PATH_LEN), pathMat);
-  path.visible = false;
-  root.add(path);
+  // 月光的光路：从窗那边斜进来的一道淡光（看得出光从哪来、落到哪），灰在里头飘
+  const dust8 = buildDust8();
+  const shaft = new Shaft();
+  const motes = new Motes(shaft, dust8, () => ctx.stage.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(ctx.stage.camera.fov / 2))));
+  root.add(shaft.mesh, motes.points);
 
   // ---------------------------------------------------------------- 月柱
   const colDir = v3(COLUMN.dir).normalize();
@@ -322,7 +338,6 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   col.target.position.copy(colLand);
   root.add(col, col.target);
   const shaftTex = shaftTexture();
-  pathMat.map = shaftTex;
   const colLen = colTop.distanceTo(colLand);
   // 淡柱开局就在：透明的双面材质要一遍画完，否则 three 每帧改它的版本号，阴影缓存就每帧重画（docs/levels/L3/LOG.md）
   const colMat = new THREE.MeshBasicMaterial({ map: shaftTex, color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
@@ -467,51 +482,34 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   const upBeam = new THREE.Mesh(beamGeo(1, 0.04, 1), upMat);
   upBeam.visible = false;
   room8.add(upBeam);
-  // 地上两块：寅时月光落的西窗下、子正月柱落的高座边。书斋的地面是不受光的黑底，本关在落点铺一块旧砖地，只在第八关
-  const floorMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.075, 0.062, 0.05), roughness: 0.95 });
-  // 旧方砖（l8_zhuan）：月光落在地上时看得出砖缝和磨亮的砖面（美术评审 r1 第 2 条：光斑里的地面原来是平涂的灰）
-  void loadL8('l8_zhuan').then((t0) => {
-    if (!t0) return;
-    const t = t0.clone();
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(2, 2);
-    t.needsUpdate = true;
-    floorMat.map = t;
-    const b = t.clone();
-    b.colorSpace = THREE.NoColorSpace;
-    b.needsUpdate = true;
-    floorMat.bumpMap = b;
-    floorMat.bumpScale = 0.5;
-    floorMat.color.setRGB(0.2, 0.18, 0.16);
-    floorMat.needsUpdate = true;
-  });
-  // G4（美术评审 r2 不挡第 2 条：砖只铺在光斑那一圈，圆边看得出、像一块圆地毯）：砖铺得比光斑大一圈，边在暗处淡出；
-  // 看得见的圆只剩月光自己的那个圆
-  for (const [px, pz, pr] of [
-    [SPOT_AT[5].at[0], SPOT_AT[5].at[2], 12],
-    [colLand.x, colLand.z, 6],
-  ] as const) {
-    const patch = new THREE.Mesh(new THREE.CircleGeometry(pr, 48), floorMat);
-    patch.rotation.x = -Math.PI / 2;
-    patch.position.set(px, ROOM.floor + 0.02, pz);
+  // 地上两处：寅时月光落的西窗下、子正月柱落的高座边。书斋的方砖地自己算光，不收实时的灯；这里在原来的砖面上叠一层只收灯光的，
+  // 用的是同一张砖面图、同一套砖缝（study.ts 的「地」），灯照不到的地方什么也不加，看不出边
+  const tiles = ((ctx.stage.scene.getObjectByName('地') as THREE.Mesh | undefined)?.material as THREE.ShaderMaterial | undefined)?.uniforms.map?.value as THREE.Texture | undefined;
+  if (tiles) {
+    const floorMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.12, 0.11, 0.104), roughness: 0.6, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    floorMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTiles = { value: tiles };
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uTiles;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  vec2 tp = ((transpose(mat3(viewMatrix)) * (-vViewPosition - viewMatrix[3].xyz)).xz + 45.0) / 11.2;
+  vec3 tl = texture2D(uTiles, tp).rgb;
+  diffuseColor.rgb *= tl.r * 2.0;
+  roughnessFactor = mix(0.8, 0.46, tl.g);`)
+        // 满屋的底光和平行光砖面自己已经算过
+        .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(/NUM_DIR_LIGHTS/g, '0').replace(/NUM_HEMI_LIGHTS/g, '0'))
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.indirectDiffuse = reflectedLight.indirectSpecular = vec3(0.0);');
+    };
+    floorMat.customProgramCacheKey = () => '月下砖';
+    const spots = ([
+      [SPOT_AT[5].at[0], SPOT_AT[5].at[2], 5.5],
+      [colLand.x, colLand.z, 3],
+    ] as const).map(([px, pz, pr]) => new THREE.CircleGeometry(pr, 40).rotateX(-Math.PI / 2).translate(px, ROOM.floor + 0.02, pz));
+    const patch = new THREE.Mesh(mergeGeometries(spots)!, floorMat);
     patch.receiveShadow = true;
+    patch.raycast = () => {};
+    patch.userData.fx = true;
     room8.add(patch);
-    // 边上淡出：叠一圈黑的渐变环，免得一块圆地硬生生地亮在黑底上
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const g = c.getContext('2d')!;
-    const r = g.createRadialGradient(128, 128, 80, 128, 128, 128);
-    r.addColorStop(0, 'rgba(2,2,1,0)');
-    r.addColorStop(1, 'rgba(2,2,1,1)');
-    g.fillStyle = r;
-    g.fillRect(0, 0, 256, 256);
-    const edge = new THREE.Mesh(
-      new THREE.CircleGeometry(pr + 0.05, 48),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }),
-    );
-    edge.rotation.x = -Math.PI / 2;
-    edge.position.copy(patch.position).y += 0.01;
-    room8.add(edge);
   }
 
   // ---------------------------------------------------------------- 藻顶、四壁的星
@@ -660,19 +658,17 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   let restDim = 1;
   let lastI = -1;
   /** 月光聚光灯摆到落点 at、半径 r、从 d 那边来，亮度 k；光路粗细和光斑一样 */
+  const UP = new THREE.Vector3(0, 1, 0);
+  const colUp = colDir.clone().negate();
+  let air = 0;
   const aim = (at: V3, r: number, d: V3, k: number, trace: number) => {
     moon.intensity = k > 0.01 ? k : 0;
-    // 歇着的那盏不画光路：淡到看不出，却盖满一屏
-    path.visible = moon.intensity > 0 && trace > 0;
-    if (!moon.intensity) return;
+    if (!moon.intensity) return shaft.aim(moon.target.position, UP, 1, 0);
     moon.target.position.set(at[0], at[1], at[2]);
     moon.position.copy(moon.target.position).add(tmp.set(d[0], d[1], d[2]).multiplyScalar(MOON_D));
     moon.angle = Math.atan((r * 1.1) / MOON_D);
-    const dir = tmp.set(d[0], d[1], d[2]).normalize();
-    path.position.copy(moon.target.position).addScaledVector(dir, PATH_LEN / 2);
-    path.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.clone().negate());
-    path.scale.set(r * 1.1, 1, r * 1.1);
-    pathMat.opacity = trace;
+    shaft.aim(moon.target.position, tmp.set(d[0], d[1], d[2]), r * 0.95, trace);
+    air = trace;
   };
   const drawColumn = () => {
     const g = marksK * (GHOST + (GHOST_READY - GHOST) * ready);
@@ -682,6 +678,8 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
     colMesh.visible = k > 0.001;
   };
   const api: Moon8 = {
+    dust: dust8,
+    lastWake: (h) => since[h],
     ceiling,
     plate,
     room8,
@@ -702,11 +700,15 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
       }
       resting = null;
       restK = 0;
-      if (i !== lastI) flash[(lastI = i)] = 1;
+      if (i !== lastI) {
+        flash[(lastI = i)] = 1;
+        dust8.wake(i);
+        since[i] = 0;
+      }
       // 月低的时候光斜着铺开、看着淡：低处加一点
       // 亥时落在第四关浅色的石台上，同样的光亮一倍多：压一点（G3 截图 p95 0.82）
       // 走夜全程保留月光、月柱的灯位。改变灯的数量会让全屋材质在换时辰时重新编译。
-      aim(s.at, s.r, d, 26 * Math.max(0, env) * (i === ZI ? 0.8 : i === 2 ? 0.42 : 1) * (1 + 0.9 * (1 - d[1])), 0.06 * Math.max(0, env));
+      aim(s.at, s.r, d, 26 * Math.max(0, env) * (i === ZI ? 0.8 : i === 2 ? 0.42 : 1) * (1 + 0.9 * (1 - d[1])), 0.17 * Math.max(0, env));
     },
     setColumn(k) {
       col.intensity = k > 0.001 ? 140 * k : 0;
@@ -795,8 +797,11 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
       const d = THREE.MathUtils.smoothstep(settle, 0.25, 1);
       dust.visible = d > 0.001;
       dustMat.opacity = 0.5 * d;
+      dust8.seal(d);
     },
     update(dt, t) {
+      dust8.tick(dt);
+      shaft.uni.uT.value = t;
       if (live <= 0) {
         // 换一处：先收掉，再在新的地方亮起来
         if (want !== resting) {
@@ -808,17 +813,28 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
           const d = moonDir(o.H);
           const k = restK * restK * (3 - 2 * restK) * o.k * restDim;
           aim(o.at, o.r, d, 26 * k * (1 + 0.9 * (1 - d[1])), 0);
-        } else if (moon.intensity) moon.intensity = 0;
-        if (!o) path.visible = false;
+          // 书斋、匣、浑仪、镜案、水钟：光是从哪儿斜进来的看得见。点灯以后收掉，让给烛
+          const near = restDim < 1 ? 0 : o.k > 0 ? k / o.k : 0;
+          if (resting === 'ren8') {
+            // 铜人那边已经有一根要紧的光柱：不另画光路，灰只在那根柱里飘
+            shaft.aim(colLand, colUp, 0.9, 0);
+            air = 0.14 * near;
+          } else {
+            shaft.aim(moon.target.position, tmp.set(d[0], d[1], d[2]), o.r * 0.66, 0.085 * near);
+            air = 0.12 * near;
+          }
+        } else if (moon.intensity) aim(DESK.at, 1, UP3, 0, 0);
       }
       marks.forEach((m, i) => {
         flash[i] = Math.max(0, flash[i] - dt / 2.2);
+        if (since[i] >= 0 && (since[i] += dt) > 8) since[i] = -1;
         // 真的光落在上面时，印子让开
         const here = moon.intensity > 0 && Math.hypot(moon.target.position.x - m.position.x, moon.target.position.z - m.position.z) < 1.5;
         const o = marksK * (here ? 0 : MARK_K + MARK_FLASH * flash[i]);
         m.material.opacity += (o - m.material.opacity) * Math.min(1, dt * 5);
         m.visible = m.material.opacity > 0.004;
       });
+      motes.tick(dust8.age(), moon.intensity > 0 ? 3.2 * air : 0);
       if (!ash.visible) return;
       for (let i = 0; i < AN; i++) {
         const sd = ashSeed[i];

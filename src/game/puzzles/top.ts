@@ -1,7 +1,7 @@
 import { closing, nextChapter } from '../passage';
 import * as THREE from 'three';
 import { angleAround } from '../../engine/interact';
-import { ease, tween, wait, wrapPi } from '../../engine/tween';
+import { ease, jolt, tween, wait, wrapPi } from '../../engine/tween';
 import { addSubView } from '../box';
 import { makeFinaleFx } from '../finaleFx';
 import { INSET, YTOP, type Ctx } from '../ctx';
@@ -359,9 +359,9 @@ export function buildTop(ctx: Ctx, room: Room): void {
       steps[i] = ((to % 12) + 12) % 12;
       const from = g.rotation.z;
       const delta = wrapPi(to * STEP - from);
-      void tween(.17, k => {
+      void tween(.24, k => {
         if (revision === rev) g.rotation.z = from + delta * k;
-      }, ease.out).then(() => {
+      }, ease.settle).then(() => {
         if (revision !== rev || aligned) return;
         g.rotation.z = steps[i] * STEP;
         sfx.click();
@@ -667,7 +667,8 @@ export function buildTop(ctx: Ctx, room: Room): void {
     hud.setChrome(false);
     sfx.clunk();
     jade.position.z = 0.5;
-    await tween(0.5, (k) => (jade.position.z = 0.5 - 0.4 * k), ease.in);
+    await tween(0.5, (k) => (jade.position.z = 0.5 - 0.4 * k), ease.thud);
+    jolt(ctx.rig, 0.012);
     sfx.bell(293.66, 0.3, 0, 5);
     await tween(1.6, (k) => pose(0, k * 0.4));
     void ctx.rig.go('finale', 5);

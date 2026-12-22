@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { angleAround, paramAlong } from '../../engine/interact';
-import { clamp, ease, tween, wait, wrapPi } from '../../engine/tween';
+import { clamp, ease, HAUL_HIT, jolt, tween, wait, wrapPi } from '../../engine/tween';
 import { addSubView, faceWorld, makeFacePanel, makePickup, makeSealDoor } from '../box';
 import type { Ctx } from '../ctx';
 import { buildKey, buildLens, ITEMS, toothLen } from '../items';
@@ -146,8 +146,11 @@ export function buildFront(ctx: Ctx): void {
     await tween(0.3, (k) => (drawer.position.z = 0.08 * k), ease.out);
     await wait(0.15);
     sfx.slide(1.1, 1.2);
-    await tween(1.2, (k) => (drawer.position.z = 0.08 + 1.2 * k), ease.inOut);
-    sfx.clunk(0.6);
+    void wait(1.2 * HAUL_HIT).then(() => {
+      sfx.clunk(0.6);
+      jolt(ctx.rig, 0.012);
+    });
+    await tween(1.2, (k) => (drawer.position.z = 0.08 + 1.2 * k), ease.haul);
     await ctx.rig.go('drawer');
   };
 
@@ -212,7 +215,7 @@ export function buildFront(ctx: Ctx): void {
         }
         return;
       }
-      void tween(0.35, (k) => (knob.rotation.z = (-Math.PI / 2) * k), ease.inOut).then(() => openDrawer());
+      void tween(0.35, (k) => (knob.rotation.z = (-Math.PI / 2) * k), ease.settle).then(() => openDrawer());
       drawerOpen = true;
     };
     input.add(knob, {
@@ -434,11 +437,12 @@ export function buildFront(ctx: Ctx): void {
       keyPivot.rotation.z = 0;
       sfx.slide(0.5);
       if (ok) {
-        await tween(0.7, (k) => (keyPivot.position.z = 0.9 - 0.48 * k), ease.inOut);
+        await tween(0.7, (k) => (keyPivot.position.z = 0.9 - 0.48 * k), ease.thud);
         sfx.click();
         await wait(0.25);
         sfx.latch();
-        await tween(0.6, (k) => (keyPivot.rotation.z = (-Math.PI / 2) * k), ease.inOut);
+        await tween(0.6, (k) => (keyPivot.rotation.z = (-Math.PI / 2) * k), ease.stiff);
+        jolt(ctx.rig, 0.012);
         ctx.inv.remove('key');
         input.locked = false;
         busy = false;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { forge, forgeDone } from '../engine/forge';
 import { shadowRevision } from '../engine/lighting';
 import { canvasTex, FONT_KAI } from './mats';
 
@@ -40,6 +41,50 @@ export const HOURS = {
 export type HourName = keyof typeof HOURS;
 
 /** 窗里那一轮月：贴着东墙或西墙的一个位置，k 是亮不亮。第八关的月跟着时辰走，直接改这里 */
+/**
+ * 照进屋里的真日头：把一盏带影子、带窗格的聚光灯交给 at，它的光斑、窗格影和器物的影子就落在书架、墙和方砖上
+ * （这几样的明暗是预先算好的，平常不吃灯）。gain 是比灯本身弱多少：太阳底下主角是器物，不是书架。
+ */
+export const lowSun = { at: null as THREE.SpotLight | null, gain: 0.3 };
+const SUN = {
+  uSunM: { value: new THREE.Matrix4() },
+  uSunMap: { value: null as THREE.Texture | null },
+  uSunShade: { value: null as THREE.Texture | null },
+  uSunC: { value: new THREE.Color(0, 0, 0) },
+  uSunP: { value: new THREE.Vector3() },
+};
+/** 每次画之前对一下灯：灯灭了、藏起来了、影子还没画过，就当没有太阳 */
+function trackSun(): void {
+  const l = lowSun.at;
+  const on = l && l.visible && l.intensity > 0.01 && l.shadow.map && l.map;
+  if (!on) return void SUN.uSunC.value.setRGB(0, 0, 0);
+  SUN.uSunM.value.copy(l.shadow.matrix);
+  SUN.uSunMap.value = l.map;
+  SUN.uSunShade.value = l.shadow.map!.texture;
+  SUN.uSunC.value.copy(l.color).multiplyScalar((l.intensity * lowSun.gain) / Math.PI);
+  l.getWorldPosition(SUN.uSunP.value);
+}
+const SUN_GLSL = `
+#include <packing>
+uniform mat4 uSunM; uniform sampler2D uSunMap, uSunShade; uniform vec3 uSunC, uSunP;
+vec3 lowSun(vec3 w, vec3 n) {
+  if (uSunC.r <= 0.0) return vec3(0.0);
+  vec4 s = uSunM * vec4(w, 1.0);
+  s.xyz /= s.w;
+  if (s.w <= 0.0 || min(s.x, s.y) < 0.0 || max(s.x, s.y) > 1.0) return vec3(0.0);
+  float nl = dot(n, normalize(uSunP - w));
+  if (nl <= 0.0) return vec3(0.0);
+  vec3 pane = textureLod(uSunMap, s.xy, 0.0).rgb;
+  if (pane.g < 0.004) return vec3(0.0);
+  vec2 px = 1.0 / vec2(textureSize(uSunShade, 0)), q = s.xy / px - 0.5, f = fract(q);
+  vec2 o = (floor(q) + 0.5) * px;
+  float z = s.z - 0.0006;
+  vec4 d = step(vec4(z), vec4(
+    unpackRGBAToDepth(textureLod(uSunShade, o, 0.0)), unpackRGBAToDepth(textureLod(uSunShade, o + vec2(px.x, 0.0), 0.0)),
+    unpackRGBAToDepth(textureLod(uSunShade, o + vec2(0.0, px.y), 0.0)), unpackRGBAToDepth(textureLod(uSunShade, o + px, 0.0))));
+  return uSunC * pane * nl * mix(mix(d.x, d.y, f.x), mix(d.z, d.w, f.x), f.y);
+}`;
+
 export const windowMoon = { at: { value: new THREE.Vector3(-45, 8.5, -14) }, k: { value: 1 } };
 /** 东窗里那轮月平日的位置；第二关的月要正好平着照进浑仪的三道环（环面里、离环心 25.5 开外的那扇窗上） */
 export const MOON_REST = new THREE.Vector3(-45, 8.5, -14);
@@ -181,20 +226,139 @@ class Mason {
     g.setIndex(this.idx);
     const m = new THREE.MeshBasicMaterial({ map, vertexColors: true, fog: false });
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, look);
+      Object.assign(sh.uniforms, look, SUN);
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
-attribute vec3 aLamp; attribute vec3 aDay; varying vec3 vLit;
+attribute vec3 aLamp; attribute vec3 aDay; varying vec3 vLit, vW;
 uniform float uLamp; uniform vec3 uAmb, uEast, uSouth, uWest;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-  vLit = uAmb + aLamp * uLamp + aDay.x * uEast + aDay.y * uSouth + aDay.z * uWest;`);
+  vLit = uAmb + aLamp * uLamp + aDay.x * uEast + aDay.y * uSouth + aDay.z * uWest;
+  vW = (modelMatrix * vec4(position, 1.0)).xyz;`);
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLit;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= vLit;');
+        .replace('#include <common>', `#include <common>\nvarying vec3 vLit, vW;\n${SUN_GLSL}`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  vec3 fn = normalize(cross(dFdx(vW), dFdy(vW)));
+  diffuseColor.rgb *= vLit + lowSun(vW, dot(fn, cameraPosition - vW) < 0.0 ? -fn : fn);`);
     };
-    return new THREE.Mesh(g, m);
+    const o = new THREE.Mesh(g, m);
+    o.onBeforeRender = trackSun;
+    return o;
+  }
+
+  /**
+   * 打磨过的方砖地。漫射照旧按顶点算；另加两样反光：每盏灯一团拖长的光，每面窗一片糊开的亮。
+   * 一块砖略微斜一点点，倒影在砖缝处断开，才像一块块铺出来的。
+   */
+  floor(look: Look, lamps: Lamp[], wins: THREE.Vector3[], tone: { value: THREE.Color }): THREE.Mesh {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('aLamp', new THREE.Float32BufferAttribute(this.lamp, 3));
+    g.setAttribute('aDay', new THREE.Float32BufferAttribute(this.day, 3));
+    g.setIndex(this.idx);
+    const src = forge(1024, 1024, TILE);
+    forgeDone();
+    const map = canvasTex(src ?? Object.assign(document.createElement('canvas'), { width: 4, height: 4 }));
+    map.colorSpace = THREE.NoColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = 8;
+    const nl = lamps.length - 1, nw = wins.length;
+    const m = new THREE.ShaderMaterial({
+      uniforms: {
+        ...look,
+        ...SUN,
+        uTone: tone,
+        map: { value: map },
+        uTint: { value: FLOOR_TINT },
+        uLampAt: { value: lamps.slice(0, nl).map((l) => l.at) },
+        uLampC: { value: lamps.slice(0, nl).map((l) => l.color) },
+        uWinAt: { value: wins },
+      },
+      vertexShader: `attribute vec3 aLamp, aDay; varying vec3 vLit, vW;
+uniform float uLamp; uniform vec3 uAmb, uEast, uSouth, uWest;
+void main() {
+  vLit = uAmb + aLamp * uLamp + aDay.x * uEast + aDay.y * uSouth + aDay.z * uWest;
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vW = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`,
+      fragmentShader: `varying vec3 vLit, vW;
+${SUN_GLSL}
+uniform sampler2D map; uniform float uLamp; uniform vec3 uTint, uTone, uEast, uSouth, uWest;
+uniform vec3 uLampAt[${nl}]; uniform vec3 uLampC[${nl}]; uniform vec3 uWinAt[${nw}];
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+  vec2 p = (vW.xz + ${HALF.toFixed(1)}) / 5.6;
+  vec2 id = floor(p);
+  float r1 = h2(id), r2 = h2(id + 7.3);
+  vec2 uv = p * 0.5;
+  vec3 t = texture2D(map, uv).rgb;
+  // 高低换成法线；再加上整块砖自己的一点点歪
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  float far = clamp(max(length(dx), length(dy)) * 260.0, 0.0, 1.0);
+  const float E = 1.0 / 1024.0;
+  vec2 g = vec2(textureGrad(map, uv + vec2(E, 0.0), dx, dy).b - t.b, textureGrad(map, uv + vec2(0.0, E), dx, dy).b - t.b);
+  vec3 N = normalize(vec3(-g.x * mix(3.2, 0.4, far) + (r1 - 0.5) * 0.02, 1.0, -g.y * mix(3.2, 0.4, far) + (r2 - 0.5) * 0.02));
+  vec3 V = normalize(cameraPosition - vW);
+  float gloss = t.g;
+  float fres = 0.075 + 0.925 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+  vec3 c = uTint * (0.84 + 0.3 * r1) * (t.r * 2.0) * vLit;
+  vec3 sun = lowSun(vW, N);
+  c += uTint * (0.84 + 0.3 * r1) * (t.r * 2.0) * sun;
+  vec3 spec = sun * 2.2 * pow(max(dot(N, normalize(V + normalize(uSunP - vW))), 0.0), 40.0) * gloss;
+  for (int i = 0; i < ${nl}; i++) {
+    vec3 d = uLampAt[i] - vW;
+    float d2 = dot(d, d);
+    vec3 H = normalize(V + d / sqrt(d2));
+    float nh = max(dot(N, H), 0.0);
+    spec += uLampC[i] * uLamp * (26.0 * pow(nh, 700.0) * gloss * gloss + 4.2 * pow(nh, 90.0) * (0.3 + 0.7 * gloss) + 0.5 * pow(nh, 14.0)) / (1.0 + d2 / 900.0);
+  }
+  vec3 R = reflect(-V, N);
+  float soft = mix(5.5, 2.4, gloss);
+  for (int i = 0; i < ${nw}; i++) {
+    vec3 w = uWinAt[i];
+    bool onX = abs(w.x) > abs(w.z);
+    float dir = onX ? R.x * sign(w.x) : R.z * sign(w.z);
+    if (dir < 0.02) continue;
+    float k = (onX ? abs(w.x) - vW.x * sign(w.x) : abs(w.z) - vW.z * sign(w.z)) / dir;
+    vec3 hit = vW + R * k;
+    float u = abs(onX ? hit.z - w.z : hit.x - w.x) - 5.4;
+    float v = abs(hit.y - 6.0) - 8.4;
+    float s = soft * (0.35 + k * 0.03);
+    float in_ = smoothstep(s, -s, u) * smoothstep(s, -s, v);
+    spec += (onX ? (w.x < 0.0 ? uEast : uWest) : uSouth) * in_ * 2.6 * (0.25 + 0.75 * gloss);
+  }
+  gl_FragColor = vec4((c + spec * fres) * uTone, 1.0);
+}`,
+    });
+    const o = new THREE.Mesh(g, m);
+    o.name = '地';
+    o.onBeforeRender = trackSun;
+    return o;
   }
 }
+
+/** 砖面：红 = 深浅，绿 = 亮不亮（人走得多的地方磨亮），蓝 = 高低。2×2 四块不一样的砖 */
+const TILE = `
+float crackle(vec2 p, vec2 per, uint s) { float n = fbm(p * per, per, 5, s); return 1.0 - smoothstep(0.0, 0.009, abs(n - 0.5)); }
+void main() {
+  vec2 cell = floor(uv * 2.0), q = fract(uv * 2.0);
+  uint s = uint(cell.x + cell.y * 2.0) * 97u + 5u;
+  float cloud = fbm(uv * vec2(6.0), vec2(6.0), 5, s);
+  float grit = noise(uv * vec2(180.0), vec2(180.0), 77u);
+  float pit = smoothstep(0.7, 0.86, noise(uv * vec2(58.0), vec2(58.0), 41u));
+  float crack = crackle(uv, vec2(3.0), s + 9u) * smoothstep(0.6, 0.68, fbm(uv * vec2(4.0), vec2(4.0), 2, s + 3u));
+  vec2 e = min(q, 1.0 - q);
+  float wob = 0.012 * (fbm(uv * vec2(24.0), vec2(24.0), 3, 19u) - 0.5);
+  float edge = smoothstep(0.004, 0.022, min(e.x, e.y) + wob);
+  float round_ = smoothstep(0.0, 0.06, min(e.x, e.y));
+  float chip = smoothstep(0.05, 0.0, min(e.x, e.y)) * smoothstep(0.58, 0.72, fbm(uv * vec2(14.0), vec2(14.0), 3, 63u));
+  float worn = smoothstep(0.3, 0.75, fbm(uv * vec2(3.0) + 0.37, vec2(3.0), 4, 29u));
+  float tone_ = (0.55 + 0.6 * cloud + 0.1 * (grit - 0.5)) * (0.42 + 0.58 * edge) * (1.0 - 0.4 * crack) * (1.0 - 0.35 * pit);
+  float gloss = (0.3 + 0.7 * worn) * edge * (1.0 - 0.8 * pit) * (1.0 - 0.7 * crack) * (1.0 - chip);
+  float height = 0.25 + 0.6 * round_ * edge + 0.07 * cloud - 0.12 * pit - 0.1 * crack - 0.3 * chip;
+  frag = vec4(tone_ * 0.5, gloss, height, 1.0);
+}`;
+const FLOOR_TINT = new THREE.Color(0.2, 0.17, 0.145);
 
 type Look = Record<'uAmb' | 'uEast' | 'uSouth' | 'uWest', { value: THREE.Color }> & { uLamp: { value: number } };
 
@@ -321,39 +485,91 @@ function shelf(w: Wall, u0: number, u1: number, r: () => number): void {
   }
 }
 
-/** 糊纸的槛窗：纸上只有竹影和上下的明暗。颜色跟着时辰，月亮另画 */
+/**
+ * 糊纸的槛窗。纸有帘纹和纤维，一张张拼上去留着搭口；竹影分两层：贴近窗的清楚，远的糊成一片淡影。
+ * 颜色跟着时辰，月亮另画。
+ */
 function windowPaper(): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 768;
+  const W = 512, H = 768;
+  const make = (w: number, h: number) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const c = make(W, H);
   const g = c.getContext('2d')!;
   const r = rng(5);
-  const sky = g.createLinearGradient(0, 0, 0, 768);
+  const sky = g.createLinearGradient(0, 0, 0, H);
   sky.addColorStop(0, '#f2f2f2');
-  sky.addColorStop(0.6, '#c4c4c4');
-  sky.addColorStop(1, '#8a8a8a');
+  sky.addColorStop(0.6, '#cdcdcd');
+  sky.addColorStop(1, '#939393');
   g.fillStyle = sky;
-  g.fillRect(0, 0, 512, 768);
-  g.strokeStyle = g.fillStyle = 'rgba(12,12,14,0.72)';
-  for (const x of [70, 150, 420]) {
-    g.lineWidth = 7;
-    g.beginPath();
-    g.moveTo(x, 780);
-    g.quadraticCurveTo(x + 24, 420, x + 60 * (r() - 0.3), 60 + r() * 120);
-    g.stroke();
-    for (let i = 0; i < 26; i++) {
-      const y = 90 + r() * 560;
-      const a = Math.PI * (0.15 + r() * 0.7);
-      const l = 40 + r() * 60;
-      g.save();
-      g.translate(x + 18 + (r() - 0.5) * 60, y);
-      g.rotate(a);
-      g.beginPath();
-      g.ellipse(l / 2, 0, l / 2, 5, 0, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-    }
+  g.fillRect(0, 0, W, H);
+  // 帘纹、纤维
+  for (let y = 0; y < H; y += 3) {
+    g.fillStyle = `rgba(0,0,0,${0.015 + r() * 0.035})`;
+    g.fillRect(0, y, W, 1);
   }
+  g.lineWidth = 0.8;
+  for (let i = 0; i < 900; i++) {
+    const x = r() * W, y = r() * H, a = r() * Math.PI, l = 5 + r() * 18;
+    g.strokeStyle = r() < 0.5 ? `rgba(255,255,255,${0.1 + r() * 0.16})` : `rgba(20,20,24,${0.05 + r() * 0.1})`;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + (r() - 0.5) * 6, y + Math.sin(a) * l * 0.5 + (r() - 0.5) * 6, x + Math.cos(a) * l, y + Math.sin(a) * l);
+    g.stroke();
+  }
+  // 拼纸的搭口：两层纸叠在一起，暗一线
+  for (const y of [196, 388, 580]) {
+    g.fillStyle = 'rgba(16,16,20,0.16)';
+    g.fillRect(0, y + (r() - 0.5) * 6, W, 9);
+  }
+  /** 一丛竹：竿有节，叶三五片一簇往下垂 */
+  const bamboo = (b: CanvasRenderingContext2D, k: number, xs: number[], ink: string, thick: number, leaf: number) => {
+    b.save();
+    b.scale(k, k);
+    b.strokeStyle = b.fillStyle = ink;
+    b.lineCap = 'round';
+    for (const x of xs) {
+      const lean = (r() - 0.35) * 70, top = 20 + r() * 90;
+      const at = (t: number): [number, number] => [x + lean * t * t, H + 20 - (H - top) * t];
+      for (let i = 0; i < 9; i++) {
+        const [x0, y0] = at(i / 9), [x1, y1] = at((i + 0.93) / 9);
+        b.lineWidth = thick * (1 - i * 0.075);
+        b.beginPath();
+        b.moveTo(x0, y0);
+        b.lineTo(x1, y1);
+        b.stroke();
+        if (i < 2) continue;
+        // 节上生一枝，枝头一簇叶
+        const s = i % 2 ? 1 : -1;
+        const bx = x1 + s * (26 + r() * 44), by = y1 - 18 - r() * 34;
+        b.lineWidth = thick * 0.26;
+        b.beginPath();
+        b.moveTo(x1, y1);
+        b.quadraticCurveTo(x1 + s * 14, y1 - 26, bx, by);
+        b.stroke();
+        const n = 4 + Math.floor(r() * 4);
+        for (let j = 0; j < n; j++) {
+          const a = Math.PI / 2 - s * (0.15 + r() * 0.95), l = leaf * (0.7 + r() * 0.6), w = l * 0.085;
+          b.save();
+          b.translate(bx - s * j * 7, by + j * 3);
+          b.rotate(a);
+          b.beginPath();
+          b.moveTo(0, 0);
+          b.bezierCurveTo(l * 0.25, -w * 1.5, l * 0.6, -w, l, 0);
+          b.bezierCurveTo(l * 0.6, w, l * 0.25, w * 1.5, 0, 0);
+          b.fill();
+          b.restore();
+        }
+      }
+    }
+    b.restore();
+  };
+  // 远的一层先画在小画布上再放大，自然就糊了
+  const far = make(W / 10, H / 10);
+  bamboo(far.getContext('2d')!, 0.1, [30, 190, 300, 460], 'rgba(10,10,14,0.5)', 9, 86);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(far, 0, 0, W, H);
+  const near = make(W / 2, H / 2);
+  bamboo(near.getContext('2d')!, 0.5, [88, 404], 'rgba(8,8,11,0.74)', 8, 78);
+  g.drawImage(near, 0, 0, W, H);
   return c;
 }
 
@@ -425,6 +641,21 @@ export function buildStudy(renderer: THREE.WebGLRenderer, flameTex: THREE.Textur
       }
       w.block(u - 1.25, u + 1.25, FLOOR, FLOOR + 0.8, 0, 2.1, new THREE.Color(0.3, 0.28, 0.25), 'cloth', 1);
     }
+    // 窗下：三扇裙板，框里嵌一块凹下去的心板；窗两边立抱框，上头一道横披
+    for (const u of wins) {
+      const W0 = u - 6.35, sill = -2.5;
+      w.block(W0, W0 + 0.6, FLOOR, 15.6, 0, 0.9, WOOD, 'wood', 1);
+      w.block(u + 5.75, u + 6.35, FLOOR, 15.6, 0, 0.9, WOOD, 'wood', 1);
+      w.block(W0 - 0.2, u + 6.55, 15, 15.9, 0, 1.05, WOOD, 'wood', 1);
+      w.block(W0 - 0.1, u + 6.45, sill - 0.5, sill, 0, 1.25, WOOD, 'wood', 1);
+      w.block(W0, u + 6.35, FLOOR, FLOOR + 0.9, 0, 0.8, WOOD, 'wood', 0.8);
+      for (let k = 0; k < 3; k++) {
+        const a = u - 5.75 + k * 3.834, b = a + 3.834, lo = FLOOR + 0.9, hi = sill - 0.5;
+        w.block(a, b, lo, hi, 0, 0.28, WOOD, 'wood', 0.55);
+        for (const [x0, x1, v0, v1] of [[a, a + 0.42, lo, hi], [b - 0.42, b, lo, hi], [a + 0.42, b - 0.42, lo, lo + 0.42], [a + 0.42, b - 0.42, hi - 0.42, hi], [a + 0.42, b - 0.42, hi - 1.75, hi - 1.4]]) w.block(x0, x1, v0, v1, 0, 0.55, WOOD, 'wood', 1);
+        w.block(a + 0.95, b - 0.95, lo + 0.95, hi - 2.3, 0, 0.42, WOOD, 'wood', 0.95);
+      }
+    }
     for (const u of wins) panes.push({ wall: w, u, sky: w === east ? look.uEast : w === south ? look.uSouth : look.uWest });
     // 柱间：有窗的留窗，其余是书架
     const bays: [number, number][] = [[2.2, 14.2], [17, 28.6], [31.4, 43.6], [46.4, 58.6], [61.4, 73], [75.8, 87.8]];
@@ -433,27 +664,21 @@ export function buildStudy(renderer: THREE.WebGLRenderer, flameTex: THREE.Textur
       shelf(w, a, b, r);
     }
   }
-  // 地：方砖，切细了让灯光落得开
-  const T = 5.6;
-  const tile = new THREE.Color(0.2, 0.17, 0.145);
-  for (let x = -HALF; x < HALF; x += T)
-    for (let z = -HALF; z < HALF; z += T) {
-      const k = 0.82 + r() * 0.3;
-      const g = 0.035;
-      const a: [number, number][] = [[x + g, z + T - g], [x + T - g, z + T - g], [x + T - g, z + g], [x + g, z + g]];
-      const p = a.map(([px, pz]) => v3(px, FLOOR, pz));
-      m.quad(p[0], p[1], p[2], p[3], tile.clone().multiplyScalar(k), 'cloth', [0, 0, 1, 1]);
-    }
   const mesh = m.mesh(canvasTex(atlas()), look);
   group.add(mesh);
-  const gap = new THREE.Mesh(new THREE.PlaneGeometry(L, L), new THREE.MeshBasicMaterial({ color: 0x060403, fog: false }));
-  gap.rotation.x = -Math.PI / 2;
-  gap.position.y = FLOOR - 0.03;
-  group.add(gap);
+  const tone = { value: new THREE.Color(1, 1, 1) };
+  // 地：打磨过的方砖，另成一块网格，照得出灯和窗
+  const mf = new Mason(lamps);
+  const F = 32;
+  for (let i = 0; i < F; i++)
+    for (let j = 0; j < F; j++) {
+      const x0 = -HALF + (i / F) * L, x1 = -HALF + ((i + 1) / F) * L, z0 = -HALF + (j / F) * L, z1 = -HALF + ((j + 1) / F) * L;
+      mf.quad(v3(x0, FLOOR, z1), v3(x1, FLOOR, z1), v3(x1, FLOOR, z0), v3(x0, FLOOR, z0), FLOOR_TINT, 'cloth', [0, 0, 1, 1]);
+    }
+  group.add(mf.floor(look, lamps, panes.map((p) => p.wall.at(p.u, 0, 0)), tone));
 
   // 窗：糊纸 + 木棂
   const paperTex = canvasTex(windowPaper());
-  const tone = { value: new THREE.Color(1, 1, 1) };
   const paper = (sky: { value: THREE.Color }) => new THREE.ShaderMaterial({
     uniforms: { map: { value: paperTex }, sky, tone, moon: windowMoon.at, moonK: windowMoon.k },
     vertexShader: `varying vec2 vUv; varying vec3 vW;
@@ -465,11 +690,15 @@ void main() {
   float d = length(vW - moon);
   float disc = 1.0 - smoothstep(2.35, 2.75, d);
   float halo = exp(-max(0.0, d - 2.3) * 0.42) * 0.42;
-  vec3 c = sky * 0.95 * p + vec3(0.72, 0.84, 1.08) * (disc * 0.92 + halo) * moonK * smoothstep(0.05, 0.5, p);
+  // 天光在窗纸上不是一块平色：中间透，四边被窗框和檐口压暗
+  vec2 q = vUv - vec2(0.5, 0.56);
+  float lit = 1.16 - 0.95 * dot(q * vec2(1.0, 0.9), q * vec2(1.0, 0.9));
+  vec3 c = sky * 0.95 * p * lit + vec3(0.72, 0.84, 1.08) * (disc * 0.92 + halo) * moonK * smoothstep(0.05, 0.5, p);
   gl_FragColor = vec4(c * tone, 1.0);
 }`,
   });
   const bars: THREE.Matrix4[] = [];
+  const side: number[] = [];
   const Wn = 11.5, Hn = 17.5, y0 = -2.5;
   for (const { wall, u, sky } of panes) {
     const g = new THREE.PlaneGeometry(Wn, Hn);
@@ -485,12 +714,25 @@ void main() {
       M4.scale(v3(bw, bh, bd));
       M4.setPosition(wall.at(u + cu, y0 + cv, 0.12 + bd / 2));
       bars.push(M4);
+      side.push(sky === look.uEast ? 1 : 0, sky === look.uSouth ? 1 : 0, sky === look.uWest ? 1 : 0);
     };
     for (let i = 0; i <= 10; i++) bar(-Wn / 2 + (i / 10) * Wn, Hn / 2, i % 5 ? 0.16 : 0.5, Hn, i % 5 ? 0.2 : 0.55);
     for (let j = 0; j <= 12; j++) if (j % 12 === 0 || j === 3 || j === 9 || j % 2) bar(0, (j / 12) * Hn, Wn, j % 12 ? 0.16 : 0.6, j % 12 ? 0.18 : 0.6);
-    bar(0, -3.3, Wn + 0.4, 6.4, 0.3);
   }
-  const barMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.018, 0.011, 0.009), fog: false }), bars.length);
+  // 棂条朝着屋里的一面是暗的，四个侧面贴着窗纸，被纸透过来的光勾出一道边
+  const barGeo = new THREE.BoxGeometry(1, 1, 1);
+  barGeo.setAttribute('aSide', new THREE.InstancedBufferAttribute(new Float32Array(side), 3));
+  const barMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.018, 0.011, 0.009), fog: false });
+  barMat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uEast: look.uEast, uSouth: look.uSouth, uWest: look.uWest, uTone: tone });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aSide; varying vec3 vRim; uniform vec3 uEast, uSouth, uWest;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRim = (aSide.x * uEast + aSide.y * uSouth + aSide.z * uWest) * (1.0 - abs(normal.z)) * (0.5 - position.z) * 0.42;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRim; uniform vec3 uTone;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = (diffuseColor.rgb + vRim) * uTone;');
+  };
+  const barMesh = new THREE.InstancedMesh(barGeo, barMat, bars.length);
   bars.forEach((q, i) => barMesh.setMatrixAt(i, q));
   group.add(barMesh);
 

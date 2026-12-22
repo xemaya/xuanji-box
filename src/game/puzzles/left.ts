@@ -100,7 +100,7 @@ export function buildLeft(ctx: Ctx): void {
     const settle = (to: number) => {
       const from = g.rotation.x;
       ring.step = ((to % 6) + 6) % 6;
-      void tween(0.16, (k) => (g.rotation.x = from + (to * STEP - from) * k), ease.out).then(() => {
+      void tween(0.22, (k) => (g.rotation.x = from + (to * STEP - from) * k), ease.settle).then(() => {
         g.rotation.x = ring.step * STEP;
         sfx.click(0.9);
         state.set(

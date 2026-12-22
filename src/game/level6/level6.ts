@@ -1,6 +1,6 @@
 import { passage, nextChapter, closing } from '../passage';
 import * as THREE from 'three';
-import { ease, tween, wait } from '../../engine/tween';
+import { ease, jolt, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
 import { hitMat } from '../mats';
 import type { Room } from '../room';
@@ -27,7 +27,7 @@ import {
 } from './logic';
 import { buildPu } from './pu6';
 import { buildQi } from './qi6';
-import { buildStation6, FLOOR, PU_AT, PU_TALL, QI, RACK } from './station6';
+import { buildStation6, FLOOR, PU_AT, PU_TALL, QI, RACK, sunRoom } from './station6';
 import { capDirSpecular } from './tex6';
 
 /**
@@ -173,7 +173,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     await wait(0.7);
     placeQing('drawer');
     sfx.slide(0.9, 0.7);
-    await tween(1.0, (k) => pu.setDrawer(k), ease.out);
+    await tween(1.1, (k) => pu.setDrawer(k), ease.haul);
     sfx.solve();
     hud.say('六道槽都满了。圆案上的灰连成了半颗星，谱架底下的抽屉弹开了。', 7);
     input.locked = false;
@@ -408,7 +408,8 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     await wait(1.8);
     sfx.rumble(1.6);
     void tween(2.6, (k) => qi.hzLight(k), ease.inOut);
-    await tween(2.0, (k) => qi.setHz(k), ease.out);
+    await tween(2.2, (k) => qi.setHz(k), ease.settle);
+    jolt(rig, 0.01);
     hud.say('案心的铜钮升了起来：它是一根铜管的盖子。管里卷着一张字条。', 5);
     await wait(1.4);
     await hud.showNote(MASTER_NOTE);
@@ -629,6 +630,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     // 斜阳只有一个：第六关建、演到未末；第七关开局接过去调到申时，从此归第七关管（主 session 2026-12-09 定）。
     // 第六关之后只在读档时摆一次（begin：未末），第七关在它后面建，读档时要再设一次
     sun() {
+      sunRoom(st.sun);
       return { light: st.sun, shaft: st.shaft };
     },
     // 师父铜管那束光（0 … 1，就是 qi.hzLight）：第七关开局压到弱值，之后归第七关管；第六关只在读档时摆回 1

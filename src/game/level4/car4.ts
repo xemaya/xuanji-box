@@ -3,6 +3,8 @@ import type { Ctx } from '../ctx';
 import { box, canvasTex, disc, hitMat, lathe, shadowed } from '../mats';
 import { buildTrain, makeGear, polishedBronze, type Train } from './gears4';
 import { MAN_Z, TOW } from './logic';
+import { underShade } from './ground4';
+import { bar, Batch, cut, felloe, from, kit4, rivet, rod, turned } from './joinery4';
 import { bronzeMat, lacquerMat } from './mat4';
 import { CELL } from './station4';
 import { useL4Tex } from './tex4';
@@ -59,56 +61,58 @@ export interface CarParts {
   setDoors(k: number): void;
 }
 
-/** 一只足轮：漆过的榆木辐条、轮辋，铜毂、钉一圈铁钉（l4_wheel 贴在毂盖上） */
+/**
+ * 一只足轮：毂、十八根辐、九段拼成的牙，外面一圈铁箍。
+ * 辐两头粗、中段收细；牙的接缝上跨一片铜，两颗钉；毂两头套铜釭，辐根压一圈带钉的铜环。
+ */
 export function buildWheel(ctx: Ctx, side: -1 | 1): THREE.Group {
   const { mats } = ctx;
+  const { lac, brass, iron } = kit4(ctx, CELL);
   const g = new THREE.Group();
-  const rimMat = lacquerMat(0.42);
-  const spokeMat = lacquerMat(0.85);
-  // 轮辋：一圈方截面的圈（用扁圆环）
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(WHEEL_R - 0.06, 0.07, 10, 64), rimMat);
-  rim.rotation.y = Math.PI / 2;
-  rim.scale.set(1, 1, 1.5);
-  g.add(rim);
-  // 铁箍
-  const tyre = new THREE.Mesh(new THREE.TorusGeometry(WHEEL_R - 0.005, 0.03, 6, 72), mats.iron);
-  tyre.rotation.y = Math.PI / 2;
-  g.add(tyre);
-  // 十八根辐：毂端粗、牙端细
-  const N = 18;
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2;
-    const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.034, WHEEL_R - 0.2, 6), spokeMat);
-    sp.position.set(0, Math.cos(a) * (WHEEL_R / 2 + 0.04), Math.sin(a) * (WHEEL_R / 2 + 0.04));
-    sp.rotation.x = a;
-    g.add(sp);
-  }
-  // 毂：一段木毂，外头套铜毂盖
-  // 毂整只包铜，辐根上一圈铜钉
-  const hubMat = bronzeMat(0.75);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.34, 20), hubMat);
-  hub.rotation.z = Math.PI / 2;
-  g.add(hub);
-  const nailGeo = new THREE.SphereGeometry(0.022, 8, 6);
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2 + Math.PI / N;
+  const b = new Batch(g);
+  const X = Math.PI / 2;
+  const N = 18, SEG = 9;
+  // 牙：九段，段间留一线真的缝
+  const RF = 0.905, HR = 0.055;
+  for (let i = 0; i < SEG; i++) {
+    const a0 = (i / SEG) * Math.PI * 2, a1 = ((i + 1) / SEG) * Math.PI * 2;
+    b.put(lac, felloe(RF, HR, 0.07, a0 + 0.004, a1 - 0.004, 7), [0, 0, 0], [0, 0, 0], { wear: 1.2, tone: 0.5 + 0.08 * (i % 3) });
+    // 接缝上的铜片
     for (const sx of [-1, 1]) {
-      const n = new THREE.Mesh(nailGeo, hubMat);
-      n.position.set(sx * 0.06, Math.cos(a) * 0.27, Math.sin(a) * 0.27);
-      g.add(n);
+      b.put(brass, bar(0.012, 0.05, 0.13, { c: 0.004 }), [sx * 0.071, RF * Math.cos(a0), RF * Math.sin(a0)], [a0, 0, 0], { tone: 0.75 });
+      for (const t of [-0.045, 0.045]) b.put(brass, rivet(0.013), [sx * 0.077, RF * Math.cos(a0 + t / RF), RF * Math.sin(a0 + t / RF)], [0, 0, -sx * X], { tone: 1.1 });
     }
   }
+  // 铁箍：一圈薄铁，外沿着地
+  b.put(iron, felloe(0.98, 0.02, 0.058, 0, Math.PI, 26, 0.007));
+  b.put(iron, felloe(0.98, 0.02, 0.058, Math.PI, Math.PI * 2, 26, 0.007));
+  // 辐：入毂处宽，中段收细，入牙处又起一个肩
+  const spoke = turned([[0.034, 0.16], [0.036, 0.28], [0.027, 0.4], [0.0195, 0.56], [0.021, 0.72], [0.029, 0.8], [0.031, 0.86]], 8, { oval: 0.78 });
+  for (let i = 0; i < N; i++) {
+    const a = ((i + 0.5) / N) * Math.PI * 2;
+    b.put(lac, spoke, [0, 0, 0], [a, 0, 0], { wear: 1, tone: 0.9 + 0.12 * ((i * 7) % 5) / 4 });
+  }
+  // 毂：中间鼓、两头收的一段木；两头铜釭、辐根两面各一圈压环
+  b.put(lac, turned([[0.13, -0.17], [0.16, -0.12], [0.2, -0.05], [0.2, 0.05], [0.16, 0.12], [0.13, 0.17]], 20), [0, 0, 0], [0, 0, X], { tone: 0.55 });
+  for (const sx of [-1, 1]) {
+    b.put(brass, turned([[0.172, 0.06], [0.262, 0.058], [0.266, 0.066], [0.258, 0.074], [0.19, 0.084], [0.172, 0.08]], 28), [0, 0, 0], [0, 0, -sx * X], { tone: 0.72 });
+    b.put(brass, turned([[0.158, 0.125], [0.172, 0.13], [0.17, 0.172], [0.15, 0.18], [0.11, 0.18]], 24), [0, 0, 0], [0, 0, -sx * X], { tone: 0.9 });
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      b.put(brass, rivet(0.0145), [sx * 0.071, Math.cos(a) * 0.236, Math.sin(a) * 0.236], [0, 0, -sx * X], { tone: 1.15 });
+    }
+  }
+  // 车軎（轴头的铜套）和穿过它的辖：伸到碰撞框的外沿
+  const w0 = 0.2, w1 = HALF_W - 1 + 0.04;
+  b.put(brass, turned([[0.095, w0], [0.09, w0 + 0.02], [0.078, w1 - 0.03], [0.084, w1 - 0.02], [0.08, w1], [0, w1 + 0.004]], 18), [0, 0, 0], [0, 0, -side * X], { tone: 0.8 });
+  b.put(iron, bar(0.024, 0.2, 0.034, { c: 0.006 }), [side * (w1 - 0.012 - 0.03), 0, 0]);
+  b.flush();
   const capMat = new THREE.MeshStandardMaterial({ color: 0x8a6a3a, metalness: 0.85, roughness: 0.42 });
   useL4Tex(capMat, 'l4_wheel', { bump: 0.02 });
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.06, 28), [mats.bronze, capMat, mats.bronze]);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.152, 0.03, 28), [mats.bronze, capMat, mats.bronze]);
   cap.rotation.z = (-side * Math.PI) / 2;
-  cap.position.x = side * 0.2;
+  cap.position.x = side * 0.19;
   g.add(cap);
-  // 车軎（轴头的铜套）+ 辖：伸到碰撞框的外沿
-  const wei = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, HALF_W - 1 - 0.2 + 0.08, 12), mats.bronzeDark);
-  wei.rotation.z = Math.PI / 2;
-  wei.position.x = side * (0.23 + (HALF_W - 1 - 0.2) / 2);
-  g.add(wei);
   return shadowed(g);
 }
 
@@ -640,21 +644,7 @@ function buildFigure(ctx: Ctx): THREE.Group {
 
   // 袍身：下摆宽、腰收、肩圆，十四道竖褶
   const body = new THREE.Mesh(
-    robeGeometry(
-      [
-        [0.215, 0.1],
-        [0.2, 0.2],
-        [0.165, 0.42],
-        [0.135, 0.58],
-        [0.15, 0.68],
-        [0.165, 0.76],
-        [0.15, 0.82],
-        [0.085, 0.86],
-        [0.05, 0.875],
-      ],
-      14,
-      0.07,
-    ),
+    robeGeometry(ROBE, 14, 0.07),
     robe,
   );
   body.scale.set(1, 1, 0.82);
@@ -665,15 +655,34 @@ function buildFigure(ctx: Ctx): THREE.Group {
   const belt = add(new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.016, 6, 28), gold), 0, 0.585, 0);
   belt.rotation.x = Math.PI / 2;
   belt.scale.set(1, 0.82, 1);
+  // 绦带和交领都贴着袍面走：左襟压右襟，斜着掖进腰带；绦带从结上垂下来，跟着褶起伏
+  const ribbon = (path: (t: number) => [number, number], w: number, off: number, n: number): THREE.Mesh => {
+    const p: number[] = [], idx: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const [y, a] = path(t), [y2, a2] = path(Math.min(1, t + 0.02)), [y1, a1] = path(Math.max(0, t - 0.02));
+      // 横过带子的方向：在（弧长、高）平面里转九十度
+      const da = (a2 - a1) * 0.14, dy = y2 - y1, l = Math.hypot(da, dy) || 1;
+      for (const [k, h] of [[-1, 0], [-0.8, 1], [0.8, 1], [1, 0]]) p.push(...robeAt(y - ((da / l) * w * k) / 2, a + ((dy / l) * w * k) / 2 / 0.14, off * (0.3 + 0.7 * h)));
+      if (i) for (let k = 0; k < 3; k++) {
+        const b = i * 4 + k;
+        idx.push(b - 4, b, b + 1, b - 4, b + 1, b - 3);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, band2);
+  };
+  const band2 = gold.clone();
+  band2.side = THREE.DoubleSide;
   for (const sx of [-1, 1]) {
-    const sash = add(box(0.028, 0.34, 0.01, gold, 0.004), sx * 0.025, 0.42, 0.125);
-    sash.rotation.set(-0.12, 0, sx * 0.05);
+    g.add(ribbon((t) => [0.578 - 0.3 * t, X0 + sx * (0.05 + 0.13 * t)], 0.03, 0.009, 18));
+    g.add(ribbon((t) => [0.864 - 0.268 * t, X0 + sx * (1.0 - 1.42 * Math.pow(t, 0.8))], 0.026, sx > 0 ? 0.013 : 0.007, 22));
   }
-  // 交领：左襟压右襟
-  for (const sx of [-1, 1]) {
-    const c = add(box(0.022, 0.2, 0.018, gold, 0.005), sx * 0.04, 0.74, 0.115);
-    c.rotation.set(-0.35, 0, sx * 0.55);
-  }
+  const knot = add(new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 9), gold), 0, 0.584, 0.122);
+  knot.scale.set(1.3, 0.9, 0.6);
   // 颈、头
   add(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.06, 14), skin), 0, 0.885, 0);
   // 中单的白领：一道素色的圈压在交领里
@@ -786,6 +795,20 @@ function buildFigure(ctx: Ctx): THREE.Group {
   return shadowed(outer);
 }
 
+const X0 = Math.PI / 2;
+/** 袍身的轮廓（下摆到领口），十四道褶 */
+const ROBE: [number, number][] = [[0.215, 0.1], [0.2, 0.2], [0.165, 0.42], [0.135, 0.58], [0.15, 0.68], [0.165, 0.76], [0.15, 0.82], [0.085, 0.86], [0.05, 0.875]];
+/** 袍面上的一点：高 y、方位 a（正面 = 90°），离面 off。和 robeGeometry 同一个算法 */
+function robeAt(y: number, a: number, off: number): [number, number, number] {
+  let i = 1;
+  while (i < ROBE.length - 1 && ROBE[i][1] < y) i++;
+  const [r0, y0] = ROBE[i - 1], [r1, y1] = ROBE[i];
+  const r = r0 + ((r1 - r0) * (y - y0)) / (y1 - y0);
+  const k = 1 - (y - ROBE[0][1]) / (ROBE[ROBE.length - 1][1] - ROBE[0][1]);
+  const f = 1 + 0.07 * k * k * Math.sin(a * 14) + 0.07 * 0.4 * k * Math.sin(a * 28 + 1.3);
+  return [Math.cos(a) * (r * f + off), y, Math.sin(a) * (r * f + off) * 0.82];
+}
+
 /** 车厢两箱：青龙（左）、白虎（右）——第一关匣子的两面同一套纹样 */
 function sideMedallion(ctx: Ctx, tex: THREE.Texture): THREE.Mesh {
   const m = new THREE.MeshPhysicalMaterial({ map: tex, color: new THREE.Color(0.72, 0.56, 0.36), metalness: 0.55, roughness: 0.48, bumpMap: tex, bumpScale: 0.015 });
@@ -800,22 +823,18 @@ export function buildCar(ctx: Ctx): CarParts {
   body.scale.set(-CELL, CELL, CELL);
   root.add(body);
 
-  const lac = lacquerMat();
-  const panelMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.58, 0.44, 0.38), roughness: 0.55, clearcoat: 0.2, clearcoatRoughness: 0.6 });
-  useL4Tex(panelMat, 'l4_panel', { bump: 0.012 });
-  const darkWood = lacquerMat(0.5);
-  // 包角：磨亮的铜，边棱要在烛光下出亮边
-  const cornerMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.68, 0.43, 0.2), metalness: 1, roughness: 0.28, envMapIntensity: 1.7 });
+  const kit = kit4(ctx, CELL);
+  const { lac, brass } = kit;
+  const X = Math.PI / 2;
+  // 雕花板：门扇、前板。四边由木框压着
+  const panelMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(1.05, 0.72, 0.56), roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.5 });
+  useL4Tex(panelMat, 'l4_panel', { bump: 0.035 });
 
   // ---- 足轮
   const wheels: [THREE.Group, THREE.Group] = [buildWheel(ctx, -1), buildWheel(ctx, 1)];
   wheels[0].position.set(-1, AXLE_Y, 0);
   wheels[1].position.set(1, AXLE_Y, 0);
   body.add(...wheels);
-  const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.1, 10), darkWood);
-  axle.rotation.z = Math.PI / 2;
-  axle.position.y = AXLE_Y;
-  body.add(axle);
   const wheelHits = [-1, 1].map((sx) => {
     const h = new THREE.Mesh(new THREE.CylinderGeometry(WHEEL_R + 0.02, WHEEL_R + 0.02, 0.34, 20), hitMat());
     h.rotation.z = Math.PI / 2;
@@ -824,31 +843,81 @@ export function buildCar(ctx: Ctx): CarParts {
     return h;
   }) as unknown as [THREE.Mesh, THREE.Mesh];
 
-  // ---- 车厢：底板、两侧箱板（青龙、白虎）、前板、四角铜包角
+  // ---- 车厢：车轸（底框）上立四根角柱，柱间穿枋，枋里嵌板；榫头穿出来，角上包铜
   const cab = new THREE.Group();
   body.add(cab);
-  const floor = box(CAB.hw * 2, 0.08, CAB.hl * 2, darkWood, 0.02);
-  floor.position.y = CAB.y0 + 0.04;
-  cab.add(floor);
+  const b = new Batch(cab);
   const H = CAB.y1 - CAB.y0;
   const wallT = 0.07;
+  const PX = 0.745, PZ = 1.085, PW = 0.115; // 角柱
+  const RAW = { wear: 99 };
+  b.put(lac, rod(0.06, 1.66, 12), [0, AXLE_Y, 0], [0, 0, X], { tone: 0.5 });
+  // 车轸：两根顺梁、两根横梁，顺梁出头，头上套铜
   for (const sx of [-1, 1]) {
-    const w = box(wallT, H, CAB.hl * 2, lac, 0.015);
-    w.position.set(sx * (CAB.hw - wallT / 2), CAB.y0 + H / 2, 0);
-    cab.add(w);
+    b.bar(lac, [0.115, 0.13, 2.44], [sx * PX, 0.425, 0], { tone: 0.6, wear: 1.3 });
+    for (const sz of [-1, 1]) {
+      b.bar(brass, [0.13, 0.145, 0.06], [sx * PX, 0.425, sz * 1.2], { tone: 0.85 }, { c: 0.01 });
+      // 横梁的榫头从顺梁外面露出来
+      b.bar(lac, [0.03, 0.06, 0.055], [sx * (PX + 0.062), 0.425, sz * PZ], RAW, { c: 0.006 });
+    }
+  }
+  for (const sz of [-1, 1]) b.bar(lac, [1.4, 0.12, 0.1], [0, 0.42, sz * PZ], { tone: 0.62 });
+  b.bar(lac, [1.4, 0.09, 0.09], [0, 0.42, 0], { tone: 0.5 });
+  // 底板：五块顺铺
+  for (let i = 0; i < 5; i++) b.bar(lac, [0.292, 0.04, 2.12], [(i - 2) * 0.296, 0.507, 0], { tone: 0.55 + 0.05 * (i % 2) }, { c: 0.006 });
+  // 角柱
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      b.bar(lac, [PW, 1.56, PW], [sx * PX, 1.26, sz * PZ], { tone: 0.95, wear: 1.4 }, { c: 0.014 });
+      // 上下铜包角、腰里一道铜箍，露出来的两面钉钉
+      for (const [y, h] of [[0.575, 0.15], [1.225, 0.05], [1.955, 0.15]] as const) {
+        b.bar(brass, [PW + 0.014, h, PW + 0.014], [sx * PX, y, sz * PZ], { tone: 0.95 }, { c: 0.008 });
+        const hs = h > 0.1 ? [-0.042, 0.042] : [0];
+        for (const dy of hs) {
+          b.put(brass, rivet(0.013), [sx * PX, y + dy, sz * (PZ + PW / 2 + 0.007)], [sz * X, 0, 0], { tone: 1.2 });
+          b.put(brass, rivet(0.013), [sx * (PX + PW / 2 + 0.007), y + dy, sz * PZ], [0, 0, -sx * X], { tone: 1.2 });
+        }
+      }
+      // 腰枋的榫头：穿过角柱，露在前后面上
+      b.bar(lac, [0.036, 0.05, 0.03], [sx * PX, 1.8, sz * (PZ + PW / 2 + 0.004)], RAW, { c: 0.005 });
+      b.bar(lac, [0.03, 0.05, 0.036], [sx * (PX + PW / 2 + 0.004), 0.7, sz * PZ], RAW, { c: 0.005 });
+    }
+  for (const sx of [-1, 1]) {
+    const x = sx * 0.752;
+    // 三道枋、两根间柱
+    b.bar(lac, [0.07, 0.09, 2.06], [x, 0.605, 0], { tone: 0.92 });
+    b.bar(lac, [0.07, 0.06, 2.06], [x, 1.8, 0], { tone: 0.92 });
+    b.bar(lac, [0.08, 0.1, 2.06], [x, 1.985, 0], { tone: 0.92 });
+    for (const sz of [-1, 1]) b.bar(lac, [0.062, 1.13, 0.062], [x, 1.21, sz * 0.5], { tone: 0.92 });
+    // 板：比框低一层，边上积着深色；两头的板心再起一块
+    b.bar(lac, [0.026, 1.14, 0.95], [sx * 0.728, 1.21, 0], { wear: -1, tone: 0.86 }, { c: 0.002 });
+    for (const sz of [-1, 1]) {
+      b.bar(lac, [0.026, 1.14, 0.51], [sx * 0.728, 1.21, sz * 0.78], { wear: -1, tone: 0.8 }, { c: 0.002 });
+      b.bar(lac, [0.03, 0.93, 0.32], [sx * 0.74, 1.21, sz * 0.78], { wear: 0.8, tone: 1.02 }, { c: 0.016 });
+    }
+    b.bar(lac, [0.026, 0.12, 2.06], [sx * 0.728, 1.882, 0], { wear: -0.8, tone: 0.75 }, { c: 0.002 });
+    for (const z of [-0.74, 0, 0.74]) b.bar(lac, [0.026, 0.045, z ? 0.42 : 0.78], [sx * 0.74, 1.882, z], { wear: 0.7, tone: 1.05 }, { c: 0.01 });
+    // 轴座：轴从这块料里穿出去，外面一圈铜
+    b.bar(lac, [0.05, 0.3, 0.36], [sx * 0.79, AXLE_Y, 0], { tone: 0.6 }, { c: 0.02 });
+    b.put(brass, turned([[0.1, 0.8], [0.15, 0.8], [0.15, 0.826], [0.1, 0.826]], 22), [0, AXLE_Y, 0], [0, 0, -sx * X], { tone: 0.8 });
     const med = sideMedallion(ctx, sx < 0 ? mats.tex.qinglong : mats.tex.baihu);
-    med.position.set(sx * (CAB.hw + 0.005), CAB.y0 + H / 2 + 0.05, 0);
+    med.position.set(sx * 0.755, CAB.y0 + H / 2 + 0.05, 0);
     med.rotation.set(0, (sx * Math.PI) / 2, 0);
     cab.add(med);
-    const fr = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.018, 6, 40), mats.bronzeDark);
-    fr.rotation.y = Math.PI / 2;
-    fr.position.copy(med.position).setX(sx * (CAB.hw + 0.02));
-    cab.add(fr);
+    b.put(brass, turned([[0.415, 0], [0.45, 0], [0.446, 0.02], [0.43, 0.026], [0.415, 0.018]], 40), [sx * 0.748, CAB.y0 + H / 2 + 0.05, 0], [0, 0, -sx * X], { tone: 0.6 });
   }
+  // 前脸：雕花板嵌在枋里；后脸只有上槛，门占满
   {
-    const w = box(CAB.hw * 2 - wallT * 2, H, wallT, panelMat, 0.01);
-    w.position.set(0, CAB.y0 + H / 2, CAB.hl - wallT / 2);
+    b.bar(lac, [1.39, 0.09, 0.075], [0, 0.605, 1.09], { tone: 0.92 });
+    b.bar(lac, [1.39, 0.06, 0.075], [0, 1.8, 1.09], { tone: 0.92 });
+    b.bar(lac, [1.39, 0.1, 0.08], [0, 1.985, 1.09], { tone: 0.92 });
+    b.bar(lac, [1.39, 0.12, 0.026], [0, 1.882, 1.075], { wear: -0.8, tone: 0.75 }, { c: 0.002 });
+    for (const x of [-0.44, 0, 0.44]) b.bar(lac, [0.36, 0.045, 0.026], [x, 1.882, 1.087], { wear: 0.7, tone: 1.05 }, { c: 0.01 });
+    const w = box(1.39, 1.13, 0.03, panelMat, 0.002);
+    w.position.set(0, 1.21, 1.07);
     cab.add(w);
+    b.bar(lac, [1.4, 1.46, 0.02], [0, 1.26, 1.03], { wear: -1, tone: 0.55 }, { c: 0.002 });
+    b.bar(lac, [1.4, 0.03, 0.09], [0, 2.026, -1.085], { tone: 0.85 }, { c: 0.008 });
   }
   const doorW = CAB.hw - wallT - 0.005;
   const doorH = H - 0.08;
@@ -856,26 +925,49 @@ export function buildCar(ctx: Ctx): CarParts {
   const doors = [-1, 1].map((sx) => {
     const piv = new THREE.Group();
     piv.position.set(sx * (CAB.hw - wallT), CAB.y0 + 0.04, -(CAB.hl - wallT / 2));
-    const leaf = box(doorW, doorH, wallT, panelMat, 0.01);
-    leaf.position.set((-sx * doorW) / 2, doorH / 2, 0);
+    const d = new Batch(piv);
+    const mid = (-sx * doorW) / 2;
+    // 门框：两根边梃、四根抹头；上截雕花板，腰里一条，下截素板起心
+    d.bar(lac, [0.07, doorH, wallT], [-sx * 0.036, doorH / 2, 0], { tone: 0.95, wear: 1.2 });
+    d.bar(lac, [0.105, doorH, wallT], [-sx * (doorW - 0.054), doorH / 2, 0], { tone: 0.95, wear: 1.2 });
+    const IW = doorW - 0.17, ix = -sx * (0.07 + IW / 2);
+    for (const [y, h] of [[0.05, 0.1], [0.41, 0.055], [0.575, 0.055], [doorH - 0.045, 0.09]] as const)
+      d.bar(lac, [IW + 0.02, h, wallT - 0.008], [ix, y, 0], { tone: 0.92 });
+    d.bar(lac, [IW, 0.3, 0.02], [ix, 0.24, -0.008], { wear: -1, tone: 0.8 }, { c: 0.002 });
+    d.bar(lac, [IW - 0.13, 0.17, 0.026], [ix, 0.24, -0.016], { wear: 0.8, tone: 1.05 }, { c: 0.014 });
+    d.bar(lac, [IW, 0.13, 0.02], [ix, 0.492, -0.008], { wear: -1, tone: 0.75 }, { c: 0.002 });
+    d.bar(lac, [IW - 0.13, 0.045, 0.024], [ix, 0.492, -0.016], { wear: 0.8, tone: 1.05 }, { c: 0.01 });
+    const leaf = box(IW + 0.004, doorH - 0.69, 0.024, panelMat, 0.002);
+    leaf.position.set(ix, 0.6 + (doorH - 0.69) / 2, -0.012);
     piv.add(leaf);
-    const ringMat = cornerMat.clone();
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.017, 10, 28), ringMat);
-    ring.position.set(-sx * (doorW - 0.13), doorH * 0.55, -wallT / 2 - 0.02);
+    // 门里面：一块衬板，上下两根穿带
+    d.bar(lac, [doorW - 0.03, doorH - 0.03, 0.012], [mid, doorH / 2, wallT / 2 + 0.003], { wear: -0.7, tone: 0.62 }, { c: 0.002 });
+    for (const y of [0.17, doorH - 0.17]) d.bar(lac, [doorW - 0.09, 0.055, 0.026], [mid, y, wallT / 2 + 0.018], { tone: 0.75 });
+    // 拉环：铜座一只，环套在鼻子上
+    const rx = -sx * (doorW - 0.06), ry = doorH * 0.55;
+    const ringMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.68, 0.43, 0.2), metalness: 1, roughness: 0.28, envMapIntensity: 1.7 });
+    d.put(brass, turned([[0.056, 0], [0.056, 0.008], [0.044, 0.016], [0.03, 0.017], [0.022, 0.03], [0, 0.036]], 20), [rx, ry + 0.06, -wallT / 2], [-X, 0, 0], { tone: 0.95 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.0125, 10, 28), ringMat);
+    ring.position.set(rx, ry, -wallT / 2 - 0.022);
     piv.add(ring);
     doorRings.push(ring);
-    const nut = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), ringMat);
-    nut.position.set(-sx * (doorW - 0.13), doorH * 0.55 + 0.075, -wallT / 2 - 0.012);
-    piv.add(nut);
-    for (const y of [0.18, doorH - 0.18]) {
-      const hg = box(0.16, 0.06, 0.02, cornerMat, 0.005);
-      hg.position.set(-sx * 0.06, y, -wallT / 2 - 0.008);
-      piv.add(hg);
+    // 合页：尖头的叶子两颗钉，轴筒三节
+    const leafShape = new THREE.Shape();
+    leafShape.moveTo(0, -0.032);
+    leafShape.lineTo(0.12, -0.032);
+    leafShape.quadraticCurveTo(0.17, -0.03, 0.2, 0);
+    leafShape.quadraticCurveTo(0.17, 0.03, 0.12, 0.032);
+    leafShape.lineTo(0, 0.032);
+    leafShape.closePath();
+    const strap = cut(leafShape, 0.014, 0.004, 4);
+    for (const y of [0.2, doorH - 0.2]) {
+      d.put(brass, strap, [-sx * 0.004, y, -wallT / 2 - 0.006], [0, sx > 0 ? Math.PI : 0, 0], { tone: 0.9 });
+      for (const t of [0.05, 0.12]) d.put(brass, rivet(0.012), [-sx * t, y, -wallT / 2 - 0.012], [-X, 0, 0], { tone: 1.2 });
+      for (const dy of [-0.026, 0, 0.026]) d.put(brass, rod(0.017, 0.024, 10), [sx * 0.004, y + dy, -wallT / 2 - 0.02], [0, 0, 0], { tone: 1 });
+      b.bar(brass, [0.07, 0.056, 0.012], [sx * (CAB.hw - wallT + 0.045), CAB.y0 + 0.04 + y, -(PZ + PW / 2 + 0.004)], { tone: 0.9 }, { c: 0.004 });
+      b.put(brass, rivet(0.012), [sx * (CAB.hw - wallT + 0.055), CAB.y0 + 0.04 + y, -(PZ + PW / 2 + 0.01)], [-X, 0, 0], { tone: 1.2 });
     }
-    // 门里面：一圈压边，素漆
-    const inner = box(doorW - 0.1, doorH - 0.1, 0.012, lacquerMat(0.5, true), 0.004);
-    inner.position.set((-sx * doorW) / 2, doorH / 2, wallT / 2 + 0.004);
-    piv.add(inner);
+    d.flush();
     cab.add(piv);
     return piv;
   }) as [THREE.Group, THREE.Group];
@@ -884,16 +976,13 @@ export function buildCar(ctx: Ctx): CarParts {
   const spareHit = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.16, 20).rotateX(Math.PI / 2), hitMat());
   {
     const at = new THREE.Vector3(-doorW / 2, doorH * 0.52, wallT / 2 + 0.075);
-    const peg = disc(0.045, 0.12, cornerMat, 16);
-    peg.position.copy(at);
-    doors[1].add(peg);
+    const d = new Batch(doors[1]);
+    d.put(brass, rod(0.045, 0.12, 16), [at.x, at.y, at.z], [X, 0, 0]);
     for (let i = 0; i < 3; i++) {
       const a = Math.PI / 2 + (i * Math.PI * 2) / 3;
-      const clip = box(0.09, 0.05, 0.1, cornerMat, 0.008);
-      clip.position.set(at.x + Math.cos(a) * 0.372, at.y + Math.sin(a) * 0.372, at.z - 0.02);
-      clip.rotation.z = a + Math.PI / 2;
-      doors[1].add(clip);
+      d.bar(brass, [0.09, 0.05, 0.1], [at.x + Math.cos(a) * 0.372, at.y + Math.sin(a) * 0.372, at.z - 0.02], {}, { c: 0.008 }, [0, 0, a + X]);
     }
+    d.flush();
     // 卡过的印子：槽空了也看得出这里原来有一只
     const ghost = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.33, 40), new THREE.MeshStandardMaterial({ color: 0x0c0604, roughness: 0.95 }));
     ghost.position.set(at.x, at.y, wallT / 2 + 0.013);
@@ -903,30 +992,19 @@ export function buildCar(ctx: Ctx): CarParts {
     spareHit.position.copy(at);
     doors[1].add(spareHit);
   }
+  // ---- 车顶：两层挑出来的檐口，中间六块板；四角铜护角
+  b.bar(lac, [1.66, 0.036, 2.32], [0, 2.058, 0], { tone: 0.6 }, { c: 0.012 });
+  for (const sx of [-1, 1]) b.bar(lac, [0.11, 0.04, 2.44], [sx * 0.815, 2.094, 0], { tone: 0.95, wear: 1.5 }, { c: 0.013 });
+  for (const sz of [-1, 1]) b.bar(lac, [1.52, 0.04, 0.11], [0, 2.094, sz * 1.165], { tone: 0.95, wear: 1.5 }, { c: 0.013 });
+  for (let i = 0; i < 6; i++) b.bar(lac, [0.248, 0.03, 2.215], [(i - 2.5) * 0.2525, 2.09, 0], { tone: 0.78 + 0.09 * ((i * 5) % 3), wear: 0.8 }, { c: 0.009 });
   for (const sx of [-1, 1])
     for (const sz of [-1, 1]) {
-      const c = box(0.11, H + 0.04, 0.11, cornerMat, 0.012);
-      c.position.set(sx * (CAB.hw - 0.03), CAB.y0 + H / 2, sz * (CAB.hl - 0.03));
-      cab.add(c);
+      b.bar(brass, [0.23, 0.01, 0.06], [sx * 0.76, 2.116, sz * 1.19], { tone: 0.95 }, { c: 0.004 });
+      b.bar(brass, [0.06, 0.01, 0.23], [sx * 0.843, 2.116, sz * 1.108], { tone: 0.95 }, { c: 0.004 });
+      b.bar(brass, [0.012, 0.05, 0.2], [sx * 0.872, 2.094, sz * 1.125], { tone: 0.95 }, { c: 0.004 });
+      b.bar(brass, [0.2, 0.05, 0.012], [sx * 0.775, 2.094, sz * 1.222], { tone: 0.95 }, { c: 0.004 });
+      for (const [x, z] of [[0.69, 1.19], [0.843, 1.19], [0.843, 1.04]] as const) b.put(brass, rivet(0.013), [sx * x, 2.12, sz * z], [0, 0, 0], { tone: 1.2 });
     }
-  for (const sz of [-1, 1]) {
-    const r = box(CAB.hw * 2 + 0.06, 0.06, 0.09, darkWood, 0.01);
-    r.position.set(0, CAB.y1 + 0.03, sz * (CAB.hl - 0.03));
-    cab.add(r);
-  }
-  for (const sx of [-1, 1]) {
-    const top = box(CAB.hw - 0.06, 0.06, CAB.hl * 2 - 0.06, lac, 0.015);
-    top.position.set(sx * (CAB.hw / 2 + 0.01), CAB.y1 + 0.03, 0);
-    cab.add(top);
-    const r = box(0.09, 0.06, CAB.hl * 2 + 0.06, darkWood, 0.01);
-    r.position.set(sx * (CAB.hw - 0.03), CAB.y1 + 0.03, 0);
-    cab.add(r);
-  }
-  for (const sz of [-1, 1]) {
-    const step = box(CAB.hw * 2 - 0.1, 0.05, FRONT - CAB.hl + 0.02, darkWood, 0.01);
-    step.position.set(0, CAB.y0 + 0.02, sz * (CAB.hl + (FRONT - CAB.hl) / 2));
-    cab.add(step);
-  }
 
   // ---- 后门里：齿轮架
   const train = buildTrain(ctx);
@@ -937,9 +1015,11 @@ export function buildCar(ctx: Ctx): CarParts {
   body.add(doorHit);
 
   // ---- 车顶：轴套、木仙人
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.16, 20), cornerMat);
-  collar.position.set(0, CAB.y1 + 0.17, MAN_Z);
-  body.add(collar);
+  b.put(brass, turned([[0.19, 0], [0.19, 0.012], [0.155, 0.02], [0.125, 0.03], [0.112, 0.06], [0.116, 0.075], [0.112, 0.09], [0.1, 0.13], [0.118, 0.15], [0.118, 0.19], [0, 0.19]], 28), [0, 2.106, MAN_Z]);
+  for (let i = 0; i < 6; i++) {
+    const a = ((i + 0.5) / 6) * Math.PI * 2;
+    b.put(brass, rivet(0.012), [Math.sin(a) * 0.17, 2.118, MAN_Z + Math.cos(a) * 0.17], [0, 0, 0], { tone: 1.2 });
+  }
   const figure = buildFigure(ctx);
   const figPivot = new THREE.Group();
   figPivot.name = 'figPivot';
@@ -958,40 +1038,61 @@ export function buildCar(ctx: Ctx): CarParts {
     new THREE.Vector3(0, TIP.y - 0.12, TIP.z - 0.28),
     new THREE.Vector3(0, TIP.y, TIP.z),
   ]);
-  const pole = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, 0.085, 12, false), lacquerMat(0.8));
-  body.add(pole);
-  const capT = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.16, 18), cornerMat);
-  capT.rotation.x = Math.PI / 2;
-  capT.position.copy(TIP).add(new THREE.Vector3(0, 0, 0.04));
-  body.add(capT);
+  // 辕身：往辕头收细，几道铜箍；根上一块当兔，铜带连着横梁兜住
+  {
+    const t = new THREE.TubeGeometry(curve, 48, 1, 12, false);
+    const P = t.attributes.position as THREE.BufferAttribute;
+    const c = new THREE.Vector3(), v = new THREE.Vector3();
+    for (let i = 0; i <= 48; i++) {
+      curve.getPointAt(i / 48, c);
+      const r = 0.096 - 0.032 * (i / 48);
+      for (let j = 0; j <= 12; j++) {
+        const k = i * 13 + j;
+        v.fromBufferAttribute(P, k).sub(c).multiplyScalar(r).add(c);
+        P.setXYZ(k, v.x, v.y, v.z);
+      }
+    }
+    const g = from(t, 0.045);
+    for (let i = 0; i < g.uv.length; i += 2) [g.uv[i], g.uv[i + 1]] = [g.uv[i] * 2.4, g.uv[i + 1] * 0.5];
+    b.put(lac, g, [0, 0, 0], [0, 0, 0], { tone: 0.9, wear: 1.2 });
+    const Y = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), e = new THREE.Euler();
+    for (const k of [0.5, 0.72, 0.9]) {
+      const r = 0.096 - 0.032 * k + 0.006;
+      curve.getPointAt(k, c);
+      e.setFromQuaternion(q.setFromUnitVectors(Y, curve.getTangentAt(k, v)));
+      b.put(brass, turned([[r - 0.01, -0.03], [r, -0.028], [r + 0.004, 0], [r, 0.028], [r - 0.01, 0.03]], 16), [c.x, c.y, c.z], [e.x, e.y, e.z], { tone: 0.95 });
+    }
+    b.bar(lac, [0.3, 0.1, 0.24], [0, 0.4, 0.93], { tone: 0.55 }, { c: 0.02 });
+    b.bar(brass, [0.24, 0.022, 0.05], [0, 0.5, 1.165], { tone: 0.95 }, { c: 0.006 });
+    for (const sx of [-1, 1]) {
+      b.bar(brass, [0.022, 0.15, 0.05], [sx * 0.115, 0.43, 1.165], { tone: 0.95 }, { c: 0.006 });
+      b.put(brass, rivet(0.014), [sx * 0.127, 0.44, 1.165], [0, 0, -sx * X], { tone: 1.2 });
+    }
+    b.put(brass, turned([[0.066, -0.06], [0.082, -0.055], [0.086, -0.03], [0.078, -0.01], [0.09, 0.03], [0.1, 0.09], [0.094, 0.115], [0, 0.125]], 20), [TIP.x, TIP.y, TIP.z], [X, 0, 0], { tone: 1 });
+  }
   const gripAt = (p: THREE.Vector3, w: number, r: number) => {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 14), lacquerMat(0.9, true));
     m.rotation.z = Math.PI / 2;
     m.position.copy(p);
     body.add(m);
-    for (const sx of [-1, 1]) {
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.25, r * 1.25, 0.09, 16), cornerMat);
-      c.rotation.z = Math.PI / 2;
-      c.position.copy(p).add(new THREE.Vector3((sx * w) / 2, 0, 0));
-      body.add(c);
-    }
+    for (const sx of [-1, 1])
+      b.put(brass, turned([[r * 0.9, -0.05], [r * 1.22, -0.046], [r * 1.26, 0.01], [r * 1.12, 0.03], [r * 0.6, 0.05], [0, 0.054]], 16), [p.x + (sx * w) / 2, p.y, p.z], [0, 0, -sx * X], { tone: 1 });
     return m;
   };
   const grips = [gripAt(TIP.clone().add(new THREE.Vector3(0, 0, 0.1)), 0.72, 0.05), gripAt(TAIL, 1.5, 0.055)];
-  // 车尾横把：两只铜托从车厢底伸出来，中间一只挂鼓车的钩
+  // 车尾横把：两只木臂从横梁底伸出来，臂头用铜带抱住横把；中间一只挂鼓车的钩
   for (const sx of [-1, 1]) {
-    const b = box(0.08, 0.07, 0.4, cornerMat, 0.012);
-    b.position.set(sx * 0.5, TAIL.y + 0.04, TAIL.z + 0.17);
-    b.rotation.x = -0.32;
-    body.add(b);
+    b.bar(lac, [0.075, 0.07, 0.36], [sx * 0.5, TAIL.y + 0.02, TAIL.z + 0.19], { tone: 0.7, wear: 1.3 });
+    b.put(brass, turned([[0.062, -0.045], [0.072, -0.04], [0.072, 0.04], [0.062, 0.045]], 16), [sx * 0.5, TAIL.y, TAIL.z], [0, 0, X], { tone: 0.95 });
+    b.bar(brass, [0.09, 0.085, 0.045], [sx * 0.5, TAIL.y + 0.02, TAIL.z + 0.12], { tone: 0.95 }, { c: 0.008 });
+    b.bar(brass, [0.09, 0.09, 0.045], [sx * 0.5, TAIL.y + 0.02, TAIL.z + 0.3], { tone: 0.95 }, { c: 0.008 });
   }
-  const hook = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.024, 10, 24, Math.PI * 1.5), cornerMat);
-  hook.position.set(0, HOOK_Y, -TOW + 0.02);
-  hook.rotation.set(0, Math.PI / 2, 0);
-  body.add(hook);
-  const neck = box(0.05, HOOK_Y - TAIL.y, 0.05, cornerMat, 0.01);
-  neck.position.set(0, (HOOK_Y + TAIL.y) / 2 - 0.02, -TOW + 0.06);
-  body.add(neck);
+  b.put(brass, from(new THREE.TorusGeometry(0.075, 0.024, 10, 24, Math.PI * 1.5), 0.05), [0, HOOK_Y, -TOW + 0.02], [0, X, 0]);
+  b.bar(brass, [0.05, HOOK_Y - TAIL.y, 0.05], [0, (HOOK_Y + TAIL.y) / 2 - 0.02, -TOW + 0.06], {}, { c: 0.01 });
+  b.put(brass, turned([[0.06, -0.06], [0.072, -0.055], [0.072, 0.055], [0.06, 0.06]], 16), [0, TAIL.y, TAIL.z], [0, 0, X], { tone: 0.95 });
+  b.flush();
+  const shade = underShade(2.9, 3.3, 0.62);
+  shade.position.y = 0.0068 / CELL;
   // 抓的点区：辕一圈粗管、横把一条
   const poleHit = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.32, 8, false), hitMat());
   const tipHit = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.6, 0.6), hitMat());
@@ -1002,6 +1103,7 @@ export function buildCar(ctx: Ctx): CarParts {
 
   shadowed(cab);
   shadowed(body);
+  body.add(shade);
   // 点击区不投影；车身镜像过，射线检测要双面才点得中
   for (const h of [...wheelHits, doorHit, figureHit, poleHit, tipHit, tailHit, spareHit, ...train.hits, train.driveHit]) {
     h.castShadow = h.receiveShadow = false;
