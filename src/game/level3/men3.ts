@@ -1,59 +1,131 @@
 import * as THREE from 'three';
 import { paramAlong } from '../../engine/interact';
-import { clamp, ease, jolt, tween, wait } from '../../engine/tween';
-import { box, hitMat, lathe, shadowed } from '../mats';
-import type { L3Env } from './env3';
-import { BAR_NAME, BAR_TOP, barRange, clashes, CROSSES, cutAt, GATE_BAR, gateOpen, jams, L3_FLAG, L3_SAVE, POT_START, readBars, slideBar, type Bars, type Cross } from './logic';
-import { GATE_X, HOUSE, TANK } from './xiaoyang';
+import { clamp, ease, HAUL_HIT, jolt, tween, wait } from '../../engine/tween';
+import { box, lathe, shadowed } from '../mats';
+import { blockGeometry, Pile, place, type P3 } from './craft3';
+import { addPickup, padMat, type L3Env } from './env3';
+import { BAR_NAME, BAR_TOP, barRange, clashes, CROSSES, cutAt, GATE_BAR, gateOpen, got, jams, L3_FLAG, L3_SAVE, readBars, slideBar, type Bars, type Cross } from './logic';
+import { buildDou, dryStock } from './parts3';
+import { DOOR } from './size3';
+import { useL3Tex } from './tex3';
 
 /** 一档走多远，也是交叉处一个缺口的宽 */
 export const STEP = 0.1;
-/** 两根横杆、两根竖杆离闸架中心各多远 */
+/** 两根横闩、两根竖闩离门扇中心各多远 */
 const GAP = 0.2;
 const THICK = 0.082;
-/** 杆身（鼓起来的那一层）前后的厚，缺口里只剩后面一条暗铁片 */
+/** 闩身（鼓起来的那一层）前后的厚，缺口里只剩后面一条暗铁片 */
 const DEPTH = 0.05;
 
-/** 第 i 根杆：横杆沿 +X 推进去，竖杆沿 +Y 抬起来 */
+/** 第 i 根闩：横闩沿 +X 推进去，竖闩沿 +Y 抬起来 */
 const across = (i: number) => i < 2;
 /** 杆在另一根轴上的位置：上横、下横 → y；左竖、右竖 → x */
 const LINE = [GAP, -GAP, -GAP, GAP];
-/** 对面第 0、1 根在这根杆轴上的位置 */
+/** 对面第 0、1 根在这根闩轴上的位置 */
 const MEET = (i: number) => (across(i) ? [-GAP, GAP] : [GAP, -GAP]);
-/** 杆身两头（杆自己的坐标，0 档时和闸架中心对齐） */
+/** 闩身两头（闩自己的坐标，0 档时和门扇中心对齐） */
 const ENDS = [
   [-0.7, 0.3],
   [-0.7, 0.3],
   [-0.47, 0.56],
-  [-0.47, 0.6],
+  [-0.76, 0.6], // 金头的闩：脚插在门槛的铜眼里，抬两档才离开
 ];
 
+/** 雷纹的方料：料有多宽，就正好铺一行回纹（贴图上第二行） */
+function fretBar(size: P3, along: 0 | 1): THREE.BufferGeometry {
+  const g = blockGeometry(size, 0.01, 1);
+  const p = g.attributes.position;
+  const n = g.attributes.normal;
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  const at = (i: number, k: number) => (k === 0 ? p.getX(i) : k === 1 ? p.getY(i) : p.getZ(i));
+  for (let i = 0; i < uv.count; i++) {
+    const across = Math.abs(n.getZ(i)) > 0.5 ? 1 - along : 2;
+    uv.setXY(i, at(i, along) * 0.95, 0.8317 + (at(i, across) / size[across] + 0.5) * 0.0817);
+  }
+  return g;
+}
+
 /**
- * 一、水闸：两根横杆、两根竖杆互相穿插（logic.ts 的 Bars）。
- * 拖着滑；点一下走一档，走到头或顶住了，下一点就往回走。推不动：杆撞一下弹回来，互相顶住的交叉处闪一下。
- * 金头的竖杆连着天池的闸板，抬到顶，水就放下来。
+ * 木阁左侧的小门：门上四根闩，两根横、两根竖，互相穿插（logic.ts 的 Bars）。
+ * 拖着滑；点一下走一档，走到头或顶住了，下一点就往回走。推不动：闩撞一下弹回来，互相顶住的交叉处闪一下。
+ * 金头的竖闩脚插在门槛里，抬到顶，门就推得开。里头搁着红水斗。
  */
-export function setupGate(env: L3Env, opened: () => Promise<void>) {
+export function setupMen(env: L3Env) {
   const { ctx, xy, has, active, busy } = env;
   const { state, input, hud, sfx, mats, stage, rig } = ctx;
 
-  let b: Bars = readBars(state.get(L3_SAVE.bars, null), has(L3_FLAG.gate));
-  const can = () => active() && !has(L3_FLAG.gate) && !busy.on;
+  let b: Bars = readBars(state.get(L3_SAVE.bars, null), has(L3_FLAG.door));
+  const can = () => active() && !has(L3_FLAG.door) && !busy.on;
 
-  // ---- 杆身
+  // ---- 门扇：frame 是四根闩的坐标（+x 朝水钟正面，+z 朝外），整个按 DOOR.k 缩过，绕前边那条门轴开
+  const spot = new THREE.Group();
+  spot.position.set(DOOR.x - 0.085, DOOR.y, DOOR.z);
+  spot.rotation.y = -Math.PI / 2;
+  spot.scale.setScalar(DOOR.k);
+  xy.root.add(spot);
+  const HINGE = 0.5;
+  const hinge = new THREE.Group();
+  hinge.position.set(HINGE, 0, -0.06);
+  spot.add(hinge);
   const frame = new THREE.Group();
-  frame.position.set(HOUSE.x, HOUSE.y, HOUSE.z - 0.02);
-  xy.root.add(frame);
+  frame.position.set(-HINGE, 0, 0.06);
+  hinge.add(frame);
+  {
+    const s = dryStock(mats);
+    const faceMat = new THREE.MeshStandardMaterial({ map: mats.tex.bronze, color: new THREE.Color(0.62, 0.5, 0.36), metalness: 1, roughness: 0.5 });
+    useL3Tex(faceMat, 'l3_drum', { repeat: [1, 1], bump: 0.03 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x16110d, roughness: 0.9 });
+    const y0 = (DOOR.y0 - DOOR.y) / DOOR.k;
+    const y1 = (DOOR.y1 - DOOR.y) / DOOR.k;
+    const p = new Pile();
+    // 五块竖板拼的门扇，上下两道穿带
+    for (let i = 0; i < 5; i++) p.block(s.timber, [0.194, y1 - y0, 0.034], [-0.4 + i * 0.2, (y0 + y1) / 2, -0.083], { c: 0.005 });
+    p.block(dark, [0.86, 0.86, 0.012], [0, 0, -0.062], { c: 0 });
+    for (const y of [y0 + 0.05, y1 - 0.07]) {
+      p.block(s.hoop, [0.98, 0.07, 0.02], [0, y, -0.06], { c: 0.005 });
+      for (let i = 0; i < 6; i++) p.nail(s.gold, 0.012, [-0.42 + i * 0.168, y, -0.05], 'z');
+    }
+    // 当中一方雷纹铜框，四根闩穿在里头；四角包铜叶
+    const w = 1.0;
+    for (const f of [-1, 1]) {
+      p.add(faceMat, fretBar([0.08, w, 0.12], 1), place([f * (w / 2 - 0.04), 0, 0.01]));
+      p.add(faceMat, fretBar([w, 0.08, 0.14], 0), place([0, f * (w / 2 - 0.04), 0.01]));
+      p.block(s.gold, [0.008, w - 0.16, 0.008], [f * (w / 2 - 0.082), 0, 0.07], { c: 0.002 });
+      p.block(s.gold, [w - 0.16, 0.008, 0.008], [0, f * (w / 2 - 0.082), 0.07], { c: 0.002 });
+      for (const g of [-1, 1]) {
+        const cx = f * (w / 2 - 0.04);
+        const cy = g * (w / 2 - 0.04);
+        p.block(s.cast, [0.088, 0.09, 0.012], [cx, cy, 0.079], { c: 0.004 });
+        p.nail(s.gold, 0.02, [cx, cy, 0.083], 'z');
+      }
+      // 门轴两只
+      p.turned(s.cast, [[0, -0.08], [0.026, -0.08], [0.03, -0.074], [0.03, 0.074], [0.026, 0.08], [0, 0.08]], [HINGE - 0.004, f * 0.36 + 0.05, -0.06], 'y', 18);
+    }
+    p.build(frame);
+    // 门框和门槛，不跟着门转；门槛上一只铜眼，插着金头闩的脚
+    const q = new Pile();
+    q.block(s.timber, [1.12, 0.17, 0.16], [0, y0 - 0.092, 0.012], { c: 0.01 });
+    q.block(s.timber, [1.12, 0.07, 0.1], [0, y1 + 0.045, -0.05], { c: 0.008 });
+    for (const f of [-1, 1]) q.block(s.timber, [0.055, y1 - y0 + 0.05, 0.075], [f * 0.535, (y0 + y1) / 2, -0.065], { c: 0.007 });
+    q.block(s.cast, [0.17, 0.012, 0.13], [GAP, y0 - 0.004, 0.02], { c: 0.003 });
+    for (const f of [-1, 1]) {
+      q.block(s.gold, [0.018, 0.04, 0.1], [GAP + f * 0.056, y0 + 0.004, 0.024], { c: 0.004 });
+      q.nail(s.gold, 0.011, [f * 0.46, y0 - 0.08, 0.092], 'z');
+    }
+    q.build(spot);
+  }
+
+  // ---- 闩身
   const solid = [0, 1, 2, 3].map((i) => {
     const m = (i === GATE_BAR ? mats.gold : mats.bronze).clone();
     m.onBeforeCompile = mats.bronze.onBeforeCompile;
     m.customProgramCacheKey = mats.bronze.customProgramCacheKey;
-    // 横杆偏黄、竖杆偏深：穿在一起也分得清哪一段是哪根
+    // 横闩偏黄、竖闩偏深：穿在一起也分得清哪一段是哪根
     if (i < 2) m.color.multiplyScalar(1.02);
     else if (i === 2) m.color.set(new THREE.Color(1.15, 0.74, 0.5));
     return m;
   });
-  // 缺口里剩的那条薄片：每根杆用自己的颜色压暗，看得出缺口两边是同一根
+  // 缺口里剩的那条薄片：每根闩用自己的颜色压暗，看得出缺口两边是同一根
   const web = solid.map((m) => {
     const w = m.clone();
     w.onBeforeCompile = mats.bronze.onBeforeCompile;
@@ -71,7 +143,7 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
       g.add(m);
     };
     const bar = (a: number, z: number, len: number, w: number, d: number, mat: THREE.Material, r = 0.006) => put(box(h ? len : w, h ? w : len, d, mat, r), a + len / 2, z);
-    // 缺口：每个交叉处三档，是缺口的那一档在杆身上挖掉一格；挨着的并成一条长口
+    // 缺口：每个交叉处三档，是缺口的那一档在闩身上挖掉一格；挨着的并成一条长口
     const cuts: [number, number][] = [];
     MEET(i).forEach((c, k) => {
       for (let at = 0; at <= BAR_TOP; at++) if (cutAt(i, k, at)) cuts.push([c - at * STEP - STEP / 2, c - at * STEP + STEP / 2]);
@@ -86,9 +158,9 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
       if (!cuts.some(([q]) => Math.abs(q - c1) < 0.004)) bar(c1, DEPTH / 2 + 0.001, 0.007, THICK + 0.004, DEPTH, lip, 0);
     }
     if (e1 - from > 0.004) bar(from, DEPTH / 2, e1 - from, THICK, DEPTH, solid[i]);
-    // 缺口后头连着的一条薄铁片（横杆的在前、竖杆的在后，互不相碰）
+    // 缺口后头连着的一条薄铁片（横闩的在前、竖闩的在后，互不相碰）
     bar(e0, h ? -0.007 : -0.017, e1 - e0, THICK * 0.72, 0.008, web[i], 0);
-    // 把手：横杆左头一只拉环，左竖杆一颗铜珠，闸杆一只大金头
+    // 把手：横闩左头一只拉环，左竖闩一颗铜珠，金头闩一只大金头
     if (h) {
       const knob = lathe([[0, -0.045], [0.05, -0.045], [0.062, -0.02], [0.062, 0.02], [0.05, 0.045], [0, 0.045]], mats.bronze, 28);
       knob.rotation.y = Math.PI / 2;
@@ -105,19 +177,6 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
     frame.add(g);
     return g;
   });
-  // 闸杆头上伸一条臂到天池前面，臂头垂下一根拉杆吊着闸板
-  {
-    const y = ENDS[GATE_BAR][1] + 0.0;
-    const x0 = 0;
-    const x1 = GATE_X - HOUSE.x - LINE[GATE_BAR];
-    const arm = box(x1 - x0 + 0.03, 0.034, 0.034, mats.bronze, 0.008);
-    arm.position.set((x0 + x1) / 2, y - 0.03, DEPTH / 2);
-    const plateTop = TANK.y0 + 0.24 - HOUSE.y;
-    const rod = box(0.026, y - 0.03 - plateTop, 0.026, mats.bronze, 0.006);
-    rod.position.set(x1, (y - 0.03 + plateTop) / 2, DEPTH / 2 - 0.01);
-    bars[GATE_BAR].add(arm, rod);
-  }
-
   // ---- 交叉处的闪光：顶住时亮一下；举着透光镜，眼下互相顶住的几处一直亮
   const ringTex = (() => {
     const c = document.createElement('canvas');
@@ -156,34 +215,36 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
   };
 
   // ---- 位置
-  /** 画面上每根杆停在哪（档，可带小数）；bump 是撞上去弹回来的一点点 */
+  /** 画面上每根闩停在哪（档，可带小数）；bump 是撞上去弹回来的一点点 */
   const shown = b.map(Number);
   const bump = [0, 0, 0, 0];
-  /** 松了手自己走的那一程：竖杆往下是落下去的，磕一下；别的推过去、微微晃一下停住 */
+  /** 松了手自己走的那一程：竖闩往下是落下去的，磕一下；别的推过去、微微晃一下停住 */
   const run: ({ from: number; to: number; t: number } | null)[] = [null, null, null, null];
   let held: { i: number; q: number } | null = null;
-  const place = () => {
+  const place3 = () => {
     bars.forEach((g, i) => {
       const s = (shown[i] + bump[i]) * STEP;
       if (across(i)) g.position.x = s;
       else g.position.y = s;
     });
-    xy.setGate((shown[GATE_BAR] + bump[GATE_BAR]) * STEP);
-    const j = has(L3_FLAG.gate) ? [] : jams(b);
+    const j = has(L3_FLAG.door) ? [] : jams(b);
     for (const s of spots) s.seen.visible = j.some(([h, v]) => h === s.h && v === s.v);
   };
-  place();
+  place3();
 
   const told = { jam: 0, end: 0 };
   /** 推不动：弹一下，顶住的交叉处闪一下 */
   const blocked = (i: number, dir: 1 | -1, hit?: Cross) => {
     bump[i] = 0.16 * dir;
     sfx.deny();
-    if (!hit) return;
+    if (!hit) {
+      if (told.end++ < 2) hud.say(`${BAR_NAME[i]}到头了，这边走不动。`, 2.2);
+      return;
+    }
     flashAt(hit);
     told.jam++;
     const other = BAR_NAME[i < 2 ? 2 + hit[1] : hit[0]];
-    if (told.jam <= 2) hud.say(`顶住了。闪光的那个交叉处，这根和${other}都是实心的，得有一根把缺口对过来。`, 6);
+    if (told.jam <= 2) hud.say(`顶住了。闪光的那个交叉处，这根和${other}都是实心的。`, 5);
     else hud.say(`被${other}顶住了。`, 2.2);
   };
   const commit = (t: Bars) => {
@@ -191,15 +252,22 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
     state.set(L3_SAVE.bars, [...b]);
     sfx.clunk(0.45);
   };
+  const swing = (k: number) => (hinge.rotation.y = 1.86 * k);
   const settle = async () => {
-    if (!gateOpen(b) || has(L3_FLAG.gate)) return;
+    if (!gateOpen(b) || has(L3_FLAG.door)) return;
     held = null;
     busy.on = true;
-    input.locked = true;
-    state.set(L3_FLAG.gate);
-    await wait(0.3);
-    await opened();
-    input.locked = false;
+    state.set(L3_FLAG.door);
+    await wait(0.34);
+    sfx.latch();
+    await wait(0.22);
+    sfx.solve();
+    void wait(1.25 * HAUL_HIT).then(() => {
+      sfx.clunk(0.6);
+      jolt(rig, 0.009, 0.22);
+    });
+    await tween(1.25, swing, ease.haul);
+    hud.say('门开了，里头搁着一只朱漆的水斗。', 4);
     busy.on = false;
   };
 
@@ -223,12 +291,12 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
     const [e0, e1] = ENDS[i];
     const pad = h ? 0.09 : i === GATE_BAR ? 0.16 : 0.12;
     const len = e1 - e0 + pad;
-    const hit = new THREE.Mesh(new THREE.BoxGeometry(h ? len : 0.25, h ? 0.25 : len, 0.12), hitMat());
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(h ? len : 0.25, h ? 0.25 : len, 0.12), padMat());
     const mid = h ? (e0 - pad + e1) / 2 : (e0 + e1 + pad) / 2;
     hit.position.set(h ? mid : 0, h ? 0 : mid, DEPTH / 2);
     g.add(hit);
-    // 横杆露在左边的头、竖杆露在上边的头，抓的地方再大一圈
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.16), hitMat());
+    // 横闩露在左边的头、竖闩露在上边的头，抓的地方再大一圈
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.16), padMat());
     grip.position.set(h ? e0 - 0.02 : 0, h ? 0 : e1 + 0.04, DEPTH / 2);
     g.add(grip);
 
@@ -240,7 +308,7 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
     const org = new THREE.Vector3();
     input.add(g, {
       name: BAR_NAME[i],
-      views: ['gate'],
+      views: ['men'],
       cursor: h ? 'ew-resize' : 'ns-resize',
       enabled: can,
       onDragStart: (c) => {
@@ -272,7 +340,7 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
           t[i] = end;
           const { hit: x } = slideBar(t as unknown as Bars, i, over as 1 | -1);
           if (x) blocked(i, over as 1 | -1, x);
-          else sfx.tick(0.5);
+          else blocked(i, over as 1 | -1);
         }
         if (Math.abs(want - clamp(want, range.lo, range.hi)) < 0.2) struck = 0;
       },
@@ -305,37 +373,29 @@ export function setupGate(env: L3Env, opened: () => Promise<void>) {
       }
       bump[i] = Math.abs(bump[i]) < 2e-3 ? 0 : bump[i] * Math.exp(-dt * 11);
     }
-    if (moving) place();
+    if (moving) place3();
     for (const s of spots) {
       if (s.t <= 0 && !s.flash.visible) continue;
       s.t = Math.max(0, s.t - dt / 3.2);
       s.flash.visible = s.t > 0;
       s.mat.opacity = Math.min(1, s.t * 3) * (0.72 + 0.28 * Math.sin(s.t * 40));
     }
-    if (held && (rig.current.id !== 'gate' || input.locked)) held = null;
+    if (held && (rig.current.id !== 'men' || input.locked)) held = null;
   });
-  if (clashes(b).length) console.error('水闸：开局就顶着', b);
+  if (clashes(b).length) console.error('侧门：开局就顶着', b);
 
-  return {
-    /** 直接落到开着的样子（读档） */
-    setOpen: () => {
-      b = readBars(state.get(L3_SAVE.bars, null), true);
-      b.forEach((v, i) => (shown[i] = v));
-      place();
-    },
-    /** 天池的水放下来，注满月壶 */
-    pour: async () => {
-      sfx.latch();
-      jolt(rig, 0.012, 0.24);
-      sfx.rumble(3);
-      for (let i = 0; i < 6; i++) sfx.pluck(620 + ((i * 173) % 300), 0.08, 0.3 + i * 0.45);
-      await xy.pour(true);
-      await tween(3.2, (k) => {
-        xy.setTank(1 - 0.94 * k);
-        xy.setPots(POT_START.map((v) => v * k));
-      }, ease.inOut);
-      xy.setTank(0);
-      await xy.pour(false);
-    },
+  // ---- 门里的搁板上：红水斗
+  const dou = buildDou(mats);
+  dou.position.set(DOOR.x + 0.2, DOOR.y0 + 0.02 + 0.3 + 0.076, DOOR.z);
+  dou.rotation.y = 0.14;
+  xy.root.add(dou);
+  addPickup(env, dou, 'dou3', { views: ['men'], when: () => has(L3_FLAG.door), pad: 0.04, onPick: () => void shut() });
+  /** 空了的小门自己掩上 */
+  const shut = async () => {
+    await wait(0.9);
+    void wait(1.0 * HAUL_HIT).then(() => sfx.clunk(0.45));
+    await tween(1.0, (k) => swing(1 - k), ease.haul);
   };
+  if (has(L3_FLAG.door) && !has(got('dou3'))) swing(1);
+
 }

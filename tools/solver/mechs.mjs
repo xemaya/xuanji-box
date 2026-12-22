@@ -100,11 +100,10 @@ const screws = {
 const clock2 = { ...wheels('l2.clock', [24, 12], [20, 5], [0, 0]), family: 'wheels' };
 
 // ------------------------------------------------------------------ 第三关（重做：水运仪象台小样）
-// 数据和走法从 src/game/level3/logic.ts import；设计见 docs/levels/L3/DESIGN.md「2026-12-22 全在机器上」。
+// 数据和走法从 src/game/level3/logic.ts import；设计见 docs/levels/L3/DESIGN.md「2026-12-22 修好它」。
 // 2026-12-21 以前那一版（卦轮、卦牌、时牌）的 spec 存成 spec-old-2026-12-21.mjs，它的机关模型已删，跑不了。
 import {
-  BAR_NAME, barRange, BARS_START, drainStar, gateOpen, POT_NAME, POT_PAIRS, POT_START, potsSolved,
-  releaseOne, siphon, SYNC_START, syncSolved, toggleLadder,
+  BAR_NAME, barRange, BARS_START, floatUp, gateOpen, holeLow, POT_NAME, POT_START, siphon, TURN_START, turnBy,
 } from '../../src/game/level3/logic.ts';
 
 /**
@@ -128,45 +127,35 @@ const gate3 = {
 };
 
 /**
- * 平水：日、月、星三壶（壶底 6 / 3 / 0，容量 6 / 5 / 4，开局 0 / 5 / 0），渴乌挂任意两壶，水从水面高的流向低的；
- * 星壶能整壶放掉，摇轮回开局。星壶水面停在红线（2 格）才算对。
+ * 三只壶：高、中、低（壶底 6 / 3 / 0，容量 5 / 5 / 4，开局 5 / 0 / 0），一根弯管搭相邻的两只。
+ * 状态 [高, 中, 低, 弯管在哪]，低壶满了，浮子把链扣托到盖口。
  */
-const fluid3 = {
-  name: 'l3.fluid',
+const float3 = {
+  name: 'l3.float',
   family: 'fluid',
-  start: POT_START.slice(),
+  start: [...POT_START, -1],
   key: (s) => s.join(','),
   decode: (k) => k.split(',').map(Number),
-  moves: (s) => {
-    const out = [];
-    for (const [i, j] of POT_PAIRS) {
-      const t = siphon(s, i, j);
-      if (t) out.push([`${POT_NAME[i]}接${POT_NAME[j]}`, t]);
-    }
-    const d = drainStar(s);
-    if (d) out.push(['放星壶', d]);
-    if (s.join() !== POT_START.join()) out.push(['从头来', POT_START.slice()]);
-    return out;
-  },
-  goal: potsSolved,
+  moves: (s) =>
+    [0, 1].filter((site) => site !== s[3]).map((site) => {
+      const w = s.slice(0, 3);
+      return [`搭${POT_NAME[site]}${POT_NAME[site + 1]}`, [...(siphon(w, site) ?? w), site]];
+    }),
+  goal: (s) => floatUp(s),
 };
 
 /**
- * 对时：[红斗差几格, 画轮差几格, 链子]，开局 [7, 3, 0]。走一格：水轮走一斗，链子挂着画轮跟着走一幅。
- * 链子挂着时两轮差值不变、摘着时画轮不动：一种挂法一直按住永远对不齐（7 ≢ 3 mod 12）。spec 里标 sweep（操作）。
- * 这里一步 = 走一格；玩家按住是连着走的，手上的次数见 docs/levels/L3/logic.check.mjs。
+ * 手推水轮，两样要转到位：[水轮第几斗, 画轮第几幅, 链子]。一步 = 走一格（玩家是拖着连走的）。
+ * 目标写的是最难看出来的那一处：窟窿转到最底下，正对着掉在后头的画片。
  */
-const sync3 = {
-  name: 'l3.sync',
-  family: 'clutch',
-  start: SYNC_START.slice(),
+const wheel3 = {
+  name: 'l3.wheel',
+  family: 'dial',
+  start: TURN_START.slice(),
   key: (s) => s.join(','),
   decode: (k) => k.split(',').map(Number),
-  moves: (s) => [
-    ['走一格', releaseOne(s)],
-    [s[2] ? '摘链' : '挂链', toggleLadder(s)],
-  ],
-  goal: syncSolved,
+  moves: (s) => [1, -1].map((d) => [d > 0 ? '顺' : '逆', [...turnBy(s, d, true)]]),
+  goal: holeLow,
 };
 
 // ------------------------------------------------------------------ 第三关旧版（spec-old.mjs 用）
@@ -188,7 +177,7 @@ const hour3 = {
 const dial4 = { ...wheels('cut4.dial', [4], [0], [2]), family: 'wheels' };
 const tab4 = { ...wheels('cut4.tab', [2], [1], [0], false), family: 'slider' };
 
-export const MECHS = { lock, gears, shell, key, rings, screws, clock2, gate3, fluid3, sync3, hour3, dial4, tab4 };
+export const MECHS = { lock, gears, shell, key, rings, screws, clock2, gate3, float3, wheel3, hour3, dial4, tab4 };
 
 // ------------------------------------------------------------------ 第二关重做（只追加在这里）
 // 数据从 src/game/level2/logic.ts import（G2）；import 声明会提升，写在这一节里不影响上面的 screws。

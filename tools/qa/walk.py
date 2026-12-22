@@ -166,7 +166,7 @@ def peg(g, x, y):
 
 
 def checkpoint(g, key):
-    (g.out / (key + ".json")).write_text(g.js('localStorage.getItem("xuanji-box-save-v1")'))
+    (g.out / (key + ".json")).write_text(g.js('localStorage.getItem("xuanji-box-save-v1")||JSON.stringify({v:3,flags:C.state.flags,items:C.state.items})'))
 
 
 def first(g):
@@ -402,65 +402,153 @@ def zone(g, id):
     view(g, id)
 
 
+def around(g, side):
+    # 绕着水钟转到某一侧：在上头的空处横着拖
+    top(g)
+    want = {"front": 0.1, "left": -1.45, "right": 1.5, "back": 3.6}[side]
+    turn(g, round(g.js("q=>Math.atan2(Math.sin(C.rig.yaw-q),Math.cos(C.rig.yaw-q))/.0055", want - 0.32)))
+
+
 def third(g):
+    def at(name):
+        return g.js("n=>project(new T.Box3().setFromObject(apps().find(o=>o.userData.ia.name===n)).getCenter(new T.Vector3()))", name)
+
     def grip(name):
-        # 闸杆露在框外的那一头
+        # 闩露在框外的那一头
         return g.js("n=>project(apps().find(o=>o.userData.ia.name===n).children.at(-1).getWorldPosition(new T.Vector3()))", name)
 
-    def slide(name, dx, dy):
-        # 顺着杆拖过两档，多拖一点：到头自己停
-        x, y = grip(name)
-        g.drag(x, y, x + dx, y + dy, 0.8, steps=12)
+    def slide(name, dx, dy, pt=at):
+        # 顺着拖，多拖一点：到头自己停
+        x, y = pt(name)
+        g.drag(x, y, x + dx, y + dy, 1.4, steps=12)
 
-    def hold(name, done, most=30):
-        # 按住，看见到位了松手
-        x, y = g.js("n=>project(new T.Box3().setFromObject(apps().find(o=>o.userData.ia.name===n)).getCenter(new T.Vector3()))", name)
-        g.pg.mouse.move(x, y)
+    def fit(part, gap, t=3.2):
+        g.slot(part)
+        named(g, gap, t)
+        g.flag("l3_on_" + part)
+
+    def rim(right):
+        return g.js("k=>{const w=apps().find(o=>o.userData.ia.name==='水轮');return project(w.localToWorld(new T.Vector3(k*.8,-.25,0)))}", 1 if right else -1)
+
+    def turned():
+        return g.js("C.state.get('l3_turn')||[1,0]")
+
+    def hold(sec, right=True):
+        # 按住轮圈不动，它自己走
+        g.pg.mouse.move(*rim(right))
         g.pg.mouse.down()
-        for _ in range(int(most / 0.1)):
+        for _ in range(int(sec / 0.1)):
             g.tick(0.1)
-            if g.js(done):
-                break
         g.pg.mouse.up()
-        g.tick(1.2)
-        assert g.js(done), g.js("C.state.get('l3_wheels')")
+        g.tick(0.8)
+
+    def step(n):
+        # 点右半边顺着走一格，点左半边逆着走一格
+        for _ in range(abs(n)):
+            g.click(*rim(n > 0), 0.35)
 
     named(g, "短笺", 0.6)
     g.look("note3")
     g.keys("Escape")
-    zone(g, "xy")
-    zone(g, "gate")
-    g.look("gate")
+    # 座子：抽屉别着 → 右侧面的挡板、木栓 → 抽屉、弯铜管
+    zone(g, "chou")
+    slide("拉不开的抽屉", 0, 40)
+    g.flag("l3_tug")
+    around(g, "right")
+    zone(g, "ce")
+    slide("铜挡板", 90, 0)
+    g.flag("l3_cover")
+    slide("木栓", 0, 130)
+    g.flag("l3_peg")
+    # 镜头自己带回正面的抽屉
+    g.tick(3)
+    g.look("peg3")
+    slide("长抽屉", 0, 150)
+    g.flag("l3_drawer")
+    named(g, "弯铜管")
+    g.flag("got_guan3")
+    # 侧门：四根闩 → 红水斗
+    around(g, "left")
+    zone(g, "men")
+    g.look("men3")
     d = g.js("innerHeight*0.24")
-    slide("下面那根横杆", d, 0)
-    slide("左边那根竖杆", 0, -d)
+    slide("下面那根横闩", d, 0, grip)
+    slide("左边那根竖闩", 0, -d, grip)
     for _ in range(2):
-        g.click(*grip("上面那根横杆"))
-    g.click(*grip("下面那根横杆"))
-    g.look("gate-clear")
-    slide("金头的竖杆", 0, -d)
-    g.flag("l3_gate")
-    g.tick(8)
-    view(g, "pots")
+        g.click(*grip("上面那根横闩"))
+    g.click(*grip("下面那根横闩"))
+    slide("金头的竖闩", 0, -d, grip)
+    g.flag("l3_door")
+    g.tick(2)
+    named(g, "红水斗")
+    g.flag("got_dou3")
+    g.look("door3")
+    checkpoint(g, "parts3")
+    # 三壶：弯管搭四趟 → 铜链扣
+    around(g, "front")
+    zone(g, "pots")
+    g.slot("guan3")
+    g.click(*g.js("project(apps().find(o=>o.userData.ia.name==='三只壶之间少一根弯管').children[0].getWorldPosition(new T.Vector3()))"), 5)
+    g.flag("l3_on_guan3")
+    for pot in ["低壶", "高壶"]:
+        g.tick(1)
+        named(g, pot, 5)
+    g.tick(1)
+    # 点弓起来的那一段弯管，也是搬
+    g.click(*g.js("project(apps().find(o=>o.userData.ia.name==='搭着的弯管').children[0].getWorldPosition(new T.Vector3()))"), 5)
     g.look("pots3")
-    for pair in ["日月", "月星", "", "日月", "月星"]:
-        if not pair:
-            named(g, "星壶的龙头", 3)
-        for pot in pair:
-            named(g, pot + "壶", 3.2 if pot == pair[1] else 0.3)
-    g.flag("l3_water")
-    checkpoint(g, "pots")
-    g.tick(5)
-    view(g, "esc")
-    named(g, "管链子的斜杆", 1)
-    hold("金头扳手", "C.state.get('l3_wheels')[1]===0")
-    named(g, "管链子的斜杆", 1)
-    hold("金头扳手", "C.state.get('l3_wheels')[0]===0")
-    g.look("esc3")
-    named(g, "管链子的斜杆", 2)
-    g.flag("l3_match")
-    checkpoint(g, "match")
-    named(g, "系红穗的竹签", 40)
+    named(g, "铜链扣")
+    g.flag("got_kou3")
+    # 水轮：红水斗 → 龙头 → 链子 → 画片 → 木人
+    g.back()
+    zone(g, "esc")
+    fit("dou3", "水轮少一只斗", 4)
+    hold(2.4)
+    k = turned()[0]
+    assert k > 5, k
+    step(19 - k)
+    g.look("head3")
+    named(g, "轮肚里的龙头", 1.2)
+    g.flag("got_long3")
+    fit("long3", "水管还没有龙头", 5)
+    # 镜头绕到背后看链子接上，再转回来
+    fit("kou3", "链子断着", 7)
+    g.look("chain3")
+    c = turned()[1]
+    step((9 - c + 6) % 12 - 6)
+    named(g, "画轮上少一幅画", 1.6)
+    g.flag("got_pian3")
+    fit("pian3", "画轮上少一幅画")
+    checkpoint(g, "pian3")
+    step(-6)
+    g.tick(4)
+    view(g, "muren")
+    g.look("man3")
+    named(g, "闸柄")
+    g.flag("got_bing3")
+    # 水箱：装柄、摇闸 → 三壶蓄满
+    g.back()
+    g.back()
+    zone(g, "gate")
+    fit("bing3", "水箱的闸还没有柄")
+    x, y = at("辘轳的柄")
+    r = 60
+    g.pg.mouse.move(x + r, y)
+    g.pg.mouse.down()
+    for k in range(1, 40):
+        a = k * 0.15
+        # 顺着摇：两个方向都提得起闸板
+        g.pg.mouse.move(x + r * math.cos(a), y + r * math.sin(a))
+        g.tick(0.05)
+    g.pg.mouse.up()
+    g.flag("l3_sluice")
+    g.tick(9)
+    view(g, "pots")
+    g.look("full3")
+    checkpoint(g, "sluice3")
+    # 竹签往上抽
+    slide("系红穗的竹签", 0, -120)
+    g.tick(48)
     g.flag("l3_finale")
     checkpoint(g, "03")
     leave(g, 4)
@@ -792,10 +880,22 @@ def chart(g):
     g.look("end8")
 
 
+def only(g, n):
+    # 只走一关：从上一关通关的存档起（--only=3）
+    g.pg.goto("http://localhost:5183/?play&mute&bg&level=%d" % n)
+    g.pg.wait_for_function("window.__xj && !__xj.ctx.input.locked && !__xj.ctx.rig.busy", timeout=90000)
+    g.ready()
+    [None, first, second, third, fourth, fifth, sixth, seventh, eighth][n](g)
+    g.check()
+
+
 def walk():
     with sync_playwright() as p:
         g = Test(p)
         try:
+            one = next((int(a[7:]) for a in sys.argv if a.startswith("--only=")), 0)
+            if one:
+                return only(g, one)
             first(g)
             leave(g, 2)
             second(g)

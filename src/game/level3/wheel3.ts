@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Mats } from '../mats';
-import { arcGeometry, blockGeometry, Pile, soaked, stock, type Stock } from './craft3';
+import { arcGeometry, Pile, stock, type Stock } from './craft3';
+import { BUCKET_D, bucketGeometry, bucketWood, buildDou, lacquer } from './parts3';
 import { BUCKETS, PL, WR, WX, WY, WZ } from './size3';
-import { useL3Tex } from './tex3';
 
 /** 两片轮辋的半距 */
 const RZ = 0.17;
@@ -15,10 +14,10 @@ const TAU = Math.PI * 2;
 const WHEEL_WET = `float wetAt(vec3 p) { float r = length(p.xy); return 0.92 * smoothstep(0.34, 0.86, r); }`;
 
 /**
- * 枢轮：木毂铁箍，十二对辐条榫进两片轮辋，轮辋十二段拼成，拼缝上钉铁鱼尾；外头一圈 36 只水斗，首斗朱漆。
+ * 枢轮：木毂铁箍，十二对辐条榫进两片轮辋，轮辋十二段拼成，拼缝上钉铁鱼尾；外头一圈 36 只水斗。第 0 只是红的，师父拆下来收着：slot 是它的位置，red 是装回去的那一只。
  * 整只轮子转在 wheel 这一组里；轮架、轴承放进小样的 pile（和别的木作一起并掉）。
  */
-export function buildWheel(mats: Mats, frame: Pile, s: Stock): THREE.Group {
+export function buildWheel(mats: Mats, frame: Pile, s: Stock): { wheel: THREE.Group; slot: THREE.Group; red: THREE.Group } {
   const wheel = new THREE.Group();
   wheel.position.set(WX, WY, WZ);
   const w = stock(mats, 'wheel', WHEEL_WET);
@@ -87,64 +86,47 @@ export function buildWheel(mats: Mats, frame: Pile, s: Stock): THREE.Group {
   }
   p.build(wheel);
 
-  // ---- 水斗：上宽下窄的木斗，里头掏空，口上包一圈铜
-  const bucketMat = soaked(new THREE.MeshStandardMaterial({ color: new THREE.Color(1.75, 1.55, 1.32), roughness: 0.55, metalness: 0.3 }), 'bucket', 'float wetAt(vec3 p) { return max(0.3 - p.y * 5.0, step(abs(p.x), 0.0605) * step(abs(p.z), 0.187)); }');
-  useL3Tex(bucketMat, 'l3_bucket', { repeat: [0.5, 0.5], bump: 0.01 });
-  // 首斗朱漆：木板和铁条照样看得见，暗处自己带一点光
-  const lacquer = new THREE.MeshStandardMaterial({ color: new THREE.Color(4.2, 0.3, 0.17), roughness: 0.4, emissive: new THREE.Color(1.0, 0.035, 0.012), emissiveIntensity: 0.5 });
-  useL3Tex(lacquer, 'l3_bucket', { repeat: [0.5, 0.5], bump: 0.01 });
-  const D = RZ * 2 + 0.06;
-  const outer = noTop(new THREE.BoxGeometry(0.152, 0.12, D));
-  const inner = noTop(new THREE.BoxGeometry(0.12, 0.085, D - 0.028)).translate(0, 0.0175, 0);
-  const i0 = inner.index!.array;
-  for (let k = 0; k < i0.length; k += 3) [i0[k + 1], i0[k + 2]] = [i0[k + 2], i0[k + 1]];
-  const n0 = inner.attributes.normal as THREE.BufferAttribute;
-  for (let k = 0; k < n0.count; k++) n0.setXYZ(k, -n0.getX(k), -n0.getY(k), -n0.getZ(k));
-  const bucketGeo = mergeGeometries([outer, inner])!;
-  const lipGeo = mergeGeometries([
-    ...[-1, 1].map((x) => blockGeometry([0.02, 0.016, D + 0.012], 0.004, 1.7).translate(x * 0.07, 0.058, 0)),
-    ...[-1, 1].map((z) => blockGeometry([0.156, 0.016, 0.018], 0.004, 1.7).translate(0, 0.058, z * (D / 2 - 0.004))),
-  ])!;
-  for (const g of [bucketGeo, lipGeo]) {
-    const q = g.attributes.position as THREE.BufferAttribute;
-    for (let k = 0; k < q.count; k++) q.setX(k, q.getX(k) * (0.84 + 0.16 * (q.getY(k) / 0.12 + 0.5)));
-    g.computeBoundingSphere();
-  }
-  const buckets = new THREE.InstancedMesh(bucketGeo, bucketMat, BUCKETS - 1);
-  const first = new THREE.Mesh(bucketGeo, lacquer);
-  const lips = new THREE.InstancedMesh(lipGeo, w.hoop, BUCKETS);
+  // ---- 水斗：三十五只木头本色的；第 0 只是红的，缺着，等玩家装回来
+  const { body, lip } = bucketGeometry();
+  const buckets = new THREE.InstancedMesh(body, bucketWood(mats), BUCKETS - 1);
+  const lips = new THREE.InstancedMesh(lip, w.hoop, BUCKETS - 1);
+  const red = buildDou(mats);
+  const slot = new THREE.Group();
   const at = new THREE.Matrix4();
   const tint = new THREE.Color();
   for (let i = 0; i < BUCKETS; i++) {
     const a = (i * TAU) / BUCKETS;
     at.makeRotationZ(a - Math.PI / 2).setPosition(Math.cos(a) * (WR - 0.04), Math.sin(a) * (WR - 0.04), 0);
-    if (i === 0) first.applyMatrix4(at);
+    if (i === 0) slot.applyMatrix4(at);
     else {
       buckets.setMatrixAt(i - 1, at);
+      lips.setMatrixAt(i - 1, at);
       // 三十六只不是一块木头锯出来的
       const v = 0.82 + 0.36 * ((i * 0.618) % 1);
       buckets.setColorAt(i - 1, tint.setRGB(v, v * (0.96 + 0.06 * ((i * 0.381) % 1)), v * 0.97));
     }
-    lips.setMatrixAt(i, at);
   }
-  for (const m of [buckets, first, lips]) {
+  // 空位自己也是朱漆的：两片夹板、一块底，板沿包铜。一圈原木色里就这一格是红的，缺着也看得见
+  {
+    const seat = new Pile();
+    const red3 = lacquer(mats);
+    const d = BUCKET_D;
+    for (const f of [-1, 1]) {
+      seat.block(red3, [0.011, 0.15, d + 0.02], [f * 0.0835, 0.004, 0], { rot: [0, 0, -f * 0.09], c: 0.002 });
+      seat.block(s.gold, [0.016, 0.014, d + 0.03], [f * 0.09, 0.08, 0], { c: 0.003 });
+    }
+    seat.block(red3, [0.15, 0.01, d], [0, -0.07, 0], { c: 0.002 });
+    seat.build(slot);
+  }
+  slot.add(red);
+  wheel.add(slot);
+  for (const m of [buckets, lips]) {
     m.castShadow = m.receiveShadow = true;
     wheel.add(m);
   }
 
   buildFrame(frame, s);
-  return wheel;
-}
-
-/** 掀掉方块的顶面 */
-function noTop(g: THREE.BoxGeometry): THREE.BufferGeometry {
-  const i = [...g.index!.array];
-  i.splice(12, 6);
-  const f = new THREE.BufferGeometry();
-  for (const k of ['position', 'normal', 'uv']) f.setAttribute(k, g.attributes[k]);
-  f.setIndex(i);
-  f.setAttribute('aWear', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count), 1));
-  return f;
+  return { wheel, slot, red };
 }
 
 /** 轮架：前后两副人字架，脚穿铜靴，腰上一道穿枋；架顶托着轴承 */

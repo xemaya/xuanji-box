@@ -297,6 +297,9 @@ export interface SiphonLook {
 
 export function siphonLook(gold: THREE.MeshStandardMaterial): SiphonLook {
   const mat = gold.clone();
+  // 细长一根，太亮就成了一支灯管
+  mat.roughness = 0.62;
+  mat.color.multiplyScalar(0.8);
   const flow = { head: 0, tail: 0, dir: 1 as 1 | -1 };
   const uni = { uFlow: { value: new THREE.Vector3(0, 0, 1) }, uFt: { value: 0 } };
   mat.onBeforeCompile = (sh) => {

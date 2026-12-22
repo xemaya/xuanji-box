@@ -799,7 +799,7 @@ void main() {
       (mesh.material as THREE.MeshBasicMaterial).color.copy(t);
       tone.value.copy(t);
       waxM.color.setRGB(0.06 + 1.44 * lamp, 0.05 + 0.8 * lamp, 0.035 + 0.385 * lamp);
-      metal.color.setRGB(0.03, 0.017, 0.008).multiplyScalar(0.25 + 0.75 * lamp);
+      metal.color.setScalar(0.25 + 0.75 * lamp);
       for (const f of flames) {
         f.visible = lamp > 0.03;
         (f.material as THREE.SpriteMaterial).opacity = Math.min(1, lamp * 1.6);

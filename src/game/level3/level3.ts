@@ -1,47 +1,54 @@
 import { passage } from '../passage';
 import * as THREE from 'three';
+import { ease, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
-import { box, canvasTex, FONT_KAI, hitMat, shadowed } from '../mats';
+import { box, canvasTex, FONT_KAI, shadowed } from '../mats';
 import type { Room } from '../room';
-import { hintsL3, L3_FLAG, L3_SAVE, migrateL3, readBars, readPots, readSync } from './logic';
-import type { L3Env } from './env3';
-import { setupGate } from './gate3';
+import { fixed, hintsL3, L3_FLAG, L3_SAVE, migrateL3, PARTS, readBars, readPots, readTurn, type Site } from './logic';
+import { padBox, padMat, type L3Env } from './env3';
+import { setupChou } from './chou3';
+import { setupLun } from './lun3';
+import { setupMen } from './men3';
 import { setupPots } from './pots3';
-import { setupSync } from './sync3';
+import { setupZha } from './zha3';
 import { setupMuren } from './muren3';
 import { setupFinale } from './finale3';
+import { B0, CHAIN, DOOR, DRAWER, GATE_X, PEG, PL, POT_FRONT, POT_X, TANK, TX, TZ, WINCH, WX, WZ, Y2 } from './size3';
 import { buildXiaoyang } from './xiaoyang';
 import { buildL3Table, L3_TABLE, onTable } from './station3';
 
 /**
- * 第三关《天枢》：条案上的水运仪象台小样（设计见 docs/levels/L3/DESIGN.md「2026-12-22 全在机器上」，纯逻辑在 ./logic.ts）。
- * 水闸（gate3）→ 三壶（pots3）→ 两只轮子（sync3）→ 抽竹签，自己走到天亮（finale3、muren3）。
- * 这一关不给物品：手里只有透光镜，师父的短笺就在案上读。
+ * 第三关《天枢》：条案上一具坏了的水钟（设计见 docs/levels/L3/DESIGN.md「2026-12-22 修好它」，纯逻辑在 ./logic.ts）。
+ * 六样零件都收在它自己身上，一样一样找出来装回去，每装一样它活过来一截；最后抽掉系红穗的竹签，它自己走到天亮。
+ *   抽屉（chou3）→ 弯铜管 → 三壶（pots3）→ 铜链扣 ┐
+ *   侧门（men3） → 红水斗 → 水轮（lun3）→ 铜龙头   ┴→ 画轮（lun3）→ 日出画片 → 木人（muren3）→ 闸柄 → 水箱（zha3）→ 竹签（finale3）
  */
 
-/** 小样、短笺在第三关自己的条案上（station3.ts）；数是旧布局（书案右前角）的，onTable 整套平移过去 */
+/** 水钟、短笺在第三关自己的条案上（station3.ts）；数是旧布局（书案右前角）的，onTable 整套平移过去 */
 const XY_POS = onTable(6.35, 0, 2.55);
 const XY_YAW = -0.32;
-const SLIP_POS = onTable(2.6, 0, 4.4);
-const SLIP_YAW = 0.22;
+const SLIP_POS = onTable(3.1, 0, 4.7);
+const SLIP_YAW = 0.16;
 /** 这一关带进来的东西 */
-const L3_KEEP = ['lens'];
+const L3_KEEP = ['lens', ...PARTS];
 
 const SLIP_NOTE = {
   title: '案上的短笺',
   body:
-    '这架小样，仿的是一座靠水走的大钟。今夜满月当头，我让它停在了这一刻。\n' +
-    '要它再走：先开最高处的水闸；再让最低那只壶的水停在红线上；最后，两只轮子红的地方，各对着自己的金针。\n' +
-    '三处都拨顺了，抽掉那根系红穗的竹签。它会自己走到天亮。',
+    '今夜满月当头，我让它停在了这一刻。\n' +
+    '零件一样没丢，都收在它自己身上。一样一样装回去，最后抽掉那根系红穗的竹签。\n' +
+    '它会自己走到天亮。',
 };
 
 export function hints3(ctx: Ctx): string[] {
   const has = (f: string) => ctx.state.has(f);
+  const on = has(fixed('guan3'));
   return hintsL3(has, {
-    bars: readBars(ctx.state.get(L3_SAVE.bars, null), has(L3_FLAG.gate)),
-    water: readPots(ctx.state.get(L3_SAVE.pots, null), has(L3_FLAG.pots)),
-    wheels: readSync(ctx.state.get(L3_SAVE.sync, null), has(L3_FLAG.sync)),
-  });
+    bars: readBars(ctx.state.get(L3_SAVE.bars, null), has(L3_FLAG.door)),
+    water: readPots(ctx.state.get(L3_SAVE.pots, null)),
+    site: on ? (ctx.state.get(L3_SAVE.site, 0) as Site) : -1,
+    turn: readTurn(ctx.state.get(L3_SAVE.turn, null)),
+  }, ctx.rig.current.id);
 }
 
 /** 短笺：一张竹纸，几行小楷，压着一条铜镇纸 */
@@ -61,19 +68,19 @@ function buildSlip(ctx: Ctx): { root: THREE.Group; hit: THREE.Mesh } {
     g.fillRect(0, (i / 260) * c.height, c.width, 1.4);
   }
   g.fillStyle = '#2a2018';
-  g.font = `500 43px ${FONT_KAI}`;
+  g.font = `500 50px ${FONT_KAI}`;
   g.textBaseline = 'top';
   const text = [...SLIP_NOTE.body.replace(/\n/g, '¶')];
   let x = 64;
-  let y = 96;
+  let y = 130;
   for (const ch of text) {
-    if (ch === '¶' || x > c.width - 100) {
+    if (ch === '¶' || x > c.width - 106) {
       x = 64;
-      y += 60;
+      y += ch === '¶' ? 92 : 72;
     }
     if (ch === '¶' || y > c.height - 80) continue;
     g.fillText(ch, x, y);
-    x += 46;
+    x += 54;
   }
   const paper = new THREE.Mesh(new THREE.PlaneGeometry(W, H, 8, 6).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: canvasTex(c), roughness: 0.95, side: THREE.DoubleSide }));
   // 右下角微微翘起来
@@ -91,7 +98,7 @@ function buildSlip(ctx: Ctx): { root: THREE.Group; hit: THREE.Mesh } {
   const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 20, 12), mats.gold);
   knob.position.set(-0.04, 0.075, -H / 2 + 0.07);
   root.add(shadowed(knob));
-  const hit = new THREE.Mesh(new THREE.BoxGeometry(W + 0.25, 0.3, H + 0.25), hitMat());
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(W + 0.25, 0.3, H + 0.25), padMat());
   hit.position.y = 0.12;
   root.add(hit);
   return { root, hit };
@@ -116,8 +123,8 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   //  器物
   // =====================================================================
   const table3 = buildL3Table(ctx);
-  // 条案左后角一支烛：暖烛冷月（ART），也让条案一眼看得出是另一处
-  const candle3 = room.addCandle(L3_TABLE.x - 4.6, L3_TABLE.z - 2.3, 1.9, 26);
+  // 木阁左后一支烛，离座子一拃远：暖烛冷月（ART）。水钟要绕着看，烛贴着后案沿，正面、左右两侧、背面看过去都不挡
+  const candle3 = room.addCandle(L3_TABLE.x - 0.66, L3_TABLE.z - 2.9, 1.25, 14);
   const xy = buildXiaoyang(ctx);
   xy.root.position.copy(XY_POS);
   xy.root.rotation.y = XY_YAW;
@@ -130,11 +137,15 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   slip.root.rotation.y = SLIP_YAW;
   scene.add(slip.root);
 
-  // 小样自己的补光：主光照不到这张条案（ART：不压全场的光，给它一盏局部灯）。
-  // 从左前方打过来，和案角那支烛一个方向：正面亮、右侧暗，一进来先看见它
+  // 水钟自己的补光：主光照不到这张条案（ART：不压全场的光，给它一盏局部灯）。
+  // 灯跟着看的人慢慢绕：绕到哪一侧，哪一侧就亮；总在看的人左上方，铜木都有侧影
   const lamp = new THREE.SpotLight(0xffc890, 0, 22, 0.36, 0.8, 1.6);
-  lamp.position.copy(W(new THREE.Vector3(-2.6, 6.2, 8.2)));
-  lamp.target.position.copy(W(new THREE.Vector3(0.4, 2.2, 0)));
+  const LAMP_TO = W(new THREE.Vector3(0.3, 2.0, 0));
+  const LAMP_R = 8.7;
+  let lampYaw = XY_YAW - 0.34;
+  const aim = () => lamp.position.set(LAMP_TO.x + Math.sin(lampYaw) * LAMP_R, 6.2, LAMP_TO.z + Math.cos(lampYaw) * LAMP_R);
+  aim();
+  lamp.target.position.copy(LAMP_TO);
   lamp.visible = false;
   lamp.castShadow = true;
   lamp.shadow.mapSize.set(1024, 1024);
@@ -149,52 +160,64 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   scene.add(rim, rim.target);
 
   // =====================================================================
-  //  机位：条案 → 小样 → 水闸 / 三壶 / 两只轮子
+  //  机位：绕着水钟转一整圈，点哪儿凑近哪儿
   // =====================================================================
-  const deskView = rig.add({ id: 'desk3', parent: null, target: onTable(4.1, 1.9, 2.4), yaw: 0.34, pitch: 0.36, dist: 15.5, yawRange: Infinity, pitchMin: 0.12, pitchMax: 1.2, distMin: 8.5, distMax: 19 });
-  rig.add({ id: 'xy', parent: 'desk3', target: W(xy.at.whole), yaw: XY_YAW + 0.2, pitch: 0.2, dist: 10.4, yawRange: 0.8, pitchMin: 0.02, pitchMax: 0.8, distMin: 5, distMax: 12, label: '水运仪象台' });
-  rig.add({ id: 'gate', parent: 'xy', target: W(xy.at.gate.clone().add(new THREE.Vector3(0.05, 0.12, 0))), yaw: XY_YAW + 0.03, pitch: 0.1, dist: 3.5, yawRange: 0.4, pitchMin: -0.15, pitchMax: 0.5, distMin: 2, distMax: 4.4, label: '水闸' });
-  rig.add({ id: 'pots', parent: 'xy', target: W(xy.at.pots), yaw: XY_YAW + 0.02, pitch: 0.38, dist: 3.9, yawRange: 0.4, pitchMin: 0.2, pitchMax: 0.8, distMin: 2.2, distMax: 5, label: '三壶' });
+  const DESK = { target: onTable(5.75, 1.95, 2.75), yaw: XY_YAW + 0.42, pitch: 0.27, dist: 11.2 };
+  const deskView = rig.add({ id: 'desk3', parent: null, target: DESK.target.clone(), yaw: DESK.yaw, pitch: DESK.pitch, dist: DESK.dist, yawRange: Infinity, pitchMin: 0.08, pitchMax: 1.15, distMin: 7, distMax: 16.5 });
+  const near = (id: string, label: string, at: THREE.Vector3, yaw: number, pitch: number, dist: number, o: { parent?: string; yawRange?: number; pitchMin?: number; pitchMax?: number } = {}) =>
+    rig.add({ id, parent: o.parent ?? 'desk3', target: W(at), yaw: XY_YAW + yaw, pitch, dist, yawRange: o.yawRange ?? 0.6, pitchMin: o.pitchMin ?? 0.02, pitchMax: o.pitchMax ?? 0.8, distMin: dist * 0.5, distMax: dist * 1.3, label });
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  near('chou', '长抽屉', V(DRAWER.x, 0.24, DRAWER.z + 0.12), 0.12, 0.5, 2.7, { pitchMin: 0.12 });
+  near('ce', '座子右侧', V(PEG.x + 0.1, 0.24, 0.86), Math.PI / 2 - 0.1, 0.3, 2.5, { pitchMin: 0.1 });
+  near('men', '木阁侧门', V(DOOR.x, 1.3, DOOR.z + 0.04), -1.3, 0.1, 3.4, { yawRange: 0.5 });
+  near('pots', '三只壶', V((POT_X[0] + POT_X[2]) / 2 - 0.06, B0 + 0.55, POT_FRONT), 0.02, 0.36, 4.2, { yawRange: 0.5, pitchMin: 0.12 });
+  near('gate', '顶上的水箱', V(GATE_X + 0.02, 4.6, WINCH.z - 0.1), -0.22, 0.14, 2.9, { yawRange: 0.5, pitchMin: -0.15 });
+  near('lian', '断链', V(0.42, 1.25, CHAIN.z), Math.PI + 0.61, 0.2, 3.1, { yawRange: 0.2, pitchMax: 0.5 });
 
   const env: L3Env = { ctx, xy, W, has, active, busy: { on: false } };
 
   // =====================================================================
-  //  三处机关，一处接一处
+  //  各处机关和空位
   // =====================================================================
-  const gate = setupGate(env, async () => {
-    hud.say('闸开了。天池的水顺着铜管，流进中间的月壶。', 5);
-    void rig.go('pots', 2);
-    await gate.pour();
-    sfx.solve();
-    pots.show();
-    hud.say('让最低那只星壶的水停在红线上，正好两格。左边的小龙头把星壶放空，右边的小摇轮从头来。', 8);
-  });
-  const pots = setupPots(env, async () => {
-    hud.say('星壶的水停在红线上。', 3);
-    await rig.go('esc', 2.4);
-    hud.say('龙头滴水了。两只轮子上各有一处红的，要停在各自的金针底下。按住水轮顶上的金头扳手，它就往前走。', 8);
-  });
-  const sync = setupSync(env, () => {
-    hud.say('两处红的都对着针，链子也挂着。横梁上那根系红穗的竹签，还别着它。', 6);
-  });
+  setupChou(env);
+  setupMen(env);
+  const pots = setupPots(env);
   const muren = setupMuren(env);
-  rig.add({ id: 'esc', parent: 'xy', target: W(sync.view), yaw: XY_YAW + 0.04, pitch: 0.12, dist: 6.2, yawRange: 0.5, pitchMin: -0.05, pitchMax: 0.8, distMin: 2.8, distMax: 7.5, label: '水轮与画轮' });
-  rig.add({ id: 'muren', parent: 'xy', target: W(muren.at), yaw: XY_YAW + 0.1, pitch: 0.1, dist: 2.9, yawRange: 0.4 });
-  const fin = setupFinale(env, room, { pin: sync.pin, pinHit: sync.pinHit, stepRun: sync.stepRun, setRun: sync.setRun, why: sync.why, raise: muren.raise, setRaised: muren.setRaised, lamps: [lamp, rim] });
+  const lun = setupLun(env, {
+    dragon: async () => {
+      pots.drip(2);
+      await wait(1.9);
+    },
+    dawn: async () => {
+      await rig.go('muren', 1.1);
+      await muren.turn();
+      hud.say('木人转过身来了。他捧着的牌子上，别着一只柄。', 5);
+    },
+  });
+  const zha = setupZha(env, async () => {
+    hud.say('水箱的闸提起来了。', 3);
+    void tween(3.2, (k) => xy.setTank(1 - 0.4 * k), ease.inOutSine);
+    await wait(0.3);
+    void rig.go('pots', 1.6);
+    await pots.run(true);
+    sfx.solve();
+    hud.say(has(fixed('long3')) ? '水一路灌了下来，都等在水管里。水管当腰还别着。' : '水一路灌了下来，都等在水管里。水管的末端还没有龙头。', 6);
+  });
+  near('esc', '水轮与画轮', lun.view, 0.05, 0.12, 6.0, { yawRange: 0.6, pitchMin: -0.05 });
+  near('muren', '木人', muren.at, 0.1, 0.1, 2.9, { parent: 'esc', yawRange: 0.4 });
+  const fin = setupFinale(env, room, { jet: pots.jet, drip: pots.drip, at: lun.at, days: lun.days, setRun: lun.setRun, wet: lun.wet, raise: muren.raise, setRaised: muren.setRaised, lamps: [lamp, rim] });
 
-  // 竖屏装不下横着的一张案：退远一点、抬高一点。小样上横向铺开的几个机位也退远（竖屏的横向视角只有横屏的三分之一）
-  const WIDE: Record<string, number> = { xy: 1.3, gate: 1.35, pots: 1.5, esc: 1.6, muren: 1.2, dawn3: 1.4, dawnStay3: 1.4 };
+  // 竖屏装不下横着的一张案：退远一点、抬高一点。水钟上横向铺开的几个机位也退远（竖屏的横向视角只有横屏的三分之一）
+  const WIDE: Record<string, number> = { chou: 1.35, ce: 1.2, men: 1.15, gate: 1.3, pots: 1.5, lian: 1.4, esc: 1.6, muren: 1.2, dawn3: 1.4, dawnStay3: 1.4 };
   const wideBase = new Map<string, { dist: number; distMax: number }>();
   let portrait: boolean | null = null;
   const fitDesk = () => {
     const p = window.innerWidth / window.innerHeight < 0.85;
     if (p === portrait) return;
     portrait = p;
-    deskView.target.copy(onTable(p ? 5.2 : 4.1, p ? 1.6 : 1.9, 2.4));
-    deskView.yaw = p ? 0.5 : 0.34;
-    deskView.pitch = p ? 0.5 : 0.36;
-    deskView.dist = p ? 19 : 15.5;
-    deskView.distMax = p ? 23 : 19;
+    deskView.pitch = p ? 0.34 : DESK.pitch;
+    deskView.dist = p ? 16.5 : DESK.dist;
+    deskView.distMax = p ? 22 : 16.5;
     for (const [id, k] of Object.entries(WIDE)) {
       const v = rig.views.get(id);
       if (!v) continue;
@@ -206,25 +229,27 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   };
   fitDesk();
 
-  input.addZone(xy.zone, 'xy', 'desk3', started);
-  input.addZone(xy.zoneGate, 'gate', 'xy', started);
-  input.addZone(xy.zonePots, 'pots', 'xy', started);
-  input.addZone(xy.zoneEsc, 'esc', 'xy', started);
-  input.addZone(xy.zoneGe, 'esc', 'xy', started);
-
-  // 闸开以前凑近三壶：壶是空的，点了说一句水在哪
-  {
-    const dry = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.3, 0.6), hitMat());
-    dry.position.copy(xy.zonePots.position);
-    xy.root.add(dry);
-    input.add(dry, {
-      name: '空壶',
-      views: ['pots'],
+  // 看着能动、其实不归这一关修的几处：点了说一句，不叫人白点
+  const remark = (name: string, views: string[], size: [number, number, number], at: [number, number, number], say: string) =>
+    input.add(padBox(...size, at, xy.root), {
+      name,
+      views,
       fallback: true,
-      enabled: () => active() && !has(L3_FLAG.gate) && !env.busy.on,
-      onClick: () => hud.say('三只壶都是空的。水在最高处的天池里，闸还关着。', 4),
+      enabled: () => active() && !env.busy.on,
+      onClick: () => {
+        sfx.tick(0.5);
+        hud.say(say, 4);
+      },
     });
-  }
+  remark('空铜座', ['desk3'], [0.6, 0.14, 0.6], [TX, Y2 + 0.26, TZ], '顶台上嵌着一圈铜座，空着。水钟走不走，跟它不相干。');
+  remark('石池', ['esc', 'lian'], [1.4, 0.06, 0.42], [WX, 0.33, WZ], '石池接着水斗里倒下来的水。眼下是干的。');
+  remark('铜盆', ['lian'], [0.5, 0.34, 0.5], [0.6, PL + 0.14, -0.98], '低壶满了，多出来的水顺着管子退到这只盆里。');
+  remark('水箱的闸板', ['gate'], [0.26, 0.3, 0.12], [GATE_X, TANK.y0 + 0.13, TANK.z + TANK.d / 2 + 0.05], '闸板嵌在槽里，手提不动。它吊在绳子上，绳子绕着上头那副小辘轳。');
+
+  for (const id of ['chou', 'ce', 'men', 'pots', 'gate', 'esc', 'lian'] as const) input.addZone(xy.zones[id], id, 'desk3', started);
+  input.addZone(xy.zones.muren, 'muren', 'desk3', started);
+  // 近处看得见的那几处，不必退回全景再进
+  for (const [to, from] of [['pots', 'esc'], ['muren', 'esc'], ['gate', 'pots'], ['esc', 'pots']] as const) input.addZone(xy.zones[to], to, from, started);
 
   // 案上的短笺：点了就读，不收进物品栏
   input.add(slip.hit, {
@@ -246,11 +271,11 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  每帧
   // =====================================================================
-  const told = { gate: false, lens: false };
+  const told = { men: false, lens: false };
   rig.onChange.push((v) => {
-    if (v.id !== 'gate' || !active() || has(L3_FLAG.gate) || told.gate) return;
-    told.gate = true;
-    hud.say('四根杆穿在一起，拖着能滑。右边那根金头竖杆连着水闸，抬到顶，闸就开。', 6);
+    if (v.id !== 'men' || !active() || has(L3_FLAG.door) || told.men) return;
+    told.men = true;
+    hud.say('四根闩穿在一起，拖着能滑。金头的那根插在门槛里，把门别死了。', 6);
   });
   stage.onUpdate((dt, t) => {
     xy.root.visible = has('l2_start') || started();
@@ -258,7 +283,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     slip.root.visible = started();
     if (!started()) return;
     xy.update(dt, t);
-    if (ctx.lensOn && !told.lens && rig.current.id === 'gate' && active() && !has(L3_FLAG.gate)) {
+    if (ctx.lensOn && !told.lens && rig.current.id === 'men' && active() && !has(L3_FLAG.door)) {
       told.lens = true;
       hud.say('镜里，眼下互相顶住的那几处交叉亮着。', 4);
     }
@@ -278,9 +303,13 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   const LAMP = 168;
   const RIM = 46;
   let wide = 0;
+  let following = false;
+  /** 正迎着那道月光看，铜件和木板的边会糊成一片白：越迎着，它越弱 */
+  let against = 0;
+  const RIM_YAW = Math.atan2(rim.position.x - LAMP_TO.x, rim.position.z - LAMP_TO.z);
   const light = () => {
     lamp.intensity = LAMP * (1 + 0.95 * wide);
-    rim.intensity = RIM * (1 + 1.3 * wide);
+    rim.intensity = RIM * (1 + 1.3 * wide) * (1 - 0.8 * against);
   };
   const begin = () => {
     lamp.visible = rim.visible = true;
@@ -288,10 +317,25 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   };
   stage.onUpdate((dt) => {
     if (!lamp.visible || !lamp.intensity || has(L3_FLAG.finale)) return;
-    const to = rig.current.id === 'desk3' ? 1 : rig.current.id === 'xy' ? 0.45 : 0;
-    if (Math.abs(to - wide) < 1e-3) return;
-    wide += (to - wide) * (1 - Math.exp(-dt * 3.5));
-    light();
+    const to = rig.current.id === 'desk3' ? 1 : 0;
+    if (Math.abs(to - wide) > 1e-3) {
+      wide += (to - wide) * (1 - Math.exp(-dt * 3.5));
+      light();
+    }
+    // 灯跟着人绕，慢半拍；差得不多就不动，投影也不用重算
+    const cam = stage.camera.position;
+    const facing = THREE.MathUtils.smoothstep(-Math.cos(Math.atan2(cam.x - LAMP_TO.x, cam.z - LAMP_TO.z) - RIM_YAW), 0.35, 0.95);
+    if (Math.abs(facing - against) > 0.01) {
+      against = facing;
+      light();
+    }
+    const want = Math.atan2(cam.x - LAMP_TO.x, cam.z - LAMP_TO.z) - 0.5;
+    const off = Math.atan2(Math.sin(want - lampYaw), Math.cos(want - lampYaw));
+    if (Math.abs(off) > 0.5) following = true;
+    if (!following) return;
+    lampYaw += off * (1 - Math.exp(-dt * 2.4));
+    if (Math.abs(off) < 0.02) following = false;
+    aim();
   });
 
   ctx.startL3 = passage(ctx, 3, 'desk3', () => {
@@ -303,12 +347,13 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   });
 
   // 读档：只看 flag 落到该在的样子
-  if (has(L3_FLAG.gate)) {
-    gate.setOpen();
-    xy.setTank(0);
-    pots.show();
+  if (has(L3_FLAG.sluice)) {
+    zha.setOpen();
+    xy.setTank(0.6);
+    pots.tidy();
+    // 后面的关接手以后，水就不流了
+    if (!has('l4_start')) void pots.run(true, true);
   }
-  if (has(L3_FLAG.pots)) pots.drip(true);
   if (started() && !has('l4_start')) {
     begin();
     // 后面的关卡已经接手了物品栏，就别再按这一关的清单筛了（否则在第四关里刷新会把第四关的东西筛掉）
@@ -316,21 +361,22 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   }
   // 第四关已经开始：第三关的结局不再摆出来（和第二关一样）
   if (has(L3_FLAG.finale) && !has('l4_start')) fin.restore();
-  // 后面的关接手以后读档：结局的光和镜头不摆，小样本身落到走完以后的样子（原来签又插了回去、木人放下了牌，和不读档时不一样）
+  // 后面的关接手以后读档：结局的光和镜头不摆，水钟本身落到走完以后的样子（原来签又插了回去、木人放下了牌，和不读档时不一样）
   else if (has(L3_FLAG.finale)) fin.settle();
-  /** 第三关留给第四关的把手：小样成了一件安静的陈设，第三关的补光收掉（晨光留不留由第四关定） */
+  /** 第三关留给第四关的把手：水钟成了一件安静的陈设，第三关的补光收掉（晨光留不留由第四关定） */
   ctx.l3 = {
     dormant() {
       lamp.visible = rim.visible = false;
       lamp.intensity = 0;
       rim.intensity = 0;
       fin.dormant();
+      void pots.run(false);
       if (rig.override) rig.override = null;
     },
-    // 第八关的把手（只在 l8_start 以后由第八关调；第三关自己不用）：小样走一夜、报时、水闸在哪。
-    // 第八关的一夜从酉时（日落）走起，报时轮就从日落那一幅走：走三格正好满月当头，是子正
-    run: (k: number) => sync.setRun(9 + k),
+    // 第八关的把手（只在 l8_start 以后由第八关调；第三关自己不用）：水钟走一夜、报时、水闸在哪。
+    // 第八关的一夜从酉时（日落）走起，画轮就从日落那一幅走：走三格正好满月当头，是子正
+    run: (k: number) => lun.setRun(9 + k),
     chime: () => muren.nod(),
-    gate: xy.root.localToWorld(xy.at.gate.clone()),
+    gate: W(V(GATE_X, 4.5, WINCH.z - 0.15)),
   };
 }

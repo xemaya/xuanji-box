@@ -1,49 +1,63 @@
-// 第三关《天枢》（2026-12-22 重做：全在机器上）。写法见 ../TEMPLATE/spec.mjs；机关模型在 tools/solver/mechs.mjs「第三关」。
-// 上一版（卦轮、卦牌、时牌、钞本）存成 spec-old-2026-12-21.mjs。
+// 第三关《天枢》（2026-12-22 重做：修好它）。写法见 ../TEMPLATE/spec.mjs；机关模型在 tools/solver/mechs.mjs「第三关」。
+// 上两版存成 spec-old-2026-12-21.mjs（卦轮、卦牌）、spec-old-2026-12-22.mjs（闸杆、三壶量水、对时），它们的机关模型已删，跑不了。
 //
-// 一句话：第二关落下的那一滴水，落进了这架水钟小样的水斗，然后就停了。玩家开闸、把最低那只壶的水停在红线上、
-//         让两只轮子红的地方各对着自己的金针，抽掉竹签，它自己从满月当头走到日出。
+// 一句话：师父把水钟拆停了，六样零件都收在它自己身上。装回一样，它多活一截，正好够得到下一样；最后它自己走到天亮。
 //
-// 口径：用户 2026-12-21「可以难，但不能说有很多知识非要用户知道才能玩」。这一关没有一处要靠知识；
-// 要用的规则全在机器上看得见（缺口、水面、红的对着针），短笺只交代次序。
+// 装零件一律标 told：空位和零件形状对得上，一眼认得，不算思考步。思考步只有侧门那四根闩。
+// 口径：没有一处靠知识，也没有一处要抄线索。要知道的全在机器上看得见：空着的地方缺什么、水面在哪、谁顶着谁、谁带着谁转。
 export default {
   id: 'L3',
   name: '天枢',
   status: 'design',
-  minutes: '8–12',
-  // 小样一座，三个近观机位：水闸、三壶、两只轮子
-  places: { desk: '案面', gate: '小样·水闸', pots: '小样·三壶', esc: '小样·两只轮子' },
+  minutes: '10–15',
+  // 一架机器，绕着转；每处凑近看算一个地点
+  places: {
+    desk: '案面', chou: '座子正面', ce: '座子右侧', men: '木阁侧门', pots: '三只壶', esc: '水轮与画轮', lian: '背后的断链', gate: '顶上的水箱', muren: '木人',
+  },
   tools: ['item:lens'],
   start: ['item:lens'],
   keep: ['item:lens'],
-  systems: ['联锁', '水运', '对时'],
+  systems: ['联锁', '水运', '修复'],
   links: [
-    { from: 'L2', kind: '悬念', what: '第二关结局「第一滴水落进了枢轮的水斗」——之后就没有第二滴：天池的闸关着；这一关让它接着走' },
-    { from: 'L2', kind: '知识', what: '第二关定下的那一刻是夜半：画轮红框的那一幅是满月当头（画着，不必记得）' },
-    { from: 'L1', kind: '工具', what: '透光镜照闸杆：眼下互相顶住的交叉处发亮（不照也解得开）' },
+    { from: 'L2', kind: '悬念', what: '第二关结局「第一滴水落进了枢轮的水斗」——之后就没有第二滴：水钟是拆停的；这一关把它修好' },
+    { from: 'L1', kind: '工具', what: '透光镜照空位：缺的那件零件的影子浮出来（不照也认得）' },
   ],
   knowledge: {
-    次序: { how: '案上师父的短笺，白话：先开水闸，再让最低那只壶的水停在红线上，最后两只轮子红的地方各对着金针；抽掉系红穗的竹签', theme: '水运仪象台：水力推轮、擒纵、报时' },
+    空位: { how: '绕机器一圈看见的六处缺口：轮圈少斗、三壶之间空鞍、断链、秃管口、画轮窟窿、辘轳方轴头；短笺说一样没丢，都在它自己身上', theme: '水运仪象台：水力推轮、擒纵、报时' },
   },
   steps: [
-    { id: 'slip', at: 'desk', act: 'read', gives: ['know:次序'], say: '读案上的短笺' },
+    { id: 'slip', at: 'desk', act: 'read', gives: ['know:空位'], flag: 'l3_slip', say: '读短笺：零件一样没丢，都收在它自己身上' },
 
-    // 水闸（mechs.mjs gate3）：32 态，最少 5 步。先去抬金头的杆，抬一档就顶住，还把下面那根横杆也别住了，得先放回去。
+    // 弯铜管：抽屉在正面，别着它的木栓在右侧面（拉一下，那边跳一下）
+    { id: 'tug', at: 'chou', act: 'pull', flag: 'l3_tug', say: '拉抽屉，只动一丝；右侧面的栓跟着一跳' },
+    { id: 'peg', at: 'ce', act: 'slide', gives: ['open:木栓'], flag: 'l3_peg', say: '推开挡板，抽掉木栓' },
+    { id: 'drawer', at: 'chou', act: 'pull', needs: ['open:木栓'], gives: ['open:抽屉'], flag: 'l3_drawer', say: '回正面拉开抽屉' },
+    { id: 'guan', at: 'chou', act: 'take', needs: ['open:抽屉'], gives: ['item:弯铜管'], flag: 'got_guan3', say: '拿弯铜管' },
+    { id: 'on-guan', at: 'pots', act: 'place', needs: ['item:弯铜管', 'know:空位'], told: true, consumes: ['item:弯铜管'], gives: ['open:通水'], flag: 'l3_on_guan3', say: '弯管搭在高壶和中壶之间，水流过去' },
+    // mechs.mjs float3：一根弯管搭两处，搭法只有两种，来回搬四下必满。照实标 sweep：想明白「浮子要水托」才会去搬，搬起来不用算
+    { id: 'float', at: 'pots', act: 'siphon', needs: ['open:通水'], mech: 'float3', sweep: true, gives: ['open:浮子'], say: '来回搬弯管，低壶涨满，浮子把链扣托到壶口', pattern: '以水托物' },
+    { id: 'kou', at: 'pots', act: 'take', needs: ['open:浮子'], gives: ['item:铜链扣'], flag: 'got_kou3', say: '拿链扣' },
+
+    // 红水斗：木阁侧门。mechs.mjs gate3：32 态，最少 5 步。先抬金头的闩，抬一档就顶住，还把下面那根横闩也别住了，得先放回去
     {
-      id: 'gate', at: 'gate', act: 'slide', mech: 'gate3',
-      gives: ['open:天池'], say: '从「金头的杆要抬到顶」倒着推谁挡着谁：下横推到底 → 左竖抬到顶 → 上横推到底 → 下横拉回 → 金头抬到顶', pattern: '联锁',
+      id: 'door', at: 'men', act: 'slide', mech: 'gate3', gives: ['open:侧门'], flag: 'l3_door',
+      say: '从「金头的闩要抬到顶」倒着推谁挡着谁：下横推到底 → 左竖抬到顶 → 上横推到底 → 下横拉回 → 金头抬到顶', pattern: '联锁',
     },
-    // 规则「水从水面高的流向低的，一样高就停」不算线索：第一次接壶时字幕说一遍，接之前两边水面各拉一条细线，铜牌上也刻着「通水则平」。
-    // 三壶（mechs.mjs fluid3）：开局 日空、月满、星空。最少 5 步；要先让水往上流进日壶一格，才凑得出正好两格。
-    {
-      id: 'pots', at: 'pots', act: 'siphon', needs: ['open:天池'], mech: 'fluid3',
-      gives: ['open:平水'], say: '日接月（往上流）→ 月接星 → 放掉星壶 → 日接月 → 月接星：星壶停在红线上，龙口滴水', pattern: '连通器',
-    },
-    // 对时（mechs.mjs sync3）：照看得见的记号走是挂、按、摘、按、挂五下。照实标 sweep：算操作，不算思考步。
-    {
-      id: 'sync', at: 'esc', act: 'hold', needs: ['open:平水'], mech: 'sync3', sweep: true,
-      gives: ['open:对时'], say: '挂上链子，按住扳手到红框的画对着针；摘开链子，再按住到红斗对着针；挂回链子',
-    },
-    { id: 'run', at: 'esc', act: 'pull', needs: ['open:对时', 'know:次序'], gives: ['goal'], say: '抽掉系红穗的竹签：月落、日出，木人举牌，钟响，天亮' },
+    { id: 'dou', at: 'men', act: 'take', needs: ['open:侧门'], gives: ['item:红水斗'], flag: 'got_dou3', say: '拿红水斗' },
+    { id: 'on-dou', at: 'esc', act: 'place', needs: ['item:红水斗', 'know:空位'], told: true, consumes: ['item:红水斗'], gives: ['open:水轮'], flag: 'l3_on_dou3', say: '补上轮圈的口子，横梁抬平，水轮能转' },
+    // 龙头绑在轮肚里：转起来就看见它往上走
+    { id: 'head', at: 'esc', act: 'turn', needs: ['open:水轮'], sweep: true, blind: 3, gives: ['item:铜龙头'], flag: 'got_long3', say: '转半圈，把龙头带到轮架上头，取下来' },
+    { id: 'on-long', at: 'esc', act: 'place', needs: ['item:铜龙头', 'know:空位'], told: true, consumes: ['item:铜龙头'], gives: ['open:龙口'], flag: 'l3_on_long3', say: '装到水管末端：管里存的两滴水落下来，水轮自己走一格' },
+
+    // 两条线在这里碰头
+    { id: 'on-kou', at: 'lian', act: 'place', needs: ['item:铜链扣', 'know:空位'], told: true, consumes: ['item:铜链扣'], gives: ['open:链子'], flag: 'l3_on_kou3', say: '接上断链：转水轮，画轮跟着转' },
+    // mechs.mjs wheel3：窟窿要转到最底下。路过就露出后头的画片，照实标 sweep
+    { id: 'pian', at: 'esc', act: 'turn', needs: ['open:水轮', 'open:链子'], mech: 'wheel3', sweep: true, gives: ['item:日出画片'], flag: 'got_pian3', say: '把画轮的窟窿转到最底下，从窟窿里取出掉在后头的画片', pattern: '借孔取物' },
+    { id: 'on-pian', at: 'esc', act: 'place', needs: ['item:日出画片'], consumes: ['item:日出画片'], gives: ['open:日出'], flag: 'l3_on_pian3', say: '画片补在这个窟窿上' },
+    { id: 'man', at: 'esc', act: 'turn', needs: ['open:日出'], gives: ['open:木人'], flag: 'l3_man', say: '日出转到金针底下，木人转过身来' },
+    { id: 'bing', at: 'muren', act: 'take', needs: ['open:木人'], gives: ['item:闸柄'], flag: 'got_bing3', say: '拿他手里的闸柄' },
+    { id: 'on-bing', at: 'gate', act: 'place', needs: ['item:闸柄', 'know:空位'], told: true, consumes: ['item:闸柄'], gives: ['open:辘轳'], flag: 'l3_on_bing3', say: '闸柄套上辘轳的方轴头' },
+    { id: 'sluice', at: 'gate', act: 'crank', needs: ['open:辘轳', 'open:通水'], gives: ['open:蓄水'], flag: 'l3_sluice', say: '摇起闸板，水灌满三壶' },
+    { id: 'run', at: 'esc', act: 'pull', needs: ['open:蓄水', 'open:龙口'], gives: ['goal'], flag: 'l3_finale', say: '抽掉系红穗的竹签：水自己走完一天，木人举牌，天亮' },
   ],
 };

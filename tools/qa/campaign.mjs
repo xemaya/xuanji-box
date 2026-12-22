@@ -138,8 +138,8 @@ check('镜影待辨、已辨、已接镜不混用。旧档的盘角照样读，�
   assert.equal(C.mapAngle(NaN), C.PLATE8.initial);
 });
 
-check('第三关提示从眼下走得通：闸杆 32 种摆法、210 种水量、864 种轮位和链子', () => {
-  // 闸：从开局够得着的每一种摆法
+check('第三关从眼下走得通：门闩 32 种摆法、水和弯管每一种停法、432 种轮位', () => {
+  // 侧门：从开局够得着的每一种摆法
   const seen = new Map([[Water.BARS_START.join(), Water.BARS_START]]);
   for (const b of seen.values())
     for (let i = 0; i < 4; i++)
@@ -156,36 +156,23 @@ check('第三关提示从眼下走得通：闸杆 32 种摆法、210 种水量�
     }
     assert.ok(Water.gateOpen(b));
   }
-  for (let a = 0; a <= 6; a++)
-    for (let b = 0; b <= 5; b++)
-      for (let c = 0; c <= 4; c++) {
-        let s = [a, b, c];
-        for (const move of Water.waterPath(s)) {
-          if (move.startsWith('摇')) s = Water.resetPots();
-          else if (move.startsWith('放')) s = Water.drainStar(s);
-          else {
-            const [i, j] = move.split('接').map((k) => Water.POT_NAME.indexOf(k));
-            s = Water.siphon(s, i, j);
-          }
-          assert.ok(s);
-        }
-        assert.ok(Water.potsSolved(s));
-      }
-  // 对时：按住到「红的到针下」为止，扳一下就挂上或摘开
-  for (let k = 0; k < 36; k++)
-    for (let c = 0; c < 12; c++)
-      for (let hung = 0; hung <= 1; hung++) {
-        let s = [k, c, hung];
-        for (const step of Water.syncPlan(s)) {
-          if (step.includes('按住')) {
-            const at = step.includes('红框的画') ? 1 : 0;
-            do s = Water.releaseOne(s);
-            while (s[at] !== 0);
-          } else {
-            assert.equal(s[2], step.includes('摘开') ? 1 : 0, step);
-            s = Water.toggleLadder(s);
-          }
-        }
-        assert.ok(Water.syncSolved(s), `${[k, c, hung]} → ${s}`);
-      }
+  // 三只壶：弯管搬到哪儿都行，怎么停都灌得满低壶
+  const pots = new Map([[`${Water.POT_START}|-1`, [Water.POT_START, -1]]]);
+  for (const [s, at] of pots.values()) {
+    for (const k of [0, 1]) {
+      const to = k === at ? s : (Water.siphon(s, k) ?? s);
+      if (!pots.has(`${to}|${k}`)) pots.set(`${to}|${k}`, [to, k]);
+    }
+    const path = Water.pipePath(s, at);
+    assert.ok(path, `${s} 弯管在 ${at}`);
+    let t = s;
+    for (const k of path) t = Water.siphon(t, k) ?? t;
+    assert.ok(Water.floatUp(t));
+  }
+  // 两只轮子：连上以后，从哪儿都转得到「窟窿在底下」和「日出对着针」
+  for (let w = 0; w < Water.WHEEL_N; w++)
+    for (let c = 0; c < Water.PICS; c++) {
+      const spots = Array.from({ length: Water.PICS }, (_, d) => Water.turnBy([w, c], d, true));
+      assert.ok(spots.some(Water.holeLow) && spots.some(Water.dawnUp));
+    }
 });

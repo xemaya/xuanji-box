@@ -2,7 +2,7 @@ import { CHAPTERS } from './chapters';
 import { L4_FLAG, L4_SAVE, SOLVED } from './level4/logic';
 import { SAVE_KEY, SAVE_VERSION, State, saveStore } from './ctx';
 import { isLevel, L2_FLAG, L2_SAVE, luoshuSolved } from './level2/logic';
-import { BARS_DONE, gateOpen, L3_FLAG, L3_SAVE, POTS_DONE, potsSolved, SYNC_DONE, syncSolved } from './level3/logic';
+import { BARS_DONE, clashes, dawnUp, gateOpen, L3_ALL, TURN_DONE } from './level3/logic';
 import { BI, BI_ANSWER, done as l5Done, L5_FLAG, L5_SAVE, MEN, MEN_ANSWER } from './level5/logic';
 import { L6_FLAG, L6_SAVE } from './level6/logic';
 import { L7_FLAG, L7_ITEM } from './level7/logic';
@@ -101,19 +101,11 @@ const L2_DONE: Save = {
   items: ['lens', 'page'],
 };
 
-/** 第三关通关：小样走到日出、晨光照上案面；手里只有透光镜 */
+/** 第三关通关：六样零件都装回去了，水钟自己走到日出、晨光照上案面；手里只有透光镜 */
 const L3_DONE: Save = {
   flags: {
     ...L2_DONE.flags,
-    [L3_FLAG.start]: true,
-    [L3_FLAG.note]: true,
-    [L3_SAVE.bars]: [...BARS_DONE],
-    [L3_FLAG.gate]: true,
-    [L3_SAVE.pots]: [...POTS_DONE],
-    [L3_FLAG.pots]: true,
-    [L3_SAVE.sync]: [...SYNC_DONE],
-    [L3_FLAG.sync]: true,
-    [L3_FLAG.finale]: true,
+    ...L3_ALL,
   },
   items: ['lens'],
 };
@@ -197,9 +189,8 @@ if (import.meta.env.DEV) {
     !trace(SHELL).done && '龟甲',
     !isLevel(SCREWS) && '螺柱',
     !luoshuSolved(LUOSHU) && '九宫',
-    !gateOpen(BARS_DONE) && '水闸',
-    !potsSolved(POTS_DONE) && '星壶',
-    !syncSolved(SYNC_DONE) && '对时',
+    !(gateOpen(BARS_DONE) && !clashes(BARS_DONE).length) && '侧门',
+    !dawnUp(TURN_DONE) && '画轮',
     !l5Done(MEN, MEN_ANSWER) && '屏门',
     !l5Done(BI, BI_ANSWER) && '合璧',
   ].filter(Boolean);

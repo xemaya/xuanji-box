@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { horn, loft, place, type P3, Pile, type Stock } from './craft3';
 
 /**
- * 龙头：星壶的水从颈后进来，从舌尖滴下去。铸铜，角、须、眼错金。
+ * 龙头：低壶的水从颈后进来，从舌尖滴下去。铸铜，角、须、眼错金。
  * 自己的坐标：+x 朝前（嘴），+y 朝上，原点在颅骨当中；从颈后的法兰到鼻尖约 0.62。
  * 往 pile 里放，m 是它在小样上的位置；返回舌尖的位置（同一套坐标）。
  */

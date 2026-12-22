@@ -1,25 +1,25 @@
 /**
  * 第三关《天枢》纯逻辑：没有 three、没有 DOM，场景（level3.ts 和各机关模块）、求解器（tools/solver/mechs.mjs）、
- * 自检（docs/levels/L3/logic.check.mjs）都从这里取数。设计见 docs/levels/L3/DESIGN.md「2026-12-22 全在机器上」。
+ * 自检（docs/levels/L3/logic.check.mjs）都从这里取数。设计见 docs/levels/L3/DESIGN.md「2026-12-22 修好它」。
  *
- * 三处机关，都只看机器本身，不用任何知识：
- *   一、水闸：两根横杆、两根竖杆互相穿插，交叉的地方必须有一根正好是缺口；
- *   二、三壶：接上弯管，两壶的水面拉平，会往上流；
- *   三、对时：两只轮子各有一处红的，各对着一根金针。
+ * 一架拆停了的水钟，六样零件收在它自己身上。三处要动脑的：
+ *   一、侧门：四根闩互相别着，交叉的地方必须有一根正好是缺口；
+ *   二、三只壶：一根弯管搬两处，让最低的壶涨满，把链扣浮上来；
+ *   三、两只轮子：手推水轮，把要的那一处转到够得着的地方。
  */
 
 // =====================================================================
-//  一、水闸：联锁的四根杆
+//  一、木阁侧门：互相别着的四根闩
 // =====================================================================
 
-/** 每根杆停在哪一档：[上横杆, 下横杆, 左竖杆, 右竖杆（金头，连着闸板）]。0 = 开局，2 = 推到底 / 抬到顶 */
+/** 每根闩停在哪一档：[上横闩, 下横闩, 左竖闩, 右竖闩（金头，脚插在门槛里）]。0 = 开局，2 = 推到底 / 抬到顶 */
 export type Bars = readonly [number, number, number, number];
 export const BAR_TOP = 2;
-/** 金头的那根：它到顶，闸板就提起来 */
+/** 金头的那根：它到顶，脚就离了门槛，门推得开 */
 export const GATE_BAR = 3;
 export const BARS_START: Bars = [0, 0, 0, 0];
 
-/** 缺口：CUT_H[横][竖] 是横杆停在 0、1、2 档时，交叉处是不是缺口（1 = 缺口）；CUT_V[竖][横] 同理 */
+/** 缺口：CUT_H[横][竖] 是横闩停在 0、1、2 档时，交叉处是不是缺口（1 = 缺口）；CUT_V[竖][横] 同理 */
 const CUT_H = [
   ['110', '001'],
   ['001', '110'],
@@ -29,12 +29,12 @@ const CUT_V = [
   ['110', '101'],
 ] as const;
 
-/** 杆 bar 停在 at 档时，和对面第 cross 根（0 / 1）交叉的地方是不是缺口。场景照它在杆身上开口 */
+/** 杆 bar 停在 at 档时，和对面第 cross 根（0 / 1）交叉的地方是不是缺口。场景照它在闩身上开口 */
 export function cutAt(bar: number, cross: number, at: number): boolean {
   return (bar < 2 ? CUT_H[bar][cross] : CUT_V[bar - 2][cross])[at] === '1';
 }
 
-/** 交叉点：[横杆 0/1, 竖杆 0/1] */
+/** 交叉点：[横闩 0/1, 竖闩 0/1] */
 export type Cross = readonly [number, number];
 export const CROSSES: readonly Cross[] = [
   [0, 0],
@@ -48,7 +48,7 @@ export function clashes(b: readonly number[]): Cross[] {
   return CROSSES.filter(([h, v]) => !cutAt(h, v, b[h]) && !cutAt(2 + v, h, b[2 + v]));
 }
 
-/** 一根杆挪一档：过得去给 to；顶住了给 hit（在哪个交叉点）；到头了两样都没有 */
+/** 一根闩挪一档：过得去给 to；顶住了给 hit（在哪个交叉点）；到头了两样都没有 */
 export function slideBar(b: Bars, bar: number, dir: 1 | -1): { to?: Bars; hit?: Cross } {
   const at = b[bar] + dir;
   if (at < 0 || at > BAR_TOP) return {};
@@ -58,7 +58,7 @@ export function slideBar(b: Bars, bar: number, dir: 1 | -1): { to?: Bars; hit?: 
   return hit ? { hit } : { to: t as unknown as Bars };
 }
 
-/** 从眼下起，这根杆往两头各能滑到哪一档（中间不能有顶住的地方） */
+/** 从眼下起，这根闩往两头各能滑到哪一档（中间不能有顶住的地方） */
 export function barRange(b: Bars, bar: number): { lo: number; hi: number } {
   let lo = b[bar];
   let hi = b[bar];
@@ -82,7 +82,7 @@ export function gateOpen(b: readonly number[]): boolean {
   return b[GATE_BAR] === BAR_TOP;
 }
 
-/** 从眼下起最少几下能开闸（一下 = 一根杆滑一次，可以连过两档）：[哪根, 滑到哪一档] */
+/** 从眼下起最少几下能开门（一下 = 一根闩滑一次，可以连过两档）：[哪根, 滑到哪一档] */
 export function gatePath(start: Bars): [number, number][] {
   const todo: [Bars, [number, number][]][] = [[start, []]];
   const seen = new Set([start.join()]);
@@ -102,189 +102,164 @@ export function gatePath(start: Bars): [number, number][] {
   return [];
 }
 
-export const BAR_NAME = ['上面那根横杆', '下面那根横杆', '左边那根竖杆', '金头的竖杆'] as const;
+export const BAR_NAME = ['上面那根横闩', '下面那根横闩', '左边那根竖闩', '金头的竖闩'] as const;
 const BAR_AT = [
   ['拉到头', '停在中间一档', '推到底'],
   ['放到底', '停在中间一档', '抬到顶'],
 ] as const;
-/** 「下面那根横杆推到底」 */
+/** 「下面那根横闩推到底」 */
 export function slideText([bar, at]: readonly [number, number]): string {
   return BAR_NAME[bar] + BAR_AT[bar < 2 ? 0 : 1][at];
 }
 
 // =====================================================================
-//  二、三壶 + 渴乌（一根弯铜管，虹吸）
+//  二、三只壶：一根弯铜管，搬两处
 // =====================================================================
 
-/** 三壶壶底的高（格），日、月、星三级阶台；三壶共用一把高度刻度 */
+/** 三壶壶底的高（格），高、中、低三级阶台 */
 export const POT_BASE = [6, 3, 0] as const;
 /** 三壶容量（格） */
-export const POT_CAP = [6, 5, 4] as const;
-/** 开局水量：天池的水顺着铜管流进月壶，注满；日壶、星壶是空的 */
-export const POT_START = [0, 5, 0] as const;
-/** 星壶的红线：水量正好 2 格，龙口才匀匀地滴 */
-export const POT_MARK = 2;
-/** 渴乌能挂的三对壶 */
-export const POT_PAIRS: readonly (readonly [number, number])[] = [
-  [0, 1],
-  [1, 2],
-  [0, 2],
-];
-export const POT_NAME = ['日', '月', '星'] as const;
+export const POT_CAP = [5, 5, 4] as const;
+/** 开局：只有最高的那只有水。低壶底下的木浮子上坐着铜链扣 */
+export const POT_START = [5, 0, 0] as const;
+export const POT_NAME = ['高壶', '中壶', '低壶'] as const;
+/** 弯管搭在哪两只壶之间：0 = 高壶到中壶，1 = 中壶到低壶；-1 = 还没装 */
+export type Site = -1 | 0 | 1;
 
-/** 水面高（壶底 + 水量），同一把刻度上读 */
+/** 水面高（壶底 + 水量），三壶同一把尺 */
 export function potLevel(s: readonly number[], i: number): number {
   return POT_BASE[i] + s[i];
 }
 
-/**
- * 在 i、j 两壶之间挂渴乌：水从水面高的流向低的（不管壶底谁高——高处的壶水少时水会往上流），
- * 一格一格地流：两水面差不到两格（齐平，或只差一格——再挪一格就反过来了）、源壶空、或目标壶满就停。
- * 一格也流不动返回 null（渴乌挂上去没动静；是哪一类原因见 siphonBlock）。
- */
-export function siphon(s: readonly number[], i: number, j: number): number[] | null {
+/** 弯管搭在第 site 处：水从水面高的流向低的，两边一样平、源壶空了、或那边满了就停。流不动返回 null */
+export function siphon(s: readonly number[], site: 0 | 1): number[] | null {
   const t = s.slice();
-  let a = i;
-  let b = j;
-  if (potLevel(t, a) < potLevel(t, b)) [a, b] = [j, i];
-  let moved = 0;
-  while (t[a] > 0 && t[b] < POT_CAP[b] && potLevel(t, a) - potLevel(t, b) >= 2) {
-    t[a]--;
-    t[b]++;
-    moved++;
-  }
-  return moved ? t : null;
+  let [a, b] = [site as number, site + 1];
+  if (potLevel(t, a) < potLevel(t, b)) [a, b] = [b, a];
+  const q = Math.min(t[a], POT_CAP[b] - t[b], (potLevel(t, a) - potLevel(t, b)) / 2);
+  if (q < 0.01) return null;
+  t[a] -= q;
+  t[b] += q;
+  return t;
 }
 
-/**
- * 渴乌挂上去水不动，是哪一类原因（只给字幕说「为什么不动」用，不参与判定）：
- * level = 两边水面齐着或只差一格；empty = 水面高的那只是空壶；full = 要进水的那只已经满了。pot 是说的那只壶。
- * 会流就返回 null。
- */
-export function siphonBlock(s: readonly number[], i: number, j: number): { why: 'level' | 'empty' | 'full'; pot: number; gap: number } | null {
-  if (siphon(s, i, j)) return null;
-  let a = i;
-  let b = j;
-  if (potLevel(s, a) < potLevel(s, b)) [a, b] = [j, i];
-  const gap = potLevel(s, a) - potLevel(s, b);
-  if (gap < 2) return { why: 'level', pot: a, gap };
-  if (s[a] === 0) return { why: 'empty', pot: a, gap };
-  return { why: 'full', pot: b, gap };
+/** 低壶满了：浮子到了盖口，链扣够得着 */
+export function floatUp(s: readonly number[]): boolean {
+  return s[2] === POT_CAP[2];
 }
 
-/** 泄星壶：整壶泄进退水壶；空的就没动静 */
-export function drainStar(s: readonly number[]): number[] | null {
-  return s[2] > 0 ? [s[0], s[1], 0] : null;
-}
-
-/** 「升水」：退水壶里的水打回去，三壶回到开局 */
-export function resetPots(): number[] {
-  return POT_START.slice();
-}
-
-export function potsSolved(s: readonly number[]): boolean {
-  return s[2] === POT_MARK;
-}
-
-/** 从当前三壶出发，先找不用升水的走法；水放得太空了才建议从头来。 */
-export function waterPath(start: readonly number[]): string[] {
-  const todo: [readonly number[], string[]][] = [[start, []]];
+/** 从眼下起，弯管依次搭哪几处，低壶才满（空数组 = 已经满了，null = 满不了） */
+export function pipePath(start: readonly number[], at: Site): (0 | 1)[] | null {
+  const todo: [readonly number[], Site, (0 | 1)[]][] = [[start, at, []]];
   const seen = new Set<string>();
-  for (const [current, path] of todo) {
-    const key = current.join();
+  for (const [s, now, path] of todo) {
+    if (floatUp(s)) return path;
+    const key = `${s.join()}@${now}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (potsSolved(current)) return path;
-    const drained = drainStar(current);
-    if (drained) todo.push([drained, [...path, '放掉星壶的水']]);
-    for (const [a, b] of POT_PAIRS) {
-      const next = siphon(current, a, b);
-      if (next) todo.push([next, [...path, `${POT_NAME[a]}接${POT_NAME[b]}`]]);
-    }
+    for (const site of [0, 1] as const) if (site !== now) todo.push([siphon(s, site) ?? s, site, [...path, site]]);
   }
-  if (start === POT_START) throw new Error('三壶开局无解');
-  return ['摇右边的小轮从头来', ...waterPath(POT_START)];
+  return null;
 }
 
 // =====================================================================
-//  三、对时（操作，不是思考步：DESIGN「要想的地方」）
+//  三、水轮和画轮
 // =====================================================================
 
-/** 大水轮 36 只水斗，朱漆的那只要停在龙口的金针底下 */
-export const SYNC_K = 36;
-/** 报时轮 12 幅小画，朱漆框的那一幅（满月当头）要停在阁门的金针底下 */
-export const SYNC_S = 12;
+/** 水轮一圈 36 只斗，画轮一圈 12 幅画。链子接上以后，水轮走一斗，画轮走一幅 */
+export const WHEEL_N = 36;
+export const PICS = 12;
+/** 日出那一幅：第几幅（0 = 满月当头，往后一幅一个时辰）。它掉了，画轮上那儿是个窟窿 */
+export const DAWN = 3;
+/** 画轮走到第几幅对着针时，窟窿正在最底下：掉下来的画片就躺在那儿后头 */
+export const HOLE_LOW = (DAWN + PICS / 2) % PICS;
 
-/** [红斗还差几格到针, 红框的画还差几格到针, 链子挂着(1) / 摘着(0)] */
-export type Sync = readonly [number, number, number];
+/** [水轮走到第几斗, 画轮第几幅对着针] */
+export type Turn = readonly [number, number];
+/** 开局：缺斗的那个口子在顶上偏右一格，正好卡着天关的铜脚；画轮停在满月当头 */
+export const TURN_START: Turn = [1, 0];
+/** 龙头绑在轮子肚里，开局在最底下；转过半圈到最顶上 */
+export const HEAD_TOP = TURN_START[0] + WHEEL_N / 2;
 
-/** 开局：红斗差 7 格，报时轮差 3 格（停在日落那一幅），链子摘着 */
-export const SYNC_START: Sync = [7, 3, 0];
+export const mod = (a: number, n: number) => ((a % n) + n) % n;
 
-/** 走一格：大水轮走一斗；链子挂着，报时轮跟着走一幅。两只轮子都只能往前走 */
-export function releaseOne(s: Sync): Sync {
-  const [k, t, C] = s;
-  return [(k - 1 + SYNC_K) % SYNC_K, C ? (t - 1 + SYNC_S) % SYNC_S : t, C];
+/** 手推水轮走 d 斗（正数顺着水流的方向）；chained = 链子接上了 */
+export function turnBy(t: Turn, d: number, chained: boolean): Turn {
+  return [mod(t[0] + d, WHEEL_N), chained ? mod(t[1] + d, PICS) : t[1]];
 }
 
-export function toggleLadder(s: Sync): Sync {
-  return [s[0], s[1], 1 - s[2]];
+/** 龙头离最顶上还差几斗（带正负，往近的那头算） */
+export function headOff(t: Turn): number {
+  return mod(HEAD_TOP - t[0] + WHEEL_N / 2, WHEEL_N) - WHEEL_N / 2;
 }
-
-/** 对上了：两处红的都对着针，链子挂着（这样松开以后两只轮子才一起走） */
-export function syncSolved(s: Sync): boolean {
-  return s[0] === 0 && s[1] === 0 && s[2] === 1;
+/** 转到轮架以上，手才伸得进去 */
+export const HEAD_REACH = 5;
+export function headUp(t: Turn): boolean {
+  return Math.abs(headOff(t)) <= HEAD_REACH;
 }
-
-/** 报时轮眼下对着针的是哪一幅（0 = 满月当头，往后一幅一个时辰） */
-export function wheelScene(s: Sync): number {
-  return (SYNC_S - s[1]) % SYNC_S;
+/** 窟窿正对着掉在后头的画片 */
+export function holeLow(t: Turn): boolean {
+  return t[1] === HOLE_LOW;
 }
-
-/** 从眼前起，照看得见的记号一步步走（每次都停在「红的对着针」上）。最短的走法可以更省，见 logic.check */
-export function syncPlan(s: Sync): string[] {
-  const [k, t, C] = s;
-  if (syncSolved(s)) return [];
-  const out: string[] = [];
-  if (t || k === 0) {
-    if (!C) out.push('扳一下两轮中间的斜杆，挂上链子');
-    if (t) out.push('按住水轮顶上的金头扳手，等红框的画走到针下就松手');
-  }
-  if ((k - t + SYNC_K) % SYNC_K) {
-    if (t || C) out.push('扳一下斜杆，把链子摘开');
-    out.push(`${t ? '再' : ''}按住${t ? '' : '水轮顶上的'}金头扳手，等红斗走到针下就松手`);
-    out.push('最后把链子挂回去');
-  }
-  return out;
+/** 日出那一幅正在金针底下 */
+export function dawnUp(t: Turn): boolean {
+  return t[1] === DAWN;
 }
 
 // =====================================================================
-//  存档：flag 与存值的名字
+//  零件、存档
 // =====================================================================
 
-/**
- * l3_start、l3_finale 沿用旧名（main.ts、第二关结局、第四关都认它们）；其余都是 2026-12-22 重做时换的新名，
- * 和旧版（卦、卦牌、时牌那一版）的 flag、存值一个也不重。旧档读进来先过一遍 migrateL3。
- */
+/** 六样零件，也是物品栏里的名字：弯铜管、红水斗、铜链扣、铜龙头、日出画片、闸柄 */
+export const PARTS = ['guan3', 'dou3', 'kou3', 'long3', 'pian3', 'bing3'] as const;
+export type Part = (typeof PARTS)[number];
+export const got = (p: Part) => `got_${p}`;
+export const fixed = (p: Part) => `l3_on_${p}`;
+
+/** 还没装上的，空位在哪（竹签抽早了、短笺读完以后只说这个，不说零件在哪） */
+export const GAP_NAME: Record<Part, string> = {
+  guan3: '三只壶之间少一根弯管',
+  dou3: '水轮少一只斗',
+  kou3: '链子断着',
+  long3: '水管还没有龙头',
+  pian3: '画轮上少一幅画',
+  bing3: '水箱的闸还没有柄',
+};
+
+/** l3_start、l3_finale、l3_slip 沿用旧名（main.ts、第二关结局、第四关都认前两个）；其余是「修好它」这一版的新名 */
 export const L3_FLAG = {
   start: 'l3_start',
   note: 'l3_slip', // 读过案上的短笺
-  gate: 'l3_gate', // 水闸开了
-  pots: 'l3_water', // 星壶的水停在红线上
-  sync: 'l3_match', // 两处红的都对着针，链子挂着
-  finale: 'l3_finale', // 抽出竹签，走到天亮
+  tug: 'l3_tug', // 拉过抽屉，听见右侧面那根栓跳了一下
+  cover: 'l3_cover', // 右侧面的挡板推开了
+  peg: 'l3_peg', // 木栓抽掉了
+  drawer: 'l3_drawer', // 抽屉拉开了
+  door: 'l3_door', // 木阁侧门开了
+  man: 'l3_man', // 木人转过身来了
+  sluice: 'l3_sluice', // 闸摇开了，壶里蓄满了水
+  finale: 'l3_finale', // 抽掉竹签，走到天亮
 } as const;
 
 export const L3_SAVE = {
-  bars: 'l3_bars', // Bars
-  pots: 'l3_jars', // number[3]
-  sync: 'l3_wheels', // Sync
+  bars: 'l3_bolts', // Bars：侧门上的四根闩
+  pots: 'l3_pots3', // number[3]
+  site: 'l3_pipe', // Site
+  turn: 'l3_turn', // Turn
 } as const;
 
 /** 解开以后各处停成的样子（通关存档、旧档补齐用） */
 export const BARS_DONE: Bars = [2, 1, 2, 2];
-export const POTS_DONE = [0, 0, 2] as const;
-export const SYNC_DONE: Sync = [0, 0, 1];
+export const POTS_DONE = [0, 5, 4] as const;
+export const TURN_DONE: Turn = [DAWN, DAWN];
+/** 通关以后这一关的全部记录 */
+export const L3_ALL: Readonly<Record<string, unknown>> = {
+  ...Object.fromEntries(Object.values(L3_FLAG).map((f) => [f, true])),
+  ...Object.fromEntries(PARTS.flatMap((p) => [[got(p), true], [fixed(p), true]])),
+  [L3_SAVE.bars]: [...BARS_DONE],
+  [L3_SAVE.pots]: [...POTS_DONE],
+  [L3_SAVE.site]: 1,
+  [L3_SAVE.turn]: [...TURN_DONE],
+};
 
 const ints = (v: unknown, max: readonly number[]): number[] | null =>
   Array.isArray(v) && v.length === max.length && v.every((x, i) => Number.isInteger(x) && x >= 0 && x <= max[i]) ? v.slice() : null;
@@ -295,88 +270,152 @@ export function readBars(v: unknown, done: boolean): Bars {
   if (done) return b && gateOpen(b) && !clashes(b).length ? b : BARS_DONE;
   return b && !gateOpen(b) && !clashes(b).length ? b : BARS_START;
 }
-export function readPots(v: unknown, done: boolean): number[] {
-  const p = ints(v, POT_CAP);
-  if (done) return p && potsSolved(p) ? p : POTS_DONE.slice();
-  return p && !potsSolved(p) ? p : POT_START.slice();
+export function readPots(v: unknown): number[] {
+  // 一路上的水量都是半格的整数倍
+  const p = Array.isArray(v) && v.length === 3 && v.every((x, i) => Number.isInteger(x * 2) && x >= 0 && x <= POT_CAP[i]) ? (v.slice() as number[]) : null;
+  // 链扣还没拿到时，这么多水得灌得满低壶，不然就是坏档
+  return p && pipePath(p, -1) ? p : POT_START.slice();
 }
-export function readSync(v: unknown, done: boolean): Sync {
-  if (done) return SYNC_DONE;
-  const s = ints(v, [SYNC_K - 1, SYNC_S - 1, 1]) as Sync | null;
-  return s && !syncSolved(s) ? s : SYNC_START;
+export function readTurn(v: unknown): Turn {
+  return (ints(v, [WHEEL_N - 1, PICS - 1]) as Turn | null) ?? TURN_START;
 }
 
-/** 旧版第三关（2026-12-21 以前）的 flag、存值、物品 */
+/** 以前几版第三关的 flag、存值、物品（卦牌那一版、闸杆三壶对时那一版） */
 const OLD_KEYS = [
   'got_chaoben', 'l3_diary', 'l3_calendar', 'l3_poem', 'l3_lines', 'l3_gua', 'got_guapai', 'l3_pots', 'l3_sync', 'l3_xiaoxi', 'l3_date',
   'l3_gua_at', 'l3_pots_at', 'l3_sync_at', 'l3_seats', 'l3_date_at',
+  'l3_gate', 'l3_water', 'l3_match', 'l3_bars', 'l3_jars', 'l3_wheels',
 ];
 const OLD_ITEMS = ['chaoben', 'guapai'];
 
 /**
- * 旧档落到新关里：旧版解开过的那一处，新版里算解开（开过闸、停过准线、对过时）；
- * 卦牌、时牌、钞本没有对应的，去掉。通了关的旧档三处都算解开，后面的关照旧。没有旧东西就返回 null。
+ * 旧档落到新关里：旧版的机关这一版都没有了。通了关的算通关，补齐全部记录，后面的关照旧；
+ * 做到一半的从这一关开头做起（短笺读没读过留着）。没有旧东西就返回 null。
  */
 export function migrateL3(flags: Readonly<Record<string, unknown>>, items: readonly string[]): { flags: Record<string, unknown>; items: string[] } | null {
-  const done = !!flags.l3_finale;
-  const late = done && !(flags[L3_FLAG.gate] && flags[L3_FLAG.pots] && flags[L3_FLAG.sync]);
+  const done = !!flags[L3_FLAG.finale];
+  const late = done && Object.keys(L3_ALL).some((k) => !(k in flags));
   if (!late && !OLD_KEYS.some((k) => k in flags) && !items.some((i) => OLD_ITEMS.includes(i))) return null;
   const f: Record<string, unknown> = { ...flags };
-  const sync = done || !!flags.l3_sync || !!flags[L3_FLAG.sync];
-  const pots = sync || !!flags.l3_pots || !!flags[L3_FLAG.pots];
-  const gate = pots || !!flags.l3_gua || !!flags[L3_FLAG.gate];
   for (const k of OLD_KEYS) delete f[k];
-  if (gate) f[L3_FLAG.gate] = true;
-  if (pots) f[L3_FLAG.pots] = true;
-  if (sync) f[L3_FLAG.sync] = true;
-  return { flags: f, items: items.filter((i) => !OLD_ITEMS.includes(i)) };
+  if (done) Object.assign(f, L3_ALL);
+  return { flags: f, items: items.filter((i) => !OLD_ITEMS.includes(i) && !(done && (PARTS as readonly string[]).includes(i))) };
 }
 
 type Has = (flag: string) => boolean;
 
+/** 还没装上的零件 */
+export function missing(has: Has): Part[] {
+  return PARTS.filter((p) => !has(fixed(p)));
+}
+
 // =====================================================================
-//  提示：每一处三档，照眼下的状态说
+//  眼下能动手的地方，和每一处的三档提示
 // =====================================================================
 
 export interface L3Now {
   bars: Bars;
   water: readonly number[];
-  wheels: Sync;
+  site: Site;
+  turn: Turn;
 }
 
-const NUM = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
+export interface Task {
+  id: string;
+  /** 在哪个机位做。空物件的提示按玩家正看着的地方给 */
+  at: string[];
+  hint: [string, string, string];
+}
 
-export function hintsL3(has: Has, now: L3Now = { bars: BARS_START, water: POT_START, wheels: SYNC_START }): string[] {
-  if (has(L3_FLAG.finale)) return [];
+const SITE_NAME = ['高壶和中壶之间', '中壶和低壶之间'];
+const way = (n: number) => `${n > 0 ? '顺着' : '逆着'}钟表的方向`;
 
-  if (!has(L3_FLAG.gate)) {
+/** 眼下做得了的事，照顺手的次序排。logic.check 拿它数「任何时候至少两处能动手」 */
+export function openTasks(has: Has, now: L3Now): Task[] {
+  const out: Task[] = [];
+  const add = (id: string, at: string[], ...hint: [string, string, string]) => out.push({ id, at, hint });
+  if (!has(L3_FLAG.start) || has(L3_FLAG.finale)) return out;
+  const on = (p: Part) => has(fixed(p));
+  const have = (p: Part) => has(got(p)) && !on(p);
+
+  // ---- 收在机器外头的两处
+  if (!has(L3_FLAG.drawer))
+    add('drawer', ['chou', 'ce'],
+      '座子正面有一只长抽屉，拉一下只动一丝。有东西别着它。',
+      '拉抽屉的时候，座子的右侧面有个东西跟着跳。转到右侧去看。',
+      has(L3_FLAG.peg) ? '木栓抽掉了，回到正面拉开抽屉。' : has(L3_FLAG.cover) ? '抽掉挡板后头的木栓，再回正面拉开抽屉。' : '座子右侧面：把铜挡板往后推，抽掉里头的木栓，再回正面拉开抽屉。',
+    );
+  if (!has(L3_FLAG.door)) {
     const { bars } = now;
     const up = barRange(bars, GATE_BAR).hi;
     const stuck = up < BAR_TOP ? slideBar([bars[0], bars[1], bars[2], up] as unknown as Bars, GATE_BAR, 1).hit : undefined;
-    return [
-      '最高处有一道水闸，四根杆穿在一起。金头的那根竖杆抬到顶，水就放下来。',
-      `两根杆交叉的地方，不能两根都是实心的，得有一根正好把缺口让在那儿。${
-        stuck ? `金头的竖杆${up > bars[GATE_BAR] ? '抬一档就会' : '眼下'}被${BAR_NAME[stuck[0]]}顶住：先想办法让这根横杆的缺口对过来。` : '金头的竖杆眼下能一直抬到顶。'
+    add('door', ['men'],
+      '木阁左侧有扇小门，四根闩穿在一起。金头的那根抬到顶，门就开。',
+      `两根闩交叉的地方，不能两根都是实心的，得有一根正好把缺口让在那儿。${
+        stuck ? `金头的闩${up > bars[GATE_BAR] ? '抬一档就会' : '眼下'}被${BAR_NAME[stuck[0]]}顶住：先想办法让这根的缺口对过来。` : '金头的闩眼下能一直抬到顶。'
       }`,
       `从眼下起：${gatePath(bars).map(slideText).join('，')}。`,
-    ];
+    );
+  } else if (!has(got('dou3'))) add('take-dou', ['men'], '侧门开了，里头有东西。', '红水斗在侧门里的搁板上。', '点侧门里的红水斗，拿起来。');
+  if (has(L3_FLAG.drawer) && !has(got('guan3'))) add('take-guan', ['chou'], '抽屉开了，里头有东西。', '弯铜管躺在抽屉里。', '点抽屉里的弯铜管，拿起来。');
+
+  // ---- 装回去
+  if (have('guan3'))
+    add('fix-guan', ['pots'], '三只壶的壶沿上有几处空着的铜鞍，原先搭着什么。', '弯铜管就搭在两只壶之间。水在最高的那只壶里。', '选中弯铜管，点高壶和中壶之间。');
+  if (on('guan3') && !has(got('kou3'))) {
+    const path = pipePath(now.water, now.site) ?? [];
+    add('float', ['pots'],
+      path.length ? (now.water[now.site] + now.water[now.site + 1] < 0.01 ? '弯管搭着的这两只壶里没有水。弯管提得起来，能换地方。' : '最低那只壶底下，木浮子上坐着个东西。壶口太小，手伸不进去，得让它自己上来。') : '浮子浮到壶口了。',
+      path.length ? '水全从最高那只壶里来。弯管只有一根，每次只够相邻的两只壶：先接上头，再接下头，来回搬。' : '链扣就在低壶的壶口上。',
+      path.length ? `从眼下起，弯管依次搭：${path.map((s) => SITE_NAME[s]).join('，')}。` : '点低壶壶口的铜链扣，拿起来。',
+    );
   }
-
-  if (!has(L3_FLAG.pots)) {
-    const lv = [0, 1, 2].map((i) => `${POT_NAME[i]}壶的水面在${NUM[potLevel(now.water, i)]}`);
-    return [
-      '龙头不滴水，因为最低的那只壶（星壶）水面不在红线上，红线在二。点一只壶，再点另一只，弯铜管就接在两壶之间。',
-      `水从水面高的流向水面低的，流到一样高就停，壶放得高也拦不住。眼下${lv.join('，')}。要让最后一次流进星壶的正好是两格，先在上面两只壶里凑。`,
-      `从眼下起，一对一对地接，等水停了再接下一对：${waterPath(now.water).join(' → ')}。`,
-    ];
+  if (have('dou3'))
+    add('fix-dou', ['esc'], '水轮推不动：轮圈上少一只斗，横梁的铜脚掉进了那个口子。', '红水斗正好补上轮圈的口子。', '选中红水斗，点水轮顶上那个缺口。');
+  if (on('dou3') && !has(got('long3'))) {
+    const off = headOff(now.turn);
+    add('head', ['esc'],
+      headUp(now.turn) ? '水轮肚子里绑着的东西，已经转到上头来了。' : '水轮肚子里绑着一只铜龙头，压在底下，外头有轮架挡着。',
+      headUp(now.turn) ? '铜龙头够得着了。' : '水轮能用手转了。把龙头转到上头来，就没有架子挡着了。',
+      headUp(now.turn) ? '点水轮上半边的铜龙头，拿下来。' : `按住水轮的轮圈拖，${way(off)}转 ${Math.abs(off) > 12 ? '小半圈到半圈' : '一点'}，龙头到了轴的上头，再点它。`,
+    );
   }
+  if (have('long3'))
+    add('fix-long', ['esc', 'pots'], '水轮顶上那根水管，末端光秃秃的，塞着一只木塞。', '那是龙头的位置：水从龙嘴里落进水斗。', '选中铜龙头，点水轮左上方那根水管的管口。');
+  if (have('kou3'))
+    add('fix-kou', ['esc', 'lian'], '水轮和木阁之间本来有一条链子，断了。', '链子断在木阁右边那只小齿轮旁边，从背后看得最清楚。', '选中铜链扣，点木阁和水轮之间垂下来的断链。');
 
-  if (!has(L3_FLAG.sync))
-    return [
-      '两只轮子上各有一处红的：水轮上一只红斗，门里的画轮上一幅红框的画。让两处红的都停在自己的金针底下。',
-      '链子挂着，两只轮子一起走；摘开，只有水轮走。先让画轮到位，再摘开链子单走水轮。都只能往前走，走过了就再绕一圈。',
-      `从眼下起：${syncPlan(now.wheels).join('；')}。`,
-    ];
+  // ---- 两只轮子连起来以后
+  if (on('dou3') && on('kou3') && !on('pian3')) {
+    const d = mod(HOLE_LOW - now.turn[1] + PICS / 2, PICS) - PICS / 2;
+    if (!has(got('pian3')))
+      add('pian', ['esc'],
+        '画轮上十二幅画少了一幅，剩个窟窿。少的那幅没有走远。',
+        '画片掉在画轮后头，最底下。让窟窿转到那儿，就能伸手进去。',
+        holeLow(now.turn) ? '窟窿正在最底下：点窟窿，把后头的画片取出来。' : `转水轮，画轮会跟着走。${way(d)}转 ${Math.abs(d)} 格，窟窿就到最底下，再点窟窿。`,
+      );
+    else add('fix-pian', ['esc'], '日出画片就是画轮上少的那一幅。', '它补在那个窟窿上。', '选中日出画片，点画轮上的窟窿。');
+  }
+  if (on('pian3') && !has(L3_FLAG.man)) {
+    const d = mod(DAWN - now.turn[1] + PICS / 2, PICS) - PICS / 2;
+    add('man', ['esc', 'muren'],
+      '木人一直脸朝里站着。他不归手管，归画轮管。',
+      '画片边上伸着一根小铜拨子，门楣的金针后头横着一片小铜舌。转到那儿，两样就碰上了。',
+      `转水轮，把日出那幅画带到金针底下：${way(d || 1)}转 ${Math.abs(d) || 12} 格。`,
+    );
+  }
+  if (has(L3_FLAG.man) && !has(got('bing3'))) add('take-bing', ['esc', 'muren'], '木人转过身来了，捧着东西。', '他的牌子上别着一只柄。', '点木人手里的闸柄，拿过来。');
+  if (have('bing3')) add('fix-bing', ['gate'], '顶上水箱的左边有一副小辘轳，轴头是方的，空着。', '闸柄正好套上那个方轴头。', '选中闸柄，点水箱左边小辘轳的方轴头。');
+  if (on('bing3') && !has(L3_FLAG.sluice)) add('sluice', ['gate'], '柄装上了，绳子吊着闸板。', '摇它，闸板就提起来。', '按住闸柄画圈，或者连着点几下，直到闸板提到顶。');
+  if (has(L3_FLAG.sluice)) {
+    if (on('long3')) add('pin', ['esc', 'pots'], '水蓄满了，都等在水管里。', '水管当腰插着一根系红穗的竹签。', '点那根系红穗的竹签，抽掉它。');
+  }
+  return out;
+}
 
-  return ['两只轮子都对上了，还有东西别着它。', '看水轮左上方那根横梁。', '横梁上插着一根系红穗的竹签，把它抽出来。'];
+/** 提示：正看着的地方有事做，先说那一处；没有，就说眼下最前头的一件 */
+export function hintsL3(has: Has, now: L3Now, view = ''): string[] {
+  const tasks = openTasks(has, now);
+  const t = tasks.find((o) => o.at.includes(view)) ?? tasks[0];
+  return t ? [...t.hint] : [];
 }

@@ -4,6 +4,7 @@ import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
 import { jadeL2 } from './level2/tex2';
 import { lensBackTex } from './level5/flower5';
+import { ITEMS3 } from './level3/parts3';
 import { ITEMS5 } from './level5/items5';
 import { ITEMS6 } from './level6/items6';
 import { ITEMS7 } from './level7/items7';
@@ -795,6 +796,7 @@ export const ITEMS: Record<string, ItemDef> = {
     },
   },
   // ---- 第五关（昭明）：师父的两面镜子，见 level5/items5.ts
+  ...ITEMS3,
   ...ITEMS5,
   // ---- 第六关（律吕）：玉磬、师父的铜管，见 level6/items6.ts
   ...ITEMS6,

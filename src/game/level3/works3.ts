@@ -1,15 +1,16 @@
 import * as THREE from 'three';
-import type { Mats } from '../mats';
-import { addDragon, DRAGON_NECK } from './dragon3';
-import { blockGeometry, horn, Pile, place, type P3, type Stock } from './craft3';
+import { DRAGON_NECK } from './dragon3';
+import { horn, Pile, place, type P3, type Stock } from './craft3';
 import { POT_BASE, POT_CAP } from './logic';
-import { B0, GATE_X, HOUSE, PL, POT_FRONT, POT_R, POT_X, POT_Z, TANK, U, WR, WX, WY, WZ } from './size3';
+import { B0, FLOAT, GATE_X, PIPE, PL, POT_FRONT, POT_R, POT_X, POT_Z, TANK, U, WINCH, WR, WX, WY, WZ } from './size3';
 
 /** 长窗的半角 */
 export const HALF = 0.62;
-/** 龙舌尖：偏在金针左边一点，一颗颗水落下来不被针挡着，也还在最顶上那只斗的斗口里 */
+/** 龙舌尖：落下来的水正进最顶上那只斗的斗口 */
 const TIP = new THREE.Vector3(WX - 0.045, WY + WR + 0.155, WZ);
 const TAU = Math.PI * 2;
+/** 低壶盖的半径 */
+const R0LID = POT_R + 0.012;
 
 /** 一根方柱：铜靴、柱头，腰上几道铁箍，正面钉一颗 */
 function post(p: Pile, s: Stock, x: number, z: number, y0: number, y1: number, w: number, bands: number[]): void {
@@ -29,7 +30,7 @@ function tie(p: Pile, s: Stock, x0: number, x1: number, y: number, z: number, h:
 }
 
 /** 三只壶：铜件进 pile；玻璃、刻度另放。y0 是壶底 */
-export function buildPots(mats: Mats, root: THREE.Object3D, p: Pile, s: Stock, wall: THREE.Material, tickMat: THREE.Material): void {
+export function buildPots(root: THREE.Object3D, p: Pile, s: Stock, wall: THREE.Material, tickMat: THREE.Material): void {
   const panes: THREE.BufferGeometry[] = [];
   const ticks = new Pile();
   POT_X.forEach((x, i) => {
@@ -52,7 +53,7 @@ export function buildPots(mats: Mats, root: THREE.Object3D, p: Pile, s: Stock, w
       const sx = Math.sin(a) * (R + 0.004);
       const sz = Math.cos(a) * (R + 0.004);
       // 窗框：错金的立边，一格当中一颗小钉
-      p.block(s.gold, [0.019, h - 0.004, 0.02], [x + sx, y0 + h / 2 + 0.002, POT_Z + sz], { rot: [0, a, 0], c: 0.004 });
+      p.block(s.hoop, [0.019, h - 0.004, 0.02], [x + sx, y0 + h / 2 + 0.002, POT_Z + sz], { rot: [0, a, 0], c: 0.004 });
       for (let k = 0; k < POT_CAP[i]; k++) p.nail(wall, 0.0048, [x + Math.sin(a) * (R + 0.013), y0 + (k + 0.5) * U, POT_Z + Math.cos(a) * (R + 0.013)], 'z');
       for (let k = 1; k < POT_CAP[i]; k++) {
         const from = f > 0 ? HALF - 0.2 : -HALF;
@@ -68,6 +69,34 @@ export function buildPots(mats: Mats, root: THREE.Object3D, p: Pile, s: Stock, w
       p.add(wall, new THREE.TorusGeometry(0.03, 0.0062, 7, 20), place([ex + Math.sin(a) * 0.012, y0 + h - 0.083, ez + Math.cos(a) * 0.012], [0, a, 0.0]));
     }
   });
+  // 高壶、中壶的左沿各一只铜鞍：弯管搭在上头。空着的时候也看得出原先托着什么
+  for (const i of [0, 1]) {
+    const x = POT_X[i] - POT_R - 0.012;
+    const y = B0 + (POT_BASE[i] + POT_CAP[i]) * U + 0.044;
+    p.block(s.cast, [0.052, 0.03, 0.11], [x, y + 0.012, PIPE.z], { c: 0.006 });
+    p.block(s.cast, [0.034, 0.05, 0.05], [x, y + 0.046, PIPE.z], { c: 0.006 });
+    for (const f of [-1, 1]) {
+      p.block(s.gold, [0.034, 0.062, 0.014], [x, y + 0.092, PIPE.z + f * 0.034], { c: 0.004 });
+      p.nail(s.gold, 0.0085, [x, y + 0.012, PIPE.z + f * 0.046], 'y');
+    }
+  }
+  // 低壶：一块铆死的铜盖，左边一只圆口，右边一只管孔；左肩一只溢口，水满了从这儿走
+  {
+    const x = POT_X[2];
+    const y = B0 + POT_CAP[2] * U + 0.03;
+    const lid = new THREE.Shape().absarc(0, 0, R0LID, 0, TAU, false);
+    lid.holes.push(new THREE.Path().absarc(FLOAT.dx, POT_Z - FLOAT.z, FLOAT.r, 0, TAU, true), new THREE.Path().absarc(PIPE.dx, POT_Z - PIPE.z, 0.036, 0, TAU, true));
+    p.add(s.cast, new THREE.ExtrudeGeometry(lid, { depth: 0.016, bevelEnabled: false, curveSegments: 40 }).rotateX(-Math.PI / 2), place([x, y, POT_Z]));
+    p.hoop(s.gold, FLOAT.r + 0.006, 0.009, [x + FLOAT.dx, y + 0.02, FLOAT.z], 'y', 40);
+    p.hoop(s.hoop, 0.041, 0.007, [x + PIPE.dx, y + 0.02, PIPE.z], 'y', 24);
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * TAU + 0.31;
+      p.nail(s.gold, 0.0085, [x + Math.cos(a) * (R0LID - 0.016), y + 0.016, POT_Z + Math.sin(a) * (R0LID - 0.016)], 'y');
+    }
+    const sy = B0 + POT_CAP[2] * U - 0.035;
+    p.rod(s.cast, 0.024, 0.12, [x - POT_R - 0.045, sy, POT_Z - 0.05], 'x', 14);
+    p.hoop(s.gold, 0.026, 0.006, [x - POT_R - 0.104, sy, POT_Z - 0.05], 'x', 20);
+  }
   const glass = new THREE.MeshPhysicalMaterial({ color: 0xcfe4e4, roughness: 0.05, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }); // 分两遍画会让阴影缓存每帧都重画
   const pane = new Pile();
   for (const g of panes) pane.add(glass, g);
@@ -95,23 +124,34 @@ export function buildStands(p: Pile, s: Stock): void {
   });
 }
 
-/** 龙头，和从星壶壶底接过来的铜管 */
-export function buildDragon(p: Pile, s: Stock): THREE.Vector3 {
+export interface DragonSeat {
+  /** 舌尖：出水的地方 */
+  mouth: THREE.Vector3;
+  /** 龙头装上去的位置（parts3.buildLong 的那一件照这个摆） */
+  head: THREE.Matrix4;
+  /** 水管的管口，和它朝哪边 */
+  flange: { at: THREE.Vector3; rot: number };
+  /** 管子当腰的旋塞：竹签插在这儿 */
+  cock: THREE.Vector3;
+}
+
+/** 从低壶壶底接过来的铜管：当腰一只旋塞，末端一圈法兰，等着接龙头 */
+export function buildSpout(p: Pile, s: Stock): DragonSeat {
   const K = 0.82;
   const DOWN = -0.18;
   const m = new THREE.Matrix4().compose(new THREE.Vector3(), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, DOWN)), new THREE.Vector3(K, K, K));
   const tip = new THREE.Vector3(0.212, -0.136, 0).applyMatrix4(m);
   m.setPosition(TIP.clone().sub(tip));
-  const mouth = addDragon(p, s, m);
   const neck = DRAGON_NECK.clone().applyMatrix4(m);
   const back = DRAGON_NECK.clone().add(new THREE.Vector3(-0.07, -0.05, 0)).applyMatrix4(m);
   const pipe = new THREE.CatmullRomCurve3(
     [
-      new THREE.Vector3(POT_X[2], B0 - 0.03, POT_Z + 0.12),
-      new THREE.Vector3(POT_X[2], B0 - 0.12, POT_Z + 0.2),
-      new THREE.Vector3(POT_X[2] - 0.05, B0 - 0.14, POT_Z + 0.45),
-      new THREE.Vector3(0.6, B0 - 0.12, WZ - 0.3),
-      new THREE.Vector3(back.x - 0.02, back.y - 0.06, WZ - 0.12),
+      // 从低壶左前方的壶脚出来，翻过横梁：正面看，它整条都在横梁上头
+      new THREE.Vector3(POT_X[2] - 0.17, B0 + 0.055, POT_Z + 0.1),
+      new THREE.Vector3(POT_X[2] - 0.27, B0 + 0.065, POT_Z + 0.17),
+      new THREE.Vector3(0.56, B0 + 0.16, POT_Z + 0.42),
+      new THREE.Vector3(0.47, B0 + 0.27, WZ - 0.42),
+      new THREE.Vector3(back.x + 0.02, B0 + 0.29, WZ - 0.14),
       back,
       neck,
     ],
@@ -119,15 +159,24 @@ export function buildDragon(p: Pile, s: Stock): THREE.Vector3 {
     'centripetal',
   );
   p.add(s.cast, horn(pipe, () => 0.026, 60, 12));
-  // 管上三道接箍
-  for (const k of [0.17, 0.5, 0.8]) {
+  const ring = (k: number, list: readonly (readonly [number, number, THREE.Material])[]) => {
     const c = pipe.getPointAt(k);
-    const t = pipe.getTangentAt(k);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), t);
-    for (const [r, w, mat] of [[0.034, 0.05, s.hoop], [0.041, 0.016, s.cast]] as const)
-      p.add(mat, new THREE.CylinderGeometry(r, r, w, 16).rotateX(Math.PI / 2), new THREE.Matrix4().compose(c, q, new THREE.Vector3(1, 1, 1)));
-  }
-  return mouth;
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), pipe.getTangentAt(k));
+    for (const [r, w, mat] of list) p.add(mat, new THREE.CylinderGeometry(r, r, w, 18).rotateX(Math.PI / 2), new THREE.Matrix4().compose(c, q, new THREE.Vector3(1, 1, 1)));
+    return c;
+  };
+  for (const k of [0.07, 0.8]) ring(k, [[0.034, 0.05, s.hoop], [0.041, 0.016, s.cast]]);
+  // 旋塞：管上鼓起一只铜腔，顶上一个插签的眼
+  const cock = ring(0.46, [[0.046, 0.1, s.cast], [0.052, 0.016, s.gold]]);
+  p.turned(s.cast, [[0, -0.055], [0.03, -0.055], [0.046, -0.04], [0.046, 0.03], [0.036, 0.045], [0.036, 0.066], [0.044, 0.07], [0.044, 0.084], [0.02, 0.084]], [cock.x, cock.y, cock.z], 'y', 26);
+  p.hoop(s.gold, 0.041, 0.006, [cock.x, cock.y + 0.086, cock.z], 'y', 26);
+  // 管口的法兰：一圈六个空钉眼
+  const rot = 0.62 + DOWN;
+  const end = new THREE.Matrix4().compose(neck, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rot)), new THREE.Vector3(1, 1, 1));
+  p.add(s.cast, new THREE.CylinderGeometry(0.066, 0.066, 0.02, 28).rotateZ(Math.PI / 2), end);
+  p.add(s.gold, new THREE.TorusGeometry(0.062, 0.006, 8, 32).rotateY(Math.PI / 2), end.clone().multiply(place([0.011, 0, 0])));
+  for (let i = 0; i < 6; i++) p.add(s.hoop, new THREE.CylinderGeometry(0.009, 0.009, 0.006, 10).rotateZ(Math.PI / 2), end.clone().multiply(place([0.011, Math.cos((i * TAU) / 6) * 0.047, Math.sin((i * TAU) / 6) * 0.047])));
+  return { mouth: TIP.clone(), head: m, flange: { at: neck, rot }, cock: cock.clone() };
 }
 
 /** 天池：木槽铁箍，四角包铜；四根高柱，两道穿枋。闸口底下一只小铜斗，接了水再从弯管走 */
@@ -152,7 +201,7 @@ export function buildTank(p: Pile, s: Stock, tub: THREE.Material): { mouth: THRE
       post(p, s, lx, lz, PL, y0, 0.07, [PL + 0.8, 2.05, y0 - 0.3]);
       p.block(s.timber, [0.13, 0.04, 0.13], [lx, y0 - 0.02, lz], { c: 0.008 });
     }
-  // 前头那一面上半截空着：横枋会挡日壶的壶口
+  // 前头那一面上半截空着：横枋会挡高壶的壶口
   for (const [f, y] of [[-1, PL + 0.72], [1, PL + 0.72], [-1, y0 - 0.22]]) tie(p, s, x - (w - 0.1) / 2, x + (w - 0.1) / 2, y, z + (f * (d + 0.1)) / 2, 0.058, 0.038, 0.062);
   for (const sx of [-1, 1]) for (const y of [PL + 0.64, y0 - 0.3]) p.block(s.timber, [0.038, 0.052, d + 0.26], [x + (sx * (w - 0.1)) / 2, y, z], { c: 0.006 });
 
@@ -169,8 +218,8 @@ export function buildTank(p: Pile, s: Stock, tub: THREE.Material): { mouth: THRE
   p.block(s.cast, [cw, 0.062, 0.012], [cup.x, cup.y - 0.006, cup.z + cd / 2], { c: 0.004 });
   for (const sx of [-1, 1]) p.block(s.cast, [0.012, 0.085, cd + 0.012], [cup.x + (sx * cw) / 2, cup.y + 0.006, cup.z], { c: 0.004 });
   p.block(s.hoop, [cw - 0.02, 0.012, cd - 0.012], [cup.x, cup.y - 0.016, cup.z], { c: 0 });
-  // 弯铜管：斗底 → 月壶口上，口上一圈金
-  const mouth = new THREE.Vector3(POT_X[1] + 0.05, B0 + (POT_BASE[1] + POT_CAP[1]) * U + 0.13, POT_Z + 0.02);
+  // 弯铜管：斗底 → 中壶口上，口上一圈金
+  const mouth = new THREE.Vector3(POT_X[1] - 0.075, B0 + (POT_BASE[1] + POT_CAP[1]) * U + 0.13, POT_Z - 0.05);
   const pipe = new THREE.CatmullRomCurve3([
     new THREE.Vector3(cup.x, cup.y - 0.03, cup.z),
     new THREE.Vector3(cup.x - 0.02, cup.y - 0.11, cup.z - 0.02),
@@ -188,48 +237,21 @@ export function buildTank(p: Pile, s: Stock, tub: THREE.Material): { mouth: THRE
   return { mouth, hole: new THREE.Vector3(GATE_X, y0 + 0.125, front + 0.02), cup: new THREE.Vector3(cup.x, cup.y - 0.008, cup.z + 0.01) };
 }
 
-/** 雷纹的方料：料有多宽，就正好铺一行回纹（贴图上第二行） */
-function fretBar(size: P3, along: 0 | 1): THREE.BufferGeometry {
-  const g = blockGeometry(size, 0.01, 1);
-  const p = g.attributes.position;
-  const n = g.attributes.normal;
-  const uv = g.attributes.uv as THREE.BufferAttribute;
-  const at = (i: number, k: number) => (k === 0 ? p.getX(i) : k === 1 ? p.getY(i) : p.getZ(i));
-  for (let i = 0; i < uv.count; i++) {
-    const across = Math.abs(n.getZ(i)) > 0.5 ? 1 - along : 2;
-    uv.setXY(i, at(i, along) * 0.95, 0.8317 + (at(i, across) / size[across] + 0.5) * 0.0817);
+/** 辘轳的架子：天池左沿上一前一后两根立柱，托着轴。轴和绳子会转，另放（zha3.ts） */
+export function buildWinchFrame(p: Pile, s: Stock): void {
+  const y0 = TANK.y1 + 0.016;
+  const front = TANK.z + TANK.d / 2;
+  for (const z of [front - 0.03, TANK.z - TANK.d / 2 + 0.03]) {
+    const h = WINCH.y - y0;
+    p.block(s.timber, [0.085, h + 0.06, 0.055], [WINCH.x, y0 + h / 2 + 0.03, z], { c: 0.008, shape: (v) => (v.x *= 1.25 - 0.5 * (v.y / h + 0.5)) });
+    p.block(s.cast, [0.15, 0.03, 0.085], [WINCH.x, y0 + 0.012, z], { c: 0.007 });
+    for (const f of [-1, 1]) p.nail(s.gold, 0.0095, [WINCH.x + f * 0.057, y0 + 0.027, z], 'y');
+    p.block(s.hoop, [0.094, 0.026, 0.064], [WINCH.x, y0 + 0.14, z], { c: 0.004 });
+    // 轴瓦
+    p.turned(s.cast, [[0.03, -0.036], [0.052, -0.036], [0.058, -0.03], [0.058, 0.03], [0.052, 0.036], [0.03, 0.036]], [WINCH.x, WINCH.y, z], 'z', 26);
   }
-  return g;
-}
-
-/** 闸架：雷纹框四角包铜叶，框下两根撑脚 */
-export function buildHouse(p: Pile, s: Stock, face: THREE.Material): void {
-  const { x, y, w, z } = HOUSE;
-  const D = 0.12;
-  const backing = new THREE.MeshStandardMaterial({ color: 0x16110d, roughness: 0.9 });
-  p.block(backing, [w - 0.06, w - 0.06, 0.03], [x, y, z - 0.075], { c: 0 });
-  p.block(s.timber, [w, w, 0.03], [x, y, z - 0.105], { c: 0.008 });
-  for (const f of [-1, 1]) {
-    p.add(face, fretBar([0.08, w, D], 1), place([x + f * (w / 2 - 0.04), y, z - 0.01]));
-    p.add(face, fretBar([w + 0.06, 0.08, D + 0.02], 0), place([x, y + f * (w / 2 - 0.04), z - 0.01]));
-    // 内沿一圈金线
-    p.block(s.gold, [0.008, w - 0.16, 0.008], [x + f * (w / 2 - 0.082), y, z + 0.05], { c: 0.002 });
-    p.block(s.gold, [w - 0.16, 0.008, 0.008], [x, y + f * (w / 2 - 0.082), z + 0.05], { c: 0.002 });
-    for (const g of [-1, 1]) {
-      // 角上一片曲尺铜叶，三颗钉
-      const cx = x + f * (w / 2 - 0.04);
-      const cy = y + g * (w / 2 - 0.04);
-      p.block(s.cast, [0.088, 0.09, 0.012], [cx, cy, z + 0.056], { c: 0.004 });
-      p.block(s.cast, [0.11, 0.05, 0.01], [cx - f * 0.09, cy, z + 0.055], { c: 0.004, shape: (v) => (v.y *= 1 - 0.55 * Math.max(0, -f * v.x) / 0.055) });
-      p.block(s.cast, [0.05, 0.11, 0.01], [cx, cy - g * 0.095, z + 0.052], { c: 0.004, shape: (v) => (v.x *= 1 - 0.55 * Math.max(0, -g * v.y) / 0.055) });
-      p.nail(s.gold, 0.02, [cx, cy, z + 0.06], 'z');
-      p.nail(s.gold, 0.008, [cx - f * 0.098, cy, z + 0.059], 'z');
-      p.nail(s.gold, 0.008, [cx, cy - g * 0.1, z + 0.056], 'z');
-    }
-    const y0 = y - w / 2;
-    p.block(s.hoop, [0.05, 0.05, 0.6], [x + f * 0.36, y0 + 0.06, z - 0.42], { c: 0.008 });
-    p.block(s.timber, [0.055, y0 - B0 + 0.1, 0.055], [x + f * 0.36, B0 + (y0 - B0 + 0.1) / 2, z - 0.7], { c: 0.007 });
-  }
+  // 两柱之间一道撑
+  p.block(s.timber, [0.036, 0.045, TANK.d - 0.1], [WINCH.x, y0 + 0.2, TANK.z], { c: 0.005 });
 }
 
 /** 三壶后头的背板：两道穿带、四边压条，压条上钉一溜铜钉 */

@@ -472,7 +472,7 @@ export function makePickup(
   ctx: Ctx,
   obj: THREE.Object3D,
   itemId: string,
-  opts: { views?: string[]; enabled?: () => boolean; onPick?: () => void } = {},
+  opts: { name?: string; views?: string[]; enabled?: () => boolean; onPick?: () => void } = {},
 ): void {
   const flag = `got_${itemId}`;
   if (ctx.state.has(flag)) {
@@ -488,6 +488,7 @@ export function makePickup(
     obj.add(grip);
   }
   ctx.input.add(obj, {
+    name: opts.name,
     views: opts.views,
     enabled: () => obj.visible && (opts.enabled ? opts.enabled() : true),
     onClick: () => {
