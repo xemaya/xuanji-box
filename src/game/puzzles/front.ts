@@ -379,7 +379,7 @@ export function buildFront(ctx: Ctx): void {
     if (state.has('key_pattern') || state.has('seal_front') || ctx.rig.current?.id !== 'keyhole') return;
     if (ctx.rig.busy || ctx.lens.amount < .95 || ctx.inv.isExamining || hud.noteOpen) return;
     state.set('key_pattern');
-    hud.say('四根簧销的长短已拓下。细看星钥时可以对照。', 5);
+    hud.say(ctx.inv.has('key') ? '四根簧销的长短记下了。在物品栏点两下星钥，拿到眼前，照着拨。' : '四根簧销的长短记下了。等有了钥匙，拿到眼前照着拨。', 5);
   });
 
   // 钥匙（插上后留在锁里）

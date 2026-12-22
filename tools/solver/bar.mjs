@@ -4,12 +4,12 @@
  *           toolReveals 2 · gestures 7 · culture 0
  * 2026-12-08 重定（用户定「按第一关重定」）：原来的门槛（think ≥ 5、aha ≥ 3、guess 0、culture ≥ 2）
  * 是从第一关写得偏乐观的 spec 算的；同一把尺子诚实复核第一关只有 2 个思考步，见 docs/levels/L1/reviews/calibration-spec-review.md。
- * 唯一高于第一关的是 culture ≥ 1：文化即解法是本作的立意（METHOD 四·2），第一关在这一项上不及格，不拿它当下限。
+ * 2026-12-21 用户定「信息完备」：解法不许靠游戏外的知识（METHOD 四·2），culture 从 ≥ 1 改成 0，原来的 newSystem（新知识体系）删掉。
  * 步数只是下限。第一关让人惊艳的手感反馈、工具揭示、器物与结局，在 G3 / G5 把关（METHOD「第一关真正的长处」）。
  * 2026-12-09 用户放宽：think 下限降到 1（复核后如实至少一个站得住的思考步），整张表改成参考——没过的项写明理由交关口评审，
  * 不单凭它叫停；不为凑数加哑锁（docs/METHOD.md 一·b）。
  * 跑 `npm run solve -- L1` 可以复核。改门槛要在 docs/METHOD.md 里写明理由。
- * 最后五条是跨关检查（METHOD 第六节），比的是编号更小、没砍掉的那几关。
+ * 最后四条是跨关检查（METHOD 第六节），比的是编号更小、没砍掉的那几关。
  */
 export const BAR = [
   { key: 'problems', test: (r) => r.problems.length === 0, want: '0 个结构问题', why: '解不开、死物、永远做不了的步骤' },
@@ -24,12 +24,11 @@ export const BAR = [
   { key: 'width', test: (r) => r.width >= 2, want: '≥ 2', why: '同时有两件事可以挑着做，不是一条直线' },
   { key: 'toolReveals', test: (r) => r.toolReveals >= 2, want: '≥ 2', why: '贯穿工具揭示了至少两条新线索' },
   { key: 'gestures', test: (r) => r.gestures >= 6, want: '≥ 6', why: '手上的动作种类' },
-  { key: 'culture', test: (r) => r.culture >= 1, want: '≥ 1', why: '解法本身依赖文化知识（不是贴标签）' },
+  { key: 'culture', test: (r) => r.culture === 0, want: '0', why: '要玩家自己带来的知识：一条都不许有（2026-12-21）' },
   // ---- 跨关：和前面几关有关联、又不雷同（novelty.mjs；第一关没有前面，自动过）
   { key: 'links', test: (r) => nv(r, (n) => n.links.length >= 1), got: (r) => nvGot(r, (n) => n.links.length), want: '≥ 1', why: '接上了前面哪一关的什么（器物当工具、跨关知识、工具新用法、悬念）' },
   { key: 'newActs', test: (r) => nv(r, (n) => n.acts.fresh.length >= 1), got: (r) => nvGot(r, (n) => n.acts.fresh.join('、') || 0), want: '≥ 1 种', why: '前面几关没用过的操作' },
   { key: 'newPattern', test: (r) => nv(r, (n) => n.patterns.fresh.length >= 1), got: (r) => nvGot(r, (n) => n.patterns.fresh.join('、') || 0), want: '≥ 1 种', why: '前面几关没用过的推理模式（思考步上的 pattern）' },
-  { key: 'newSystem', test: (r) => nv(r, (n) => n.systems.fresh.length >= 1), got: (r) => nvGot(r, (n) => n.systems.fresh.join('、') || 0), want: '≥ 1 个', why: '前面几关没用过的知识体系（spec.systems）' },
   { key: 'overlap', test: (r) => nv(r, (n) => n.overlap <= 0.5), got: (r) => nvGot(r, (n) => n.overlap), want: '≤ 0.5', why: '操作、推理、知识、机关结构四样和前面重合的平均比例' },
 ];
 

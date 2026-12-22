@@ -5,6 +5,7 @@ import { MECHS } from '../../../tools/solver/mechs.mjs';
 import { readFileSync } from 'node:fs';
 const L = await import('../../../src/game/level8/logic.ts');
 const C = await import('../../../src/game/ctx.ts');
+const { DIPPER } = await import('../../../src/game/puzzles/dipper.ts');
 const L5 = await import('../../../src/game/level5/logic.ts');
 const ok = (c, m) => {
   console.log((c ? '✓ ' : '✗ ') + m);
@@ -306,11 +307,9 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
 
 // ---- 辨星（2026-12-22 重做）：七个金孔、七颗星，只有一个角度对得上；多出来的那颗离哪个孔都远
 {
-  const src = readFileSync(new URL('../../../src/game/puzzles/top.ts', import.meta.url), 'utf8');
-  const block = src.slice(src.indexOf('export const DIPPER:'), src.indexOf('export const DIPPER_LINES'));
-  const dipper = [...block.matchAll(/p: \[(-?[\d.]+), (-?[\d.]+)\]/g)].map((x) => [+x[1], +x[2]]);
+  const dipper = DIPPER.map((d) => d.p);
   const { seven, guest } = L.mapStars(dipper);
-  ok(dipper.length === 7 && seven.length === 7, '七颗照匣顶刻的那副北斗（puzzles/top.ts 的 DIPPER）');
+  ok(dipper.length === 7 && seven.length === 7, '七颗照匣顶刻的那副北斗（puzzles/dipper.ts 的 DIPPER）');
   const rot = ([x, y], t) => [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)];
   // 转到 deg 度时，几个孔里有星（孔半径 0.08）
   const caught = (deg) => seven.filter((p) => seven.some((q) => {

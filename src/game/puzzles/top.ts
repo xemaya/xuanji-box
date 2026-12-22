@@ -6,136 +6,73 @@ import { addSubView } from '../box';
 import { makeFinaleFx } from '../finaleFx';
 import { INSET, YTOP, type Ctx } from '../ctx';
 import { buildJadeDisc } from '../items';
-import { box, canvasTex, FONT_KAI, FONT_SEAL, holedPanel, inlay, lathe, shadowed } from '../mats';
+import { box, canvasTex, holedPanel, inlay, lathe, shadowed } from '../mats';
 import type { Room } from '../room';
-import { RING_START } from './logic';
+import { DIPPER, DIPPER_LINES, RING_R } from './dipper';
+import { RING_START, ringsFloat, ringsLit } from './logic';
 
-const RING_R: [number, number][] = [
-  [0.42, 0.66],
-  [0.68, 0.92],
-  [0.94, 1.18],
-];
+export { DIPPER, DIPPER_LINES } from './dipper';
+
 const START = RING_START;
 const STEP = Math.PI / 6;
-const S = 1.5; // 隐图画布覆盖 [-S, S]
+const S = 1.5; // 星图画布覆盖 [-S, S]
+const GOLD = 0xffab38;
 
-const GLYPHS = [
-  ['·', '∴', '·', '∵', '·', '∴', '·', '∵', '·', '∴', '·', '∵'],
-  ['黄', '大', '太', '夹', '姑', '仲', '蕤', '林', '夷', '南', '无', '应'],
-  ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'],
-];
-const GLYPH_OFFSET = [0, 5, 8];
-
-// 透光镜下的星图（顶面局部坐标：x 向右，y 向匣后）
-export const DIPPER: { p: [number, number]; name: string }[] = [
-  { p: [0.475, 0.399], name: '天枢' },
-  { p: [0.659, 0.553], name: '天璇' },
-  { p: [0.84, 0.25], name: '天玑' },
-  { p: [0.7, 0.13], name: '天权' },
-  { p: [0.8, -0.22], name: '玉衡' },
-  { p: [0.86, -0.58], name: '开阳' },
-  { p: [0.74, -1.02], name: '摇光' },
-];
-export const DIPPER_LINES: [number, number][] = [
-  [0, 1],
-  [1, 2],
-  [2, 3],
-  [3, 0],
-  [3, 4],
-  [4, 5],
-  [5, 6],
-];
-const EXTRA: [number, number][][] = [
-  [
-    [-0.36, -0.42],
-    [-0.62, -0.6],
-    [-0.75, -0.25],
-    [-1.02, -0.38],
-    [-1.3, -0.05],
-  ],
-  [
-    [-0.2, 0.75],
-    [-0.45, 0.95],
-    [-0.15, 1.1],
-    [0.2, 1.3],
-  ],
-];
-
-function hiddenCanvases(): { full: HTMLCanvasElement; fixed: HTMLCanvasElement } {
-  const N = 1024;
-  const full = document.createElement('canvas');
-  full.width = full.height = N;
-  const g = full.getContext('2d')!;
-  const X = (x: number) => (x / S + 1) * (N / 2);
-  const Y = (y: number) => (1 - y / S) * (N / 2);
-  g.strokeStyle = '#fff';
-  g.fillStyle = '#fff';
+/** 星图：七颗星、连线、斗口指向盘心的虚线。白色画，颜色由材质给 */
+function starCanvas(): HTMLCanvasElement {
+  const N = 1536;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d')!;
+  const u = N / (2 * S);
+  const X = (x: number) => (x + S) * u;
+  const Y = (y: number) => (S - y) * u;
+  g.strokeStyle = g.fillStyle = '#fff';
   g.lineCap = 'round';
+  const path = (w: number, alpha: number) => {
+    g.lineWidth = w * u;
+    g.globalAlpha = alpha;
+    for (const [a, b] of DIPPER_LINES) {
+      g.beginPath();
+      g.moveTo(X(DIPPER[a].p[0]), Y(DIPPER[a].p[1]));
+      g.lineTo(X(DIPPER[b].p[0]), Y(DIPPER[b].p[1]));
+      g.stroke();
+    }
+    g.setLineDash([0.012 * u, 0.06 * u]);
+    g.beginPath();
+    g.moveTo(X(DIPPER[0].p[0]), Y(DIPPER[0].p[1]));
+    g.lineTo(X(0.11), Y(0.092));
+    g.stroke();
+    g.setLineDash([]);
+  };
+  path(0.07, 0.16);
+  path(0.026, 1);
+  g.globalAlpha = 1;
   const star = (x: number, y: number, r: number) => {
-    const gr = g.createRadialGradient(X(x), Y(y), 0, X(x), Y(y), r * 2.6);
+    const gr = g.createRadialGradient(X(x), Y(y), 0, X(x), Y(y), r * 2.4 * u);
     gr.addColorStop(0, 'rgba(255,255,255,1)');
-    gr.addColorStop(0.35, 'rgba(255,255,255,0.9)');
+    gr.addColorStop(0.38, 'rgba(255,255,255,.95)');
+    gr.addColorStop(0.5, 'rgba(255,255,255,.35)');
     gr.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = gr;
     g.beginPath();
-    g.arc(X(x), Y(y), r * 2.6, 0, Math.PI * 2);
+    g.arc(X(x), Y(y), r * 2.4 * u, 0, Math.PI * 2);
     g.fill();
-    g.fillStyle = '#fff';
   };
-  g.lineWidth = 5;
-  for (const [a, b] of DIPPER_LINES) {
+  DIPPER.forEach((d, i) => star(d.p[0], d.p[1], i === 6 ? 0.044 : 0.036));
+  star(0, 0, 0.044);
+  // 不动的那两颗，外面多一道圈
+  g.lineWidth = 0.014 * u;
+  for (const [x, y, r] of [[0, 0, 0.1], [...DIPPER[6].p, 0.07]]) {
     g.beginPath();
-    g.moveTo(X(DIPPER[a].p[0]), Y(DIPPER[a].p[1]));
-    g.lineTo(X(DIPPER[b].p[0]), Y(DIPPER[b].p[1]));
+    g.arc(X(x), Y(y), r * u, 0, Math.PI * 2);
     g.stroke();
   }
-  // 斗口二星延长五倍，指向北辰
-  g.setLineDash([4, 12]);
-  g.lineWidth = 4;
-  g.beginPath();
-  g.moveTo(X(DIPPER[0].p[0]), Y(DIPPER[0].p[1]));
-  g.lineTo(X(0.05), Y(0.042));
-  g.stroke();
-  g.setLineDash([]);
-  g.font = `26px ${FONT_KAI}`;
-  g.textAlign = 'left';
-  for (const d of DIPPER) {
-    star(d.p[0], d.p[1], 9);
-    g.fillText(d.name, X(d.p[0]) + 16, Y(d.p[1]) - 8);
-  }
-  g.lineWidth = 3.5;
-  for (const poly of EXTRA) {
-    g.beginPath();
-    poly.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))));
-    g.stroke();
-    for (const [x, y] of poly) star(x, y, 6);
-  }
-  // 北辰
-  star(0, 0, 13);
-  g.lineWidth = 2;
-  g.beginPath();
-  g.arc(X(0), Y(0), 46, 0, Math.PI * 2);
-  g.stroke();
-  g.textAlign = 'center';
-  g.font = `30px ${FONT_KAI}`;
-  g.fillText('北辰', X(0), Y(-0.2));
-  g.font = `34px ${FONT_KAI}`;
-  g.fillText('连 星 成 斗　斗 指 北 辰', X(0), Y(-1.36));
-
-  // 固定部分 = 整图挖掉三环所在的环带
-  const fixed = document.createElement('canvas');
-  fixed.width = fixed.height = N;
-  const f = fixed.getContext('2d')!;
-  f.drawImage(full, 0, 0);
-  f.globalCompositeOperation = 'destination-out';
-  f.beginPath();
-  f.arc(N / 2, N / 2, (RING_R[2][1] / S) * (N / 2), 0, Math.PI * 2);
-  f.arc(N / 2, N / 2, (RING_R[0][0] / S) * (N / 2), 0, Math.PI * 2, true);
-  f.fill('evenodd');
-  return { full, fixed };
+  return c;
 }
 
-function glyphCanvas(i: number): HTMLCanvasElement {
+/** 环面的花纹：内环连珠、中环卷云、外环回纹。每 30° 重复一次，转到哪儿都一样 */
+function patternCanvas(i: number): HTMLCanvasElement {
   const N = 768;
   const [ri, ro] = RING_R[i];
   const c = document.createElement('canvas');
@@ -143,26 +80,69 @@ function glyphCanvas(i: number): HTMLCanvasElement {
   const g = c.getContext('2d')!;
   const sc = N / 2 / (ro - 0.01);
   g.translate(N / 2, N / 2);
-  g.fillStyle = '#fff';
-  g.strokeStyle = '#fff';
+  g.fillStyle = g.strokeStyle = '#fff';
+  g.lineCap = g.lineJoin = 'round';
   const mid = ((ri + ro) / 2) * sc;
+  const h = (ro - ri) * sc; // 环面宽
   g.lineWidth = 2;
   for (const rr of [ri + 0.035, ro - 0.035]) {
     g.beginPath();
     g.arc(0, 0, rr * sc, 0, Math.PI * 2);
     g.stroke();
   }
-  g.font = `600 ${Math.round((ro - ri) * sc * 0.5)}px ${FONT_SEAL}`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
+  const curl = (x: number, y: number, r: number, from: number, dir: number) => {
+    g.beginPath();
+    for (let k = 0; k <= 30; k++) {
+      const a = from + (dir * k * Math.PI * 2.6) / 30;
+      const q = r * (1 - (k / 30) * 0.82);
+      const px = x + Math.cos(a) * q;
+      const py = y + Math.sin(a) * q;
+      if (k) g.lineTo(px, py);
+      else g.moveTo(px, py);
+    }
+    g.stroke();
+  };
   for (let k = 0; k < 12; k++) {
-    const a = (k / 12) * Math.PI * 2;
     g.save();
-    g.rotate(-a);
-    // 刻度
-    g.fillRect(-1.5, -(ro - 0.035) * sc, 3, 9);
+    g.rotate((-k / 12) * Math.PI * 2);
+    g.fillRect(-1.5, -(ro - 0.035) * sc, 3, 9); // 一格一道刻度
     g.rotate(-STEP / 2);
-    g.fillText(GLYPHS[i][(k + GLYPH_OFFSET[i]) % 12], 0, -mid);
+    if (i === 0) {
+      for (const a of [-1, 0, 1]) {
+        g.save();
+        g.rotate((a * STEP) / 3);
+        g.beginPath();
+        g.arc(0, -mid, h * (a ? 0.045 : 0.085), 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+    } else if (i === 1) {
+      g.lineWidth = 3.4;
+      // 一笔两卷：左卷从下沿起笔，斜斜地收进右卷的上沿
+      const w = mid * STEP * 0.22;
+      const q = h * 0.21;
+      curl(-w, -mid, q, Math.PI / 2, 1);
+      curl(w, -mid, q, -Math.PI / 2, 1);
+      g.beginPath();
+      g.moveTo(-w, -mid + q);
+      g.bezierCurveTo(-w * 0.1, -mid + q, w * 0.1, -mid - q, w, -mid - q);
+      g.stroke();
+    } else {
+      g.lineWidth = 3.2;
+      for (const a of [-1, 1]) {
+        g.save();
+        g.rotate((a * STEP) / 4);
+        g.translate(0, -mid);
+        const q = h * 0.17;
+        g.beginPath();
+        for (const [n, [x, y]] of ([[-1.25, 1], [-1.25, -1], [1, -1], [1, 0.62], [-0.5, 0.62], [-0.5, -0.28], [0.32, -0.28]] as [number, number][]).entries()) {
+          if (n) g.lineTo(x * q, y * q);
+          else g.moveTo(x * q, y * q);
+        }
+        g.stroke();
+        g.restore();
+      }
+    }
     g.restore();
   }
   return c;
@@ -180,26 +160,13 @@ function plateCanvas(): HTMLCanvasElement {
   // 伪随机的散星
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const pts: [number, number][] = [];
   for (let i = 0; i < 260; i++) {
     const x = (rnd() - 0.5) * 3.8;
     const y = (rnd() - 0.5) * 2.8;
     if (Math.hypot(x, y) < 1.34) continue;
-    pts.push([x, y]);
     g.beginPath();
     g.arc(x * sc, y * sc, 1.5 + rnd() * 3.5, 0, Math.PI * 2);
     g.fill();
-  }
-  g.lineWidth = 1.5;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [ax, ay] = pts[i];
-    const [bx, by] = pts[i + 1];
-    if (Math.hypot(ax - bx, ay - by) < 0.42 && rnd() < 0.8) {
-      g.beginPath();
-      g.moveTo(ax * sc, ay * sc);
-      g.lineTo(bx * sc, by * sc);
-      g.stroke();
-    }
   }
   // 二十八宿分度
   g.lineWidth = 2;
@@ -221,8 +188,8 @@ function plateCanvas(): HTMLCanvasElement {
 }
 
 /**
- * 天盘（顶面）：四象归位后三环解锁。举镜转环，把散落的星线拼回北斗；
- * 再把合好的玉璧放进天心——终章。
+ * 天盘（顶面）：四面都开了，三环才转得动。举镜转环，把星线从盘心、盘边那两颗
+ * 不动的星接起来：接上的一环亮成金色、锁住，玉槽的卡榫退开一枚。三环接完，放进玉璧——终章。
  */
 export function buildTop(ctx: Ctx, room: Room): void {
   const { mats, state, sfx, hud, input, seals } = ctx;
@@ -294,17 +261,57 @@ export function buildTop(ctx: Ctx, room: Room): void {
   // ---- 三环 ----
   const arm = new THREE.Group(); // 终章时整体升起，化作浑仪
   face.add(arm);
-  const { full, fixed } = hiddenCanvases();
-  const fullTex = canvasTex(full);
-  const fixedPlane = new THREE.Mesh(new THREE.PlaneGeometry(S * 2, S * 2), ctx.lens.glowMat(canvasTex(fixed)));
-  fixedPlane.position.z = 0.13;
-  face.add(fixedPlane);
-  ctx.lens.add(fixedPlane);
+  const starTex = canvasTex(starCanvas());
+  /** 星图的一圈：UV 直接取自位置，各圈共用一张整图 */
+  const band = (ri: number, ro: number) => {
+    const geo = new THREE.RingGeometry(ri, ro, 96);
+    const hp = geo.attributes.position;
+    const hu = geo.attributes.uv;
+    for (let k = 0; k < hp.count; k++) hu.setXY(k, hp.getX(k) / (2 * S) + 0.5, hp.getY(k) / (2 * S) + 0.5);
+    return geo;
+  };
+  /** 接上的线是金色的，不举镜也看得见 */
+  const litMat = () => {
+    const m = ctx.lens.glowMat(starTex, GOLD, 1.9);
+    m.forceSinglePass = true;
+    return m;
+  };
+  /** 镜下的一段星线，和它接上以后的样子 */
+  const strip = (parent: THREE.Object3D, ri: number, ro: number, still: boolean, z = 0.13) => {
+    const geo = band(ri, ro);
+    const pale = ctx.lens.glowMat(starTex, still ? GOLD : 0x86d8f2, still ? 1.9 : 1.35);
+    pale.forceSinglePass = true;
+    const base = pale.color.clone();
+    const seen = new THREE.Mesh(geo, pale);
+    seen.position.z = z;
+    ctx.lens.add(seen);
+    const lit = new THREE.Mesh(geo, litMat());
+    lit.position.z = z;
+    lit.renderOrder = 5;
+    lit.visible = false;
+    parent.add(seen, lit);
+    return (k: number) => {
+      lit.visible = k > 0.01;
+      (lit.material as THREE.MeshBasicMaterial).opacity = k;
+      pale.color.copy(base).multiplyScalar(1 - Math.min(1, k));
+    };
+  };
+  // 不动的两处：盘心那颗星、盘边那颗星。镜下给盘面压一层暗：星线不被烛光的反光洗白，四面通上来的光脉也退到后面，不会当成线头
+  const still = new THREE.Group();
+  face.add(still);
+  const veil = new THREE.Mesh(new THREE.PlaneGeometry(3.98, 2.98), new THREE.MeshBasicMaterial({ color: 0x04080b, transparent: true, opacity: 0, depthWrite: false }));
+  veil.position.z = 0.122;
+  ctx.lens.add(veil, 0.62);
+  veil.renderOrder = 4;
+  still.add(veil);
+  const heartStar = strip(still, 0.001, RING_R[0][0], true, 0.152); // 比盘心的铜钮高一点，不让它挡住
+  const rimStar = strip(still, RING_R[2][1], 1.42, true);
 
   const steps = state.get<number[]>('ring_steps', [...START]);
   let free = false;
   let aligned = state.has('rings_top');
-  const rings: { tilt: THREE.Group; g: THREE.Group }[] = [];
+  const lit = [false, false, false];
+  const rings: { tilt: THREE.Group; g: THREE.Group; glow: (k: number) => void }[] = [];
 
   RING_R.forEach(([ri, ro], i) => {
     const tilt = new THREE.Group();
@@ -322,22 +329,14 @@ export function buildTop(ctx: Ctx, room: Room): void {
     const body = shadowed(new THREE.Mesh(geo, mats.bronze));
     body.position.z = 0.045;
     g.add(body);
-    const gl = inlay(glyphCanvas(i), 1, 1);
+    const gl = inlay(patternCanvas(i), 1, 1);
     gl.geometry.dispose();
     gl.geometry = new THREE.RingGeometry(ri + 0.01, ro - 0.01, 96);
     gl.position.z = 0.098;
     g.add(gl);
-    // 隐图：UV 直接取自位置，三环共用一张整图
-    const hg = new THREE.RingGeometry(ri, ro, 96);
-    const hp = hg.attributes.position;
-    const hu = hg.attributes.uv;
-    for (let k = 0; k < hp.count; k++) hu.setXY(k, hp.getX(k) / (2 * S) + 0.5, hp.getY(k) / (2 * S) + 0.5);
-    const hid = new THREE.Mesh(hg, ctx.lens.glowMat(fullTex));
-    hid.position.z = 0.13;
-    g.add(hid);
-    ctx.lens.add(hid);
+    const glow = strip(g, i ? ri - 0.01 : ri, ro + 0.01, false); // 连环缝一起盖上，线不断
     g.rotation.z = steps[i] * STEP;
-    rings.push({ tilt, g });
+    rings.push({ tilt, g, glow });
 
     let last = 0;
     let acc = 0;
@@ -351,7 +350,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
       void tween(0.3, (k) => (g.rotation.z = z + Math.sin(k * Math.PI * 3) * 0.012 * (1 - k)));
       if (performance.now() - warned > 5000) {
         warned = performance.now();
-        hud.say(`四象未明（${seals.count()}/4），天盘被四角的铜扣锁着，纹丝不动。`, 4.5);
+        hud.say(`匣子四面才开了 ${seals.count()} 面。匣顶被四角的铜扣锁着，转不动。`, 4.5);
       }
     };
     let revision = 0;
@@ -367,7 +366,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
         g.rotation.z = steps[i] * STEP;
         sfx.click();
         state.set('ring_steps', [...steps]);
-        if (steps.every(s => s === 0)) void align();
+        join();
       });
     };
     input.add(g, {
@@ -375,12 +374,13 @@ export function buildTop(ctx: Ctx, room: Room): void {
       cursor: 'grab',
       enabled: () => !aligned,
       onDragStart: (c) => {
+        if (lit[i]) return;
         last = angleAround(c.ray, g, AX, REF) ?? 0;
         acc = g.rotation.z;
         dragged = false;
       },
       onDrag: (c) => {
-        if (!free) return;
+        if (!free || lit[i]) return;
         const a = angleAround(c.ray, g, AX, REF);
         if (a === null) return;
         dragged = true;
@@ -395,22 +395,31 @@ export function buildTop(ctx: Ctx, room: Room): void {
           if (!c.cancelled) refuse();
           return;
         }
-        if (dragged) settle(c.cancelled ? steps[i] : Math.round(acc / STEP));
+        if (dragged && !lit[i]) settle(c.cancelled ? steps[i] : Math.round(acc / STEP));
       },
       // 天盘上点环进入近观。近观可沿圆弧拖，也可逐格点转。
       onClick: () => {
         if (!free) return;
         if (ctx.rig.current.id === 'top') return void ctx.rig.go('rings');
+        if (lit[i]) return void hud.say('这一环已经接上，锁住了。', 2.6);
         settle(steps[i] - 1);
       },
     });
   });
 
-  let toldRings = false;
-  ctx.rig.onChange.push(v => {
-    if (v.id !== 'rings' || toldRings || aligned || !free) return;
-    toldRings = true;
-    hud.say('点环转一格，也能沿环拖动。盘心与盘外的星迹不随环转。', 6);
+  // 进近观、举镜各说一次：怎么转；从哪儿接
+  let toldTurn = false;
+  let toldStars = false;
+  ctx.stage.onUpdate(() => {
+    const at = ctx.rig.current.id;
+    ctx.stage.grade.uniforms.uLensGold.value = still.visible && (at === 'rings' || at === 'top') ? 1 : 0;
+    if (aligned || !free || (toldTurn && toldStars) || ctx.rig.current.id !== 'rings' || ctx.rig.busy || input.locked) return;
+    if (ctx.lensOn ? toldStars : toldTurn) return;
+    if (ctx.lensOn) {
+      toldStars = true;
+      hud.say(toldTurn ? '盘心、盘边两颗金星不动，星线从它们接起。' : '点一下转一格。盘心、盘边两颗金星不动，从它们接起。', 6);
+    } else hud.say('点一下转一格，也能沿环拖。举起透光镜再看看。', 6);
+    toldTurn = true;
   });
 
   // 四角铜扣
@@ -452,7 +461,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
     await tween(0.9, set, ease.inOut);
     sfx.clunk();
     input.locked = false;
-    hud.say(follow ? '四象归位。天盘四角的铜扣退开了——三环可以转动。' : '四象归位。匣顶「咔」的一声：天盘四角的铜扣退开了，三环可以转动。', 6);
+    hud.say(follow ? '四面都开了。匣顶四角的铜扣退开，三道环可以转了。' : '四面都开了。匣顶「咔」的一声：四角的铜扣退开，三道环可以转了。', 6);
   };
   seals.onAll = (instant) => void release(instant);
 
@@ -481,7 +490,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
   const glowRing = new THREE.Mesh(new THREE.RingGeometry(0.11, 0.34, 64), glowMat);
   glowRing.position.z = 0.077;
   core.add(glowRing);
-  // 三枚卡榫：星象对正之前，玉璧放不进去
+  // 三枚卡榫，一环管一枚：全退开之前，玉璧放不进去
   const pins: THREE.Mesh[] = [];
   for (let k = 0; k < 3; k++) {
     const a = Math.PI / 2 + (k * Math.PI * 2) / 3;
@@ -492,10 +501,14 @@ export function buildTop(ctx: Ctx, room: Room): void {
     core.add(p);
     pins.push(p);
   }
-  const setPins = (k: number) => {
-    pins.forEach((p) => p.position.set(Math.cos(p.userData.a) * (0.29 + 0.07 * k), Math.sin(p.userData.a) * (0.29 + 0.07 * k), 0.1 - 0.02 * k));
-    glowMat.emissiveIntensity = 1.3 * k;
+  const pinAt = [0, 0, 0];
+  const setPin = (i: number, k: number) => {
+    const p = pins[i];
+    pinAt[i] = k;
+    p.position.set(Math.cos(p.userData.a) * (0.29 + 0.07 * k), Math.sin(p.userData.a) * (0.29 + 0.07 * k), 0.1 - 0.02 * k);
+    glowMat.emissiveIntensity = (0.75 * (pinAt[0] + pinAt[1] + pinAt[2])) / 3;
   };
+  const setPins = (k: number) => pins.forEach((_, i) => setPin(i, k));
 
   const jade = buildJadeDisc(mats);
   jade.scale.setScalar(0.82);
@@ -508,21 +521,56 @@ export function buildTop(ctx: Ctx, room: Room): void {
   });
   arm.add(jade);
 
+  /** 第 i 环接上时，亮的不止它自己：内环带着盘心那颗，外环带着盘边那颗 */
+  const glowRing3 = (i: number, k: number) => {
+    rings[i].glow(k);
+    if (i === 0) heartStar(k);
+    if (i === 2) rimStar(k);
+  };
+  let toldFloat = false;
+  /** 看看哪几环接上了：接上的变成金色、锁住，卡榫退开一枚 */
+  const join = () => {
+    const fresh = ringsLit(steps).flatMap((on, i) => (on && !lit[i] ? [i] : []));
+    if (!fresh.length) {
+      if (!toldFloat && ctx.lensOn && ringsFloat(steps)) {
+        toldFloat = true;
+        hud.say('这两段线头碰上了，可还没连到那两颗金星，亮不起来。', 5);
+      }
+      return;
+    }
+    fresh.forEach((i, n) => {
+      lit[i] = true;
+      const at = lit.filter(Boolean).length;
+      sfx.latch();
+      sfx.bell([392, 523.25, 659.25][at - 1], 0.16, 0.05 + n * 0.25, 2.4);
+      void tween(0.9, (k) => {
+        glowRing3(i, k * (1 + 0.8 * Math.sin(k * Math.PI)));
+        setPin(i, k);
+      }, ease.out);
+    });
+    if (lit.every(Boolean)) return void align();
+    if (lit.filter(Boolean).length > 1) return void hud.say('又接上一环，还差最后一环。', 3.5);
+    hud.say('线头接上了：这一环亮成金色，锁住了。盘心的卡榫也退开了一枚。', 5.5);
+  };
+
   const align = async (instant = false) => {
     aligned = true;
+    lit.fill(true);
     rings.forEach((r) => (r.g.rotation.z = 0));
     if (instant) {
       setPins(1);
+      if (!state.has('finale')) rings.forEach((_, i) => glowRing3(i, 1));
       return;
     }
     state.set('rings_top');
     input.locked = true;
+    await wait(1);
     sfx.solve();
-    await wait(0.5);
+    // 整把斗亮一下
+    await tween(1.4, (k) => rings.forEach((_, i) => glowRing3(i, 1 + 0.9 * Math.sin(k * Math.PI))), ease.inOut);
     sfx.latch();
-    await tween(1.2, setPins, ease.inOut);
     input.locked = false;
-    hud.say('星线连成了北斗，斗口直指天心——天心的卡榫松开了。', 6);
+    hud.say('星线接成了一把斗，斗口正指着盘心。三枚卡榫都退开了。', 6);
   };
 
   input.add(seat, {
@@ -531,7 +579,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
     onClick: () => {
       if (!ctx.inv.has('jade')) {
         sfx.deny();
-        hud.say(aligned ? '天心空着一圈环形的凹槽，像在等一件圆而有孔的东西。' : '天心有一圈环形凹槽，被三枚卡榫卡着。');
+        hud.say(aligned ? '盘心空着一圈环形的凹槽，像在等一件圆而有孔的东西。' : `盘心有一圈环形的凹槽，${lit.some(Boolean) ? `还有${['', '一', '两'][3 - lit.filter(Boolean).length]}枚卡榫卡着` : '被三枚卡榫卡着'}。`);
         return;
       }
       if (ctx.inv.held !== 'jade') {
@@ -540,13 +588,12 @@ export function buildTop(ctx: Ctx, room: Room): void {
       }
       if (!aligned) {
         sfx.deny();
-        // 只说该往哪儿看，不说哪一环对了、还差几环（那样答案就试得出来了）
         hud.say(
           !free
-            ? '玉璧放不进去——天心的卡榫还锁着。四象未明，天盘还转不动。'
+            ? '玉璧放不进去：卡榫还锁着。匣子四面还没全开，环也转不动。'
             : ctx.lensOn
-              ? '玉璧放不进去——天心的卡榫还锁着。星象未正：镜下星旁标着小字，凑近细看。'
-              : '玉璧放不进去——天心的卡榫还锁着。星象未正：举起透光镜，看看三环上藏着什么。',
+              ? '玉璧放不进去：卡榫还锁着。一环的星线接上，就退开一枚。'
+              : '玉璧放不进去：卡榫还锁着。举起透光镜，看看三道环上藏着什么。',
           6,
         );
         return;
@@ -556,7 +603,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
     },
   });
 
-  addSubView(ctx, 'rings', 'top', [0, 0, 0], 4.3, { pitch: 1.36, zone: [0, 0, 2.6, 2.6], label: '三环', pitchMin: 0.95, pitchMax: 1.5 });
+  addSubView(ctx, 'rings', 'top', [0, -0.12, 0], 4.45, { pitch: 1.36, zone: [0, 0, 2.6, 2.6], label: '三环', pitchMin: 0.95, pitchMax: 1.5 });
 
   // ================= 终章 =================
   const fx = makeFinaleFx(face, arm, 0.1);
@@ -599,6 +646,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
     jade.visible = true;
     setPins(1);
     if (instant) {
+      still.visible = false;
       jade.rotation.x = Math.PI / 2;
       if (state.has('l2_start')) {
         // 第二关已经开始：小仪被带走了，书斋还是书斋
@@ -627,10 +675,12 @@ export function buildTop(ctx: Ctx, room: Room): void {
     ctx.rig.shake = 0.035;
     void tween(6, (k) => room.setNight(k), ease.inOut);
     await tween(5, (k) => {
+      rings.forEach((_, i) => glowRing3(i, Math.max(0, 1 - k * 2.5)));
       pose(k, 0.4 + 0.6 * k);
       ctx.rig.shake = 0.035 * (1 - k);
     }, ease.inOut);
     ctx.rig.shake = 0;
+    still.visible = false;
     sfx.finale();
     fx.burst();
     void tween(2.5, (k) => (jade.rotation.x = (Math.PI / 2) * k), ease.inOut);
@@ -669,5 +719,12 @@ export function buildTop(ctx: Ctx, room: Room): void {
 
   // ---- 读档 ----
   if (aligned) void align(true);
+  else
+    ringsLit(steps).forEach((on, i) => {
+      if (!on) return;
+      lit[i] = true;
+      glowRing3(i, 1);
+      setPin(i, 1);
+    });
   if (state.has('finale')) void finale(true);
 }

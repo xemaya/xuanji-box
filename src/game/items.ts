@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { dipperSvg } from './puzzles/dipper';
 import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
 import { jadeL2 } from './level2/tex2';
+import { lensBackTex } from './level5/flower5';
 import { ITEMS5 } from './level5/items5';
 import { ITEMS6 } from './level6/items6';
 import { ITEMS7 } from './level7/items7';
@@ -12,7 +14,7 @@ export interface ItemDef {
   name: string;
   desc: string;
   /** 笺：点了直接读，不拿在手上 */
-  note?: { title: string; body: string; sign?: string };
+  note?: { title: string; body: string; sign?: string; pic?: () => string };
   build(m: Mats): THREE.Object3D;
   /** 检视时：scale 在「整件装进画面中间那个圆」之外再放大几倍（细长、上下有坠饰的东西，按外接圆量会显得小）；dim 背景压暗多少（默认 0.8） */
   examine?: { scale?: number; dim?: number };
@@ -242,18 +244,18 @@ export function buildLens(m: Mats): THREE.Object3D {
   );
   face.position.z = 0.034;
   g.add(face);
-  // 镜背：钮 + 连弧纹
+  // 镜背：钮 + 一只绕着钮飞的鸟（第五关：日光一照，透在墙上的就是它）
   const knob = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 14), m.gold);
   knob.position.z = -0.03;
   knob.scale.z = 0.7;
   g.add(knob);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.012, 8, 20, Math.PI), m.gold);
-    arc.position.set(Math.cos(a) * 0.22, Math.sin(a) * 0.22, -0.022);
-    arc.rotation.z = a - Math.PI / 2;
-    g.add(arc);
-  }
+  const back = new THREE.Mesh(
+    new THREE.CircleGeometry(0.385, 48),
+    new THREE.MeshStandardMaterial({ map: lensBackTex(), metalness: 0.75, roughness: 0.42, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+  );
+  back.rotation.y = Math.PI;
+  back.position.z = -0.024;
+  g.add(back);
   return shadowed(g);
 }
 
@@ -629,12 +631,12 @@ export const ITEMS: Record<string, ItemDef> = {
     name: '屉中短笺',
     desc: '与铜镜放在一处的短笺。',
     note: {
-      title: '镜铭',
-      body: `此镜名曰「透光」，汉时旧物。
-迎光视之，背纹尽透于壁。
-持以观匣，隐者自现。
-凡字迹、暗纹、锁中机括，
-皆不能遁。`,
+      title: '透光镜',
+      body: `这面镜子叫「透光」，汉代的旧物。
+迎着光一照，镜背的花纹会落到墙上。
+举着它看这只匣子，
+藏着的字迹、暗纹、锁里的簧片，
+都会现出来。`,
       sign: '镜在人在',
     },
     build: paperSheet,
@@ -645,20 +647,21 @@ export const ITEMS: Record<string, ItemDef> = {
     desc: '朱雀龛中的最后一张笺。',
     note: {
       title: '璇玑',
-      body: `四象既明，三环可转。
-举镜观天，连星成斗。
-外寻摇光，内循斗口，
-两星一线，直指北辰。
-双珏合璧，置于天心，
-则为师平生所见，尽付于汝。`,
+      body: `四面都开了，匣顶三道环便转得动。
+举镜俯看，环上各藏着一段星线。
+照这幅图，把它们接成一把斗。
+盘心盘边两颗星不动，从它们接起。
+再把两半玉合成一块，放进盘心。
+为师平生所见，就都交给你了。`,
       sign: '勿念',
+      pic: dipperSvg,
     },
     build: paperSheet,
   },
   lens: {
     id: 'lens',
     name: '透光镜',
-    desc: '一面掌心大的铜镜。镜面寒光凛凛，对着光看，仿佛能看穿什么。按右下角的镜钮或空格键举起它。',
+    desc: '一面掌心大的铜镜，背上铸着一只飞鸟。镜面寒光凛凛，对着光看，仿佛能看穿什么。按右下角的镜钮或空格键举起它。',
     build: buildLens,
   },
   crank: {

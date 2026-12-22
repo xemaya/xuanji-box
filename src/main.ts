@@ -26,7 +26,7 @@ import { buildLevel7, hints7 } from './game/level7/level7';
 import { buildLevel8, hints8 } from './game/level8/level8';
 import { ITEMS } from './game/items';
 import { LEVELS, levelParam, writeLevelSave } from './game/levelSaves';
-import { GEAR_START, KEY_TARGET, trainSolvable, type PegId } from './game/puzzles/logic';
+import { GEAR_START, KEY_TARGET, RING_START, ringsLit, trainSolvable, type PegId } from './game/puzzles/logic';
 import { buildRoom } from './game/room';
 import { installDev, showFrameRate } from './dev';
 import { Hud, mutedPref, ZOOM_WORD } from './ui/hud';
@@ -85,12 +85,12 @@ function hints(ctx: Ctx): string[] {
   };
   const gears: Part = () => {
     if (s.has('seal_right')) return null;
-    // 提示写的是从开局走的路；轮子已经挪乱了，就先请玩家按「复」钮回到开局
+    // 提示写的是从开局走的路；轮子已经挪乱了，就先请玩家按复位钮回到开局
     const g = s.get<Record<'L' | 'M' | 'S', PegId | null>>('gears', GEAR_START);
     const fresh = g.L === GEAR_START.L && g.M === GEAR_START.M && g.S === null;
     const reset = trainSolvable(g)
-      ? '（轮子挪乱了，随时可以按铜板右下角的「复」钮，让它们回到开局的位置。）'
-      : '眼下三枚轮子互相顶死了。先按铜板右下角的「复」钮：大轮、中轮退回原位，小齿轮落回手里。';
+      ? '（轮子挪乱了，随时可以按铜板右下角带回转箭头的圆钮，让它们回到开局的位置。）'
+      : '眼下三枚轮子互相顶死了。先按铜板右下角带回转箭头的圆钮：大轮、中轮退回原位，小齿轮落回手里。';
     return [
       '右侧（白虎面）是一组轮系：左下是带方孔的主动轮，右边那枚连着白虎门的是从动轮。力要一齿一齿地传过去。',
       fresh ? '眼下大轮（最大那枚）和中轮摆成了一条走不通的岔路。先把中轮拖到左上角的闲桩上，腾出地方。' : `${reset}开局时大轮（最大那枚）和中轮摆成一条走不通的岔路：先把中轮拖到左上角的闲桩上，腾出地方。`,
@@ -105,7 +105,7 @@ function hints(ctx: Ctx): string[] {
     return [left.length === 2 ? '白虎龛里有一把钥匙和半块玉，都取走。' : `白虎龛里还剩${left[0]}，取走它。`];
   };
   const shell: Part = () =>
-    s.has('seal_back') ? null : ['背面（玄武面）的龟甲还没接通。点按龟甲，每点一下转一格。', '让金色的蛇纹从左边的玄武门一路接到右边的蛇睛。接通的甲片会亮起来。', '一种走法：从西片进，经西北、东北，折回中片，再走西南、东南，由东片出。'];
+    s.has('seal_back') ? null : ['背面（玄武面）的龟甲还没接通。点按龟甲，每点一下转一格。', '让金色的蛇纹从左边的玄武门一路接到右边的圆眼。接通的甲片会亮起来。', '一种走法：从西片进，经西北、东北，折回中片，再走西南、东南，由东片出。'];
   const backNiche: Part = () => (!s.has('seal_back') || s.has('got_jadeB') ? null : ['玄武龛里有另外半块玉。']);
   const key: Part = () => {
     if (s.has('seal_front')) return null;
@@ -119,7 +119,7 @@ function hints(ctx: Ctx): string[] {
     ];
   };
 
-  // ---- 四象归位之后：天盘 → 合璧 → 置于天心 ----
+  // ---- 四面都开了以后：天盘 → 合璧 → 放进盘心 ----
   const allSeals = ['seal_left', 'seal_right', 'seal_back', 'seal_front'].every((f) => s.has(f));
   // 朱雀龛的笺是天盘的线索，可它不该挡住后面的提示：没拿就在第一档前面提一句
   const withNote = (h: string[]) => (s.has('got_note3') ? h : [`朱雀龛里还有最后一张笺，先取来读读。${h[0]}`, ...h.slice(1)]);
@@ -128,15 +128,16 @@ function hints(ctx: Ctx): string[] {
     const atTop = here === 'top';
     const h: string[] = [];
     // 人已经在匣顶，就不再说「单击匣顶俯看」；镜已经举着，就不再说「举起透光镜」
-    if (!atTop) h.push('四象归位，匣顶的三环已经松开。单击匣顶俯看。');
-    if (!atTop || !ctx.lensOn) h.push('举起透光镜看匣顶：三环上各藏着一段星线。');
-    h.push('转动三环，把断开的星线拼回一幅完整的北斗。环外和天心的那几段是不动的，从它们接起。');
-    h.push(`中、外两环看镜下发光的星名${ctx.rig.current.id === 'rings' ? '' : '（字小，单击三环可以凑近）'}：字摆正了，那一环就对了。最内一环没有字，看斗口两星的连线：要直指中心的北辰。`);
+    if (!atTop) h.push('匣子四面都开了，匣顶的三道环也松开了。单击匣顶俯看。');
+    if (!atTop || !ctx.lensOn) h.push('举起透光镜看匣顶：三道环上各藏着一段星线。');
+    h.push('朱雀龛那张笺上画着接好的样子。盘心、盘边各有一颗不动的金星，从它们接起；接上的环会变成金色，锁住。');
+    const [a, , c] = ringsLit(s.get<number[]>('ring_steps', RING_START));
+    h.push(!a ? '先转最里一环，每点一下转一格：让那段虚线对着盘心的金星。' : !c ? '再转最外一环，每点一下转一格：让它的线头接上盘边那颗金星。' : '最后转中间一环，每点一下转一格：它的两头都有金线等着，对上就成了。');
     return withNote(h);
   };
   // 合璧排在天盘之后：三环才是眼下的难处，玉璧要到星象对正了才用得上
   const jade: Part = () => (allSeals && has('jadeA') && has('jadeB') ? withNote(['两半玉珏的断口似乎对得上。', '在物品栏里先点其中一半，再点另一半。']) : null);
-  const place: Part = () => (allSeals && !s.has('finale') ? withNote([here === 'top' ? '天心的卡榫松开了。在物品栏选中玉璧，点正中的凹槽。' : '天心的卡榫松开了。在物品栏选中玉璧，点匣顶正中的凹槽。']) : null);
+  const place: Part = () => (allSeals && !s.has('finale') ? withNote([here === 'top' ? '盘心的卡榫都退开了。在物品栏选中玉璧，点正中的凹槽。' : '盘心的卡榫都退开了。在物品栏选中玉璧，点匣顶正中的凹槽。']) : null);
 
   // 眼下这一面上做得了的事（要用的东西已经在手里）先说
   const local: Record<string, Part[]> = {

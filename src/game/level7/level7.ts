@@ -1,4 +1,3 @@
-import { instrument } from '../../ui/instrument';
 import { passage, nextChapter, closing } from '../passage';
 import * as THREE from 'three';
 import { ease, lerp, tween, wait } from '../../engine/tween';
@@ -10,6 +9,7 @@ import { LUSHU } from '../level6/logic';
 import { ANG, buildFigure } from './figure7';
 import {
   ALL_ORGANS,
+  fanOff,
   hintsL7,
   joined,
   L7_FLAG,
@@ -104,19 +104,73 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   // 第七关开关之前整个角落不显示（第六关的机位看不到这里，可是省得多算一份阴影）
   st.root.visible = started();
 
-  // 展脚铜珠、护心镜各一圈光晕（第三档提示一路带着走时闪的就是它）
-  const halo = (r: number, torus = false) =>
-    new THREE.Mesh(
-      torus ? new THREE.TorusGeometry(r, 0.035, 8, 40) : new THREE.SphereGeometry(r, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-  const halos = { L: halo(0.13), R: halo(0.13), 息: halo(0.25, true) };
-  fig.beads.L.add(halos.L);
-  fig.beads.R.add(halos.R);
-  halos.息.position.z = 0.03;
-  fig.mirror.add(halos.息);
-  // 不被手臂挡：第三档指的、点了闪的那颗珠子躲在举起的手臂后面时，光晕照样看得见（G5 冷玩：第三档指着右珠，右珠在扇臂后面）
-  for (const h of Object.values(halos)) ((h.renderOrder = 8), ((h.material as THREE.MeshBasicMaterial).depthTest = false));
+  // 把手亮起来：玉自己透光，外面再罩一团柔光；护心镜外面是一圈
+  const softSpot = (stops: [number, number][]) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const r = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+    for (const [at, a] of stops) r.addColorStop(at, `rgba(255,255,255,${a})`);
+    g.fillStyle = r;
+    g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const soft = softSpot([[0, 0.95], [0.35, 0.42], [1, 0]]);
+  /** 中间一点亮、边上散得快：余光、手光用，免得看成一只圆球 */
+  const spark = softSpot([[0, 1], [0.12, 0.6], [0.3, 0.22], [0.6, 0.06], [1, 0]]);
+  const glowBall = (size: number) => {
+    const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, color: 0x9fe8bf, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
+    h.scale.setScalar(size);
+    h.position.y = fig.pulls.L.ring.y;
+    return h;
+  };
+  const glowRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.29, 0.022, 8, 48),
+    new THREE.MeshBasicMaterial({ color: 0x9fe8bf, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }),
+  );
+  const halos: Record<'L' | 'R' | '息', THREE.Mesh | THREE.Sprite> = { L: glowBall(0.7), R: glowBall(0.7), 息: glowRing };
+  const jades = { L: fig.pulls.L.jade, R: fig.pulls.R.jade, 息: fig.knob };
+  const JADE_BASE = fig.knob.emissiveIntensity;
+  fig.pulls.L.root.add(halos.L);
+  fig.pulls.R.root.add(halos.R);
+  glowRing.position.z = 0.05;
+  fig.mirror.add(glowRing);
+  // 不被手臂挡：第三档指的那只玉环躲在举起的手臂后面时，光晕照样看得见（G5 冷玩：第三档指着右珠，右珠在扇臂后面）
+  for (const h of Object.values(halos)) ((h.renderOrder = 8), (h.visible = false), (h.userData.noShadow = true));
+  const lightUp = (k: keyof typeof halos, v: number) => {
+    halos[k].visible = v > 0.01;
+    (halos[k].material as THREE.Material).opacity = Math.min(1, v);
+    jades[k].emissiveIntensity = JADE_BASE + 1.1 * Math.min(1.2, v);
+  };
+  const glow = (color: number, size: number, on: THREE.Object3D) => {
+    const h = glowBall(size);
+    h.material.color.setHex(color);
+    if (color !== 0x9fe8bf) h.material.map = spark;
+    h.position.set(0, 0, 0);
+    h.renderOrder = 8;
+    h.visible = false;
+    h.userData.noShadow = true;
+    on.add(h);
+    return h;
+  };
+  const setGlow = (h: THREE.Sprite, v: number) => {
+    h.visible = v > 0.01;
+    h.material.opacity = Math.min(1, v);
+  };
+  /** 腰间玉环的光 */
+  const sashGlow = glow(0x9fe8bf, 0.6, fig.sash.root);
+  sashGlow.position.y = fig.sash.ring.y;
+  /** 光带走过以后留在颈、左肩、右肩、右腕上的余光（1 → 0，一秒多），和每一处眼下多大 */
+  const embers = [0, 1, 2, 3].map(() => glow(0xffa640, 0.8, fig.torso));
+  const ember = [0, 0, 0, 0];
+  // 叠在金胸甲上也看得出：比白还亮一截
+  for (const h of embers) h.material.color.setRGB(2.2, 1.1, 0.32);
+  /** 被点偏了、或者要引人看：颤一下、亮一下（1 → 0） */
+  const jolt = { L: 0, R: 0, 腰: 0 };
+  /** 指针停在哪只把手上 */
+  let hoverAt: keyof typeof halos | null = null;
   /** 点了以后那一处闪一下（G5 冷玩：静音下点护心镜第三、四下「没有任何反馈」） */
   const flash = { L: 0, R: 0, 息: 0 };
   /** 示范时那一处的光一直亮着，扳完、吸完才放（G5 第三轮：原来只闪 0.7 秒，冷玩没看到珠亮，只看到头歪，当成自己点的） */
@@ -126,16 +180,16 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
    * 只指地方。不存档：读档回来没用过的照样亮
    */
   const used = { tilt: false, breath: false };
-  /** 合会完了亮一遍能扳的地方（左珠、右珠、护心镜各闪一下，只这一回）；-1 = 没在亮 */
+  /** 合会完了亮一遍能动的地方（左环、右环、护心镜各闪一下，只这一回）；-1 = 没在亮 */
   let introT = -1;
   /** 放错槽口以后，对的那个槽口亮一阵 */
   let cueT = 0;
-  // 铜珠各一份材质（金是共用的）：顶回弹时闪一下
-  for (const b of [fig.beads.L, fig.beads.R]) b.material = (b.material as THREE.MeshStandardMaterial).clone();
   // 捧手：举着的右手上一盏暖光
   const handLight = new THREE.PointLight(0xffb060, 0, 2.2, 2);
   handLight.position.set(0, -0.15, 0.2);
   fig.arms.R.hand.add(handLight);
+  const handGlow = glow(0xffb45a, 1.7, fig.arms.R.hand);
+  handGlow.position.set(0, -0.12, 0.05);
   // 唱、舞的时候脸上泛暖（G5 冷玩第二轮：面板脸在交互机位的距离上偏暗，唱的时候镜头又切走了，没人看见它的脸）。
   // 脸是磨光的铜，补一盏点光只多一块高光、照不亮；改成面板自己微微发暖，自发光走脸自己的贴图，錾纹还在
   const faceMat = fig.M.facePair[0] as THREE.MeshStandardMaterial;
@@ -269,12 +323,27 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   };
   window.addEventListener('resize', () => renStage());
   const aspectNow = () => window.innerWidth / Math.max(1, window.innerHeight);
+  /** 两只玉环外面一圈：点偏了也有回应 */
+  const nearZones = {} as { L: THREE.Mesh; R: THREE.Mesh };
+  for (const k of ['L', 'R'] as const) {
+    const z = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 10), new THREE.MeshBasicMaterial({ visible: false }));
+    z.position.y = fig.pulls[k].ring.y;
+    z.userData.noShadow = true;
+    fig.pulls[k].root.add(z);
+    nearZones[k] = z;
+  }
   /** 交互机位里点的东西：展脚珠（两个点区）、护心镜、捧手。半径是建的时候的 */
   const ZONES: [THREE.Object3D, number][] = [
     [fig.beadZones.L, 0.2],
     [fig.beadZones.R, 0.2],
     [fig.beadRest.L, 0.2],
     [fig.beadRest.R, 0.2],
+    [fig.pulls.L.zone, 0.26],
+    [fig.pulls.R.zone, 0.26],
+    // 环边：竖屏放到至少 44 像素半径
+    [nearZones.L, 0.275],
+    [nearZones.R, 0.275],
+    [fig.sash.zone, 0.2],
     [fig.mirrorZone, 0.3],
     [fig.handZone, 0.34],
   ];
@@ -287,42 +356,24 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     const pxPerUnit = window.innerHeight / 2 / (dist * Math.tan(THREE.MathUtils.degToRad(fov / 2)));
     for (const [z, r] of ZONES) z.scale.setScalar(aspect < 1 ? Math.max(1, 22 / (r * pxPerUnit)) : 1);
   };
-  /** 合会：盘和敞开的胸腹同框（诚实条件 6） */
-  // 偏航原来 ±0.35（冷玩 2026-12-12 D8）：往一边转过 0.2，镜头正落在两道冷平行光（本关身后的 st.rim、第六关钟架后的 sky）打在座面、漆盘上的反光方向里，
-  // 座面和盘沿糊成一片纯白、盘里的脏器看不见（转到 +0.28 已经全白）。收到 ±0.16，转不进那个角度；灯和漆面不动
+  /**
+   * 合会用近景（2026-12-22）：朱漆盘由铜杆托着升到腰前（st.liftTray），盘和敞开的胸腔同框（诚实条件 6），槽口比原来大一倍多。
+   * 原来盘在座上、胸在上头，一个框里要装下两头，槽口只有三十来个像素，只能挨个试（冷玩 2026-12-12 D2）。
+   */
+  // 偏航 ±0.16（冷玩 2026-12-12 D8）：再往一边转，镜头正落在两道冷平行光打在漆盘上的反光方向里，盘沿糊成一片纯白
   const XIONG_YAW = 0.16;
-  // 合会：胸腔和座前漆盘同框，头也在画里（第二轮美术评审：头被裁到眼睛）；再远盘里的脏器就太小、不好拖
-  const xiong7 = rig.add({ id: 'xiong7', parent: 'ren7', target: F.clone().add(yawF(STAND_YAW, 0.9)).setY(2.6), yaw: STAND_YAW + 0.05, pitch: 0.3, dist: 11.3, yawRange: XIONG_YAW, pitchMin: 0.05, pitchMax: 0.6, distMin: 7, distMax: 13, label: '胸腹' });
-  /**
-   * 竖屏的合会机位（G5 第 3 道：竖屏下盘里的脏器、槽口只有 15–28 像素）：推近到 8.5（头顶还在画里），
-   * 盘里的脏器各套一个隐形的抓取面（往盘的纵深和上方放大，左右不超过两件的间距），槽口的点区放大 1.35 倍。横屏不动
-   */
-  const XIONG_DIST = 11.3;
-  const XIONG_Y = 2.6;
-  /**
-   * 拿着一件时推近（冷玩 2026-12-12 D2；浏览器里量过）：盘和胸腹同框时槽板在 1280×800 里只有 100 像素宽、一个槽口三十来个像素，
-   * 「对的槽口亮」看不出来，只能挨个试。拿起一件（这时用不着盘）镜头推到上半身：槽板约 145 像素宽，幞头两只展脚还在画里；
-   * 放进去、放回盘里就退回同框（诚实条件 6 没变：挑哪一件、放回去都在同框里）。[横屏退到多远, 目标点多高]，竖屏另一组
-   */
-  const XIONG_NEAR = { wide: [7.6, 3.3], tall: [7.0, 3.1] };
-  /** 推近了几成（0 同框，1 推到头） */
-  let holdK = 0;
-  /** 合会机位照推近的成数摆（只改机位定义；镜头由每帧那一段跟上） */
-  const xiongCam = () => {
-    const portrait = aspectNow() < 1;
-    const [nd, ny] = portrait ? XIONG_NEAR.tall : XIONG_NEAR.wide;
-    const e = holdK * holdK * (3 - 2 * holdK);
-    xiong7.dist = lerp(portrait ? 8.5 : XIONG_DIST, nd, e);
-    xiong7.target.y = lerp(XIONG_Y, ny, e);
-  };
+  const XIONG = { wide: { y: 3.53, dist: 4.65 }, tall: { y: 3.75, dist: 6.4 } };
+  const xiong7 = rig.add({ id: 'xiong7', parent: 'ren7', target: F.clone().add(yawF(STAND_YAW, 0.7)).setY(XIONG.wide.y), yaw: STAND_YAW + 0.03, pitch: 0.3, dist: XIONG.wide.dist, yawRange: XIONG_YAW, pitchMin: 0.12, pitchMax: 0.5, distMin: 3.5, distMax: 5.5, label: '胸腹' });
+  /** 盘升了几成 */
+  let liftK = 0;
   const xiongFit = () => {
     const portrait = aspectNow() < 1;
-    xiongCam();
-    xiong7.distMax = portrait ? 10.5 : 13;
-    for (const o of ORGANS) {
-      fig.slots[o].zone.scale.setScalar(portrait ? 1.35 : 1);
-      grabs[o].scale.setScalar(portrait ? 1 : 0.001);
-    }
+    const x = portrait ? XIONG.tall : XIONG.wide;
+    xiong7.target.y = x.y;
+    xiong7.dist = x.dist;
+    xiong7.distMin = x.dist * 0.78;
+    xiong7.distMax = x.dist * 1.22;
+    for (const o of ORGANS) fig.slots[o].zone.scale.setScalar(portrait ? 1.15 : 1);
     rig.refit(xiong7);
     // 歌的近景：竖屏画面窄，退远、往它右边那只展脚那头挪一点，两颗珠都进画（375×812 下离边 78 像素以上）
     const gd = portrait ? 8.6 : 4.8;
@@ -330,12 +381,12 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     ge7.target.copy(GE_T).add(V(-Math.cos(ge7.yaw), 0, Math.sin(ge7.yaw)).multiplyScalar(portrait ? 0.35 : 0));
     rig.refit(ge7);
   };
-  /** 盘里每件脏器的隐形抓取面（竖屏用）：躺在盘里时，局部 Y 是盘的纵深、局部 Z 朝上 */
+  /** 盘里每件脏器的隐形抓取面：躺在盘里时，局部 Y 是盘的纵深、局部 Z 朝上。细长的那件（脾）照这个面拿，不必点得准 */
   const grabs = {} as Record<Organ, THREE.Mesh>;
   for (const o of ORGANS) {
     const b = new THREE.Box3().setFromObject(fig.organs[o]);
     const sz = b.getSize(new THREE.Vector3());
-    const m = new THREE.Mesh(new THREE.BoxGeometry(Math.min(sz.x + 0.06, 0.46), 0.5, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+    const m = new THREE.Mesh(new THREE.BoxGeometry(Math.min(Math.max(sz.x + 0.06, 0.36), 0.46), 0.6, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
     m.position.z = o === '心' ? 0 : 0.12;
     if (o === '心') m.rotation.x = Math.PI / 2;
     fig.organs[o].add(m);
@@ -455,8 +506,6 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
    */
   let holdRest = false;
   let holdTk = 0;
-  /** 正拖着一件（拖着走的时候镜头不推近：脚下的画面不该在拖的中途挪动） */
-  let dragging = false;
   const swayQ = new THREE.Quaternion();
   const UP = new THREE.Vector3(0, 1, 0);
   const torsoQ = new THREE.Quaternion();
@@ -471,9 +520,8 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     const from = g.getWorldPosition(new THREE.Vector3());
     const q0 = g.getWorldQuaternion(new THREE.Quaternion());
     st.root.attach(g);
-    // 再往外、往下一点（原来 y 3.3、z 0.95 正贴在腰带前）。正面看过去，停在哪儿都叠在袍身上、单看一帧总像装在身上；
-    // 靠动来分：镜头推近时它和袍身有视差，停稳以后上下浮、左右微微转（每帧那一段）
-    holdAt.copy(fig.torso.localToWorld(V(fig.slots[o].at.x * 0.5, 3.1, 1.6)));
+    // 停在盘和胸口之间、离身子远一点；停稳以后上下浮、左右微微转（每帧那一段），看得出是拿在手里，不是装在腰上
+    holdAt.copy(fig.torso.localToWorld(V(fig.slots[o].at.x * 0.6, 3.42, 1.0)));
     sfx.pickup();
     void tween(0.35, (k) => {
       g.position.lerpVectors(from, holdAt, k);
@@ -496,10 +544,9 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     holdRest = false;
     const tk = ++holdTk;
     if (next === null) {
-      // 放不进：槽口一顶，弹回手上；对的那个槽口亮一阵（G5 冷玩：静音下只看见它「稍微挪了一下」，不知道是放错了）
-      // 冷玩 2026-12-12 D2：一顶一弹不到半秒，没看见就是「没有任何反馈」——说一句错在哪一类（形状），不说该放哪
+      // 放不进：槽口一顶，弹回手上；对的那个槽口亮一阵。说一句错在哪一类（形状），不说该放哪
       sfx.deny();
-      hud.say('槽口的形状不对，放不进。', 2.8);
+      hud.say('形状不对，放不进这个槽口。', 2.8);
       cueT = 1.4;
       const from = g.position.clone();
       const at = fig.torso.localToWorld(fig.slots[slot].at.clone().add(V(0, 0, 0.3)));
@@ -525,14 +572,17 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     sfx.latch();
     organs = next;
     state.set(L7_SAVE.organs, organs);
-    await organBack(o);
+    // 装上的回应自己演，不挡手：马上能拿下一件（原来要等它演完，肝那一下约两秒点什么都没反应）
+    replies.push(organBack(o));
     busy = false;
-    if (organs === ALL_ORGANS) await hehui();
+    if (organs !== ALL_ORGANS) return;
+    busy = true;
+    await Promise.all(replies);
+    await hehui();
   };
+  const replies: Promise<void>[] = [];
   /** 每装回一件，那件本事当场回来（DESIGN「合会」表） */
   const organBack = async (o: Organ) => {
-    // 字幕条在盘的正上方（冷玩 2026-12-12 D9，量过：字幕下半压着盘里的脏器）：留的时间收短（原来 3.5 秒、心 5 秒），
-    // 那一件的回应演完字就快收了，不挡着挑下一件
     hud.say(ORGAN_SAY[o], o === '心' ? 3.6 : 2.6);
     const s = ORGAN_SEG[o];
     if (s >= 0) void segJoin(s);
@@ -544,6 +594,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
         fig.chest.scale.set(1 + 0.03 * b, 1 + 0.02 * b, 1 + 0.1 * b);
       }, ease.linear);
     } else if (o === '肝') {
+      glanceT = 9;
       await tween(0.8, (k) => setEyes(EYE_ON * k), ease.out);
       await glance(-0.4);
     } else if (o === '心') {
@@ -558,7 +609,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       await tween(0.5, (k) => ((cur.fan = lerp(f0, ANG.fan[1], k)), show()), ease.out);
       await tween(0.6, (k) => ((cur.fan = lerp(ANG.fan[1], f0, k)), show()), ease.inOut);
     } else {
-      // 肾回，足能步：座下「咔」一格，身子一挺
+      // 肾：座下「咔」一格，身子一挺
       sfx.clunk();
       await tween(0.4, (k) => (fig.torso.position.y = 0.05 * Math.sin(Math.PI * k)), ease.out);
     }
@@ -573,17 +624,17 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     sfx.slide(0.8, 0.6);
     await tween(0.9, (k) => fig.setDoors(1 - k), ease.inOut);
     sfx.latch();
-    void tween(0.6, (k) => (halos.息.material.opacity = 0.8 * Math.sin(Math.PI * k)), ease.linear);
+    void tween(0.6, (k) => (flash.息 = 0.9 * Math.sin(Math.PI * k)), ease.linear);
     await wait(0.5);
     renStage();
     void rig.go('ren7', 2.4);
     sfx.rumble(2.6);
     await tween(2.8, (k) => (fig.turn.rotation.y = lerp(START_FACE, FACE_WINDOW, k)), ease.inOutSine);
-    hud.say('铜人先演了一息。看帽翅的珠子，再看胸前的护心镜。', 6);
+    hud.say('它自己先做一遍。看它的帽翅，再看胸前的护心镜。', 7);
     await demo();
     input.locked = false;
     busy = false;
-    hud.say('扳帽翅，按护心镜。让影子与漆屏上的银纹合在一处。', 6);
+    hud.say('轮到你了。拉帽翅上的玉环，按胸前的护心镜，让影子和漆屏上的银纹合在一处。', 8);
     // 能扳的地方再亮一遍（G5 冷玩：护心镜、展脚看着像装饰，不知道哪儿能动）。只指地方，不说怎么动
     introT = 0;
   };
@@ -593,34 +644,40 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
    * 存档在合会那一下已经是示范做完的开局，中途读档不重演。示范不白送解里的一步：logic.check「醒来的示范」几项
    */
   const DEMO_GLOW = 1.8;
-  const demo = async () => {
+  const demo = async (lead = 1.2, q = 1) => {
     pose = POSE_ASLEEP;
+    segIdle();
     // 机位、转身都停稳了再开始，前面空一拍：示范的头一下不和玩家刚才的点、拖挨着（G5 第三轮：冷玩把示范当成自己拖出来的）
-    await wait(1.2);
+    await wait(lead);
     for (const m of DEMO) {
       const key = m === '息' ? '息' : m === '抬' ? 'R' : 'L';
       const n = step(pose, m)!;
       const prev = pose;
       // 那一处先亮起来、亮着，再动；动完再亮一会儿才放：亮的地方和动的东西在同一段时间里
       await tween(0.45, (k) => (demoHold[key] = DEMO_GLOW * k), ease.out);
-      await wait(0.35);
+      await wait(0.35 * q);
       pose = n;
-      if (m === '息') {
-        await breathe(prev, n, false);
+      if (key === '息') {
+        await breathe(prev, n, 1.3);
         hum(lit(pose).filter(Boolean).length);
-      } else await tiltTo(n[0]);
-      await wait(0.9);
+      } else {
+        // 玉环自己被拽下去，头跟着歪
+        await tween(0.3, (k) => (fig.pulls[key].tug = 0.13 * k), ease.out);
+        await tiltTo(n[0]);
+      }
+      await wait(0.9 * q);
       flash[key] = DEMO_GLOW;
       demoHold[key] = 0;
-      await wait(0.7);
+      await wait(0.7 * q);
     }
-    await wait(0.6);
+    await wait(0.6 * q);
   };
 
   for (const o of ORGANS) {
     const g = fig.organs[o];
     const inTrayNow = () => !(organs & organBit(o)) && !has(L7_FLAG.hehui);
     input.add(g, {
+      name: '盘里的' + o,
       views: ['xiong7', 'xin7'],
       enabled: () => started() && !busy && (inTrayNow() || (o === '心' && sc().singing && sc().chestOpen)),
       onClick: () => {
@@ -632,7 +689,6 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
         if (!inTrayNow()) return;
         holdRest = false;
         holdTk++;
-        dragging = true;
         if (held !== o) {
           // 拖起来就是拿起来：不走补间，直接跟着指针
           if (held) putBack(held);
@@ -648,7 +704,6 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
         if (d.ray.intersectPlane(plane, p)) g.position.copy(p);
       },
       onDragEnd: (d) => {
-        dragging = false;
         if (d.click || held !== o) return;
         if (d.cancelled) return putBack(o);
         // 落在哪个槽口上
@@ -662,6 +717,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     });
     // 槽口：拿着一件时点槽口也行
     input.add(fig.slots[o].zone, {
+      name: '槽口' + o,
       views: ['xiong7'],
       enabled: () => started() && !busy && held !== null && !(organs & organBit(o)),
       onClick: () => held && void tryPlace(held, o),
@@ -694,7 +750,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
         const rc = new THREE.Raycaster(d.ray.origin, d.ray.direction);
         const hit = rc.intersectObjects(ORGANS.map((s) => fig.slots[s].zone), false)[0];
         const slot = hit ? ORGANS.find((s) => fig.slots[s].zone === hit.object) : undefined;
-        hud.say(slot && organs & organBit(slot) ? '这个槽口已经装上了。' : '得放进胸腹里的槽口。', 2.8);
+        hud.say(slot && organs & organBit(slot) ? '这个槽口已经装上了。' : '要放进胸膛里的槽口。', 2.8);
         cueT = 1.4;
       },
     });
@@ -703,50 +759,20 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  顉其颐：扳头、吸气（排队）
   // =====================================================================
-  const queue: Move[] = [];
+  /** 一项是一次动作：按一下护心镜，或者拉一次玉环（拖着拉能一次过两格） */
+  const queue: Move[][] = [];
   let running = false;
-  const poses: Pose[] = [];
-  const recall = instrument(ctx, 'breath', () => rig.current.id === 'ren7' && leading());
-  const undo = recall.button('退一手', () => {
-    if (running || !poses.length) return;
-    const prev = poses.pop()!;
-    pose = prev;
-    state.set(L7_SAVE.pose, [...prev]);
-    cur = angOf(prev);
-    show();
-    segIdle();
-    sfx.tick();
-    if (guide) point();
-  });
-  recall.button('重看示范', async () => {
-    if (running || busy) return;
-    const keep = pose;
-    busy = input.locked = true;
-    cur = angOf(POSE_ASLEEP);
-    show();
-    hud.say('看这一次，头的姿态怎样传到手臂。', 5);
-    await demo();
-    pose = keep;
-    cur = angOf(keep);
-    show();
-    segIdle();
-    busy = input.locked = false;
-    hud.say('回到刚才的姿态。', 2);
-  });
-  recall.watch(() => {
-    undo.disabled = running || !poses.length;
-    recall.show(`银纹 ${lit(pose).filter(Boolean).length} / 4` + (queue.length ? `　待动 ${queue.length}` : ''));
-  });
-  const push = (m: Move) => {
-    if (queue.length >= 4) return hud.say('机括还没跟上，稍候一息。', 2);
-    queue.push(m);
+  /** 每次动作之前的姿态，腰间的玉环一次退一个。不存档 */
+  const past: Pose[] = [];
+  const push = (...ms: Move[]) => {
+    if (queue.length >= 4) return hud.say('它还没动完，稍等。', 2);
+    queue.push(ms);
     if (!running) void pump();
   };
   const pump = async () => {
     running = true;
     while (queue.length) {
-      const m = queue.shift()!;
-      await doMove(m);
+      await doMove(queue.shift()!);
       if (has(L7_FLAG.liu)) {
         queue.length = 0;
         break;
@@ -754,23 +780,93 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     }
     running = false;
     if (guide && leading()) point();
+    // 头一次有东西可退：腰间的玉环颤一下，说一句它管什么
+    if (!sashTold && !fanTold && past.length && leading()) {
+      sashTold = true;
+      jolt.腰 = 1;
+      if (!guide) hud.say('点腰间的玉环，能退回上一步。', 4.5);
+    }
   };
-  const doMove = async (m: Move) => {
-    const n = step(pose, m);
-    if (!n) return bounce(m === '抬' ? 1 : -1);
+  let sashTold = false;
+  /** 这一手说了扇子的事：腰环那句让到下一手，不盖掉它 */
+  let fanTold = false;
+  const doMove = async (ms: Move[]) => {
+    let n = pose;
+    for (const m of ms) n = step(n, m) ?? n;
+    if (n === pose) return bounce(ms[0] === '抬' ? 1 : -1);
     const prev = pose;
     const litBefore = lit(prev).filter(Boolean).length;
-    poses.push(prev);
-    if (poses.length > 32) poses.shift();
+    past.push(prev);
+    if (past.length > 32) past.shift();
     pose = n;
     state.set(L7_SAVE.pose, [...pose]);
-    if (m === '息') await breathe(prev, n);
+    const breath = ms[0] === '息';
+    // 后面还排着别的，就走快些
+    if (breath) await breathe(prev, n, queue.length ? 0.65 : 1);
     else await tiltTo(n[0]);
     const litNow = lit(pose).filter(Boolean).length;
     if (sung(pose)) {
       state.set(L7_FLAG.liu);
+      past.length = 0;
       await song();
-    } else if (litNow !== litBefore || m === '息') hum(litNow);
+    } else if (litNow !== litBefore || breath) hum(litNow);
+    // 举扇的手已经对上、只差扇面：说一声差在哪一头（影子和银纹叠在一起，大一圈小一圈不好认）
+    fanTold = breath && !queue.length && n[2] === POSE_TARGET[2] && !!fanOff(n) && !(prev[2] === n[2] && prev[3] === n[3]);
+    if (fanTold) hud.say(`手举对了，${fanOff(n)}。`, 4);
+  };
+  /** 拉腰间的玉环：退回上一手。退一口气的时候光带倒着走，每一节把样子还给上面那一节 */
+  const undo = async () => {
+    if (!leading()) return;
+    fig.sash.tug = 0.12;
+    sfx.tick();
+    if (running) return;
+    const prev = past.pop();
+    if (!prev) return void hud.say('点这只玉环，能退回上一步。现在还没有可退的。', 3.5);
+    sashTold = true;
+    const now = pose;
+    running = true;
+    pose = prev;
+    state.set(L7_SAVE.pose, [...prev]);
+    if (now[0] !== prev[0]) await tiltTo(prev[0]);
+    else {
+      const a0 = { ...cur, levers: [...cur.levers] };
+      void wave(prev, now[4], 0.5, true);
+      sfx.slide(0.4, 0.3);
+      await tween(0.5, (k) => {
+        fig.segs.forEach((s, i) => i < now[4] && s.set(s.len * (1 - k) + 0.05, 0.16, 1.1, 2.2));
+        cur = blend(a0, angOf(prev), k);
+        show();
+      }, ease.inOut);
+      segIdle();
+    }
+    running = false;
+    if (queue.length) void pump();
+    else if (guide && leading()) point();
+  };
+  const blend = (a: Ang, b: Ang, k: number): Ang => ({
+    head: lerp(a.head, b.head, k),
+    LA: lerp(a.LA, b.LA, k),
+    RA: lerp(a.RA, b.RA, k),
+    fan: lerp(a.fan, b.fan, k),
+    levers: a.levers.map((v, i) => lerp(v, b.levers[i], k)),
+  });
+  /** 点它的脸：它自己再做一遍，做完回到原来的姿态（原来是屏幕底部的「重看示范」） */
+  const again = async () => {
+    if (running || busy || queue.length) return;
+    const keep = pose;
+    busy = input.locked = true;
+    hud.say('它再做一遍给你看。', 3);
+    const to = async (p: Pose) => {
+      const a0 = { ...cur, levers: [...cur.levers] };
+      await tween(0.5, (k) => ((cur = blend(a0, angOf(p), k)), show()), ease.inOut);
+    };
+    await to(POSE_ASLEEP);
+    await demo(0.2, 0.5);
+    await to(keep);
+    pose = keep;
+    segIdle();
+    busy = input.locked = false;
+    hud.say('回到刚才的样子，接着来。', 2.5);
   };
   /** 头慢慢歪过去；颈上的小展脚跟着头 */
   const tiltTo = async (h: number) => {
@@ -783,40 +879,77 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       show();
     }, ease.outBack);
   };
-  /** 歪到头了再点：展脚一顶、回弹（它不肯） */
+  /** 歪到头了再拉：一顶、回弹（它不肯） */
   const bounce = async (dir: number) => {
     sfx.deny();
     const h0 = cur.head;
-    const bead = (dir > 0 ? fig.beads.R : fig.beads.L).material as THREE.MeshStandardMaterial;
-    bead.emissive.setHex(0xff7030);
+    const h1 = ANG.head[pose[0]];
     await tween(0.32, (k) => {
-      cur.head = h0 + dir * 0.07 * Math.sin(Math.PI * k);
-      bead.emissiveIntensity = 0.8 * Math.sin(Math.PI * k);
+      cur.head = lerp(h0, h1, k) + dir * 0.07 * Math.sin(Math.PI * k);
       show();
     }, ease.linear);
   };
-  /** 一息：吸（胸扇一鼓）、呼（光从颈、左肩、右肩同时往下流一节，走到的拨舌一齐「咔」，臂、扇弹到新角度）。整口 0.8 秒以内 */
-  const breathe = async (prev: Pose, next: Pose, say = true) => {
-    // 舞里的四口气是它自己在吸，不出「一息」（G5 第 1 道：舞的四拍每拍一句「一息」，像是玩家吸的）
-    if (say) hud.say('一息', 1.1);
-    sfx.slide(0.22, 0.35);
-    await tween(0.2, (k) => fig.chest.scale.set(1 + 0.03 * k, 1 + 0.02 * k, 1 + 0.09 * k), ease.inOutSine);
+  /**
+   * 光带：一口气里往下传的「样子」。from 是吸气前的姿态，气走到 n 节就有 n 道，同时出发、同时到。
+   * 每道是一根发光的短棍，斜度就是上面那一节的样子：第一道从左帽翅上脱下来，缩到左肩小展脚那么大；
+   * 第二道横过胸前时绕着竖轴转半圈，外头高的到了右边还是外头高。back：退一手，倒着走
+   */
+  let waveId = 0;
+  const wave = async (from: Pose, n: number, dur: number, back = false) => {
+    const runs = fig.ghosts.slice(0, n).map((g, i) => ({ g, i, v: from[i], path: new THREE.CatmullRomCurve3(fig.ghostPath(i), false, 'centripetal') }));
+    const id = ++waveId;
+    for (const { g } of runs) (g.root.visible = true), g.root.scale.setScalar(1);
+    // 出发的那几处先亮起来，光带走开以后慢慢暗
+    for (const { i } of runs) ember[back ? i + 1 : i] = 1;
+    await tween(dur, (t) => {
+      if (id !== waveId) return;
+      const k = ease.inOutSine(t);
+      const u = back ? 1 - k : k;
+      for (const { g, i, v, path } of runs) {
+        path.getPoint(u, g.root.position);
+        g.arm.rotation.z = i ? ANG.lever[v] : lerp(ANG.head[v], ANG.lever[v], u);
+        g.side.rotation.y = i === 0 ? 0 : i === 1 ? -Math.PI * THREE.MathUtils.smoothstep(u, 0.25, 0.75) : -Math.PI;
+        g.arm.scale.x = i ? 1 : lerp(2.1, 1, u);
+        g.mat.opacity = 0.85 * Math.min(1, 6 * t);
+      }
+    }, ease.linear);
+    if (id !== waveId) return;
+    // 落下：停在接到的那一节上，带着它的斜度慢慢淡掉，关节处留一团余光；走得最远的那一处最亮（看得出这口气停在哪儿）
+    for (const { i } of runs) ember[back ? i : i + 1] = !back && i === n - 1 ? 1.5 : 1;
+    await tween(1.0, (k) => {
+      if (id !== waveId) return;
+      for (const { g } of runs) g.mat.opacity = 0.6 * (1 - k);
+    }, ease.out);
+    if (id === waveId) for (const r of runs) r.g.root.visible = false;
+  };
+  /**
+   * 一口气，两拍。吸：护心镜陷下去、胸扇一鼓；呼：光带从帽翅、左肩、右肩同时往下滑一节，落下的一刻那几节一齐动。
+   * 整口 1.1 秒（原来 0.8 秒，看不清传的是什么），q 是快慢：后面排着别的时候快些，示范慢些
+   */
+  const breathe = async (prev: Pose, next: Pose, q = 1) => {
+    sfx.slide(0.24 * q, 0.35);
+    await tween(0.22 * q, (k) => {
+      fig.press(k);
+      fig.chest.scale.set(1 + 0.03 * k, 1 + 0.02 * k, 1 + 0.09 * k);
+    }, ease.inOutSine);
     const n = next[4];
-    await tween(0.3, (k) => {
+    void wave(prev, n, 0.55 * q);
+    await tween(0.55 * q, (t) => {
+      const k = Math.min(1, t * 1.6);
+      fig.press(1 - k);
       fig.chest.scale.set(1 + 0.03 * (1 - k), 1 + 0.02 * (1 - k), 1 + 0.09 * (1 - k));
+      const f = ease.inOutSine(t);
       fig.segs.forEach((s, i) => {
-        if (i < n) s.set(s.len * k * 1.08, 0.16, 1.1, 2.2);
+        if (i < n) s.set(s.len * f * 1.08, 0.16, 1.1, 2.2);
       });
     }, ease.linear);
-    fig.chest.scale.set(1, 1, 1);
     sfx.click(0.9);
     const a0 = { ...cur, levers: [...cur.levers] };
     const a1 = angOf(next);
-    // 冷玩 2026-12-12 D4：接到的样子和原来一样的那一节（比如三处都是「平」）原来纹丝不动，整口气只剩「一息」两个字，像没反应。
-    // 气走到、样子没变的那几节：拨舌照样「咔」地一弹、臂（扇）跟着一颤，再回原位——看得出气到了哪几节、只是没变样。
-    // 没走到的不动；到位的时间不变（整口还在 0.8 秒以内，诚实条件 1）
+    // 接到的样子和原来一样的那一节：小展脚照样一弹、臂（扇）跟着一颤，再回原位——看得出气到了哪几节、只是没变样。
+    // 没走到的不动
     const same = [false, next[1] === prev[1], next[2] === prev[2], next[3] === prev[3]];
-    await tween(0.26, (t) => {
+    await tween(0.32, (t) => {
       const k = ease.outBack(t);
       const b = Math.sin(Math.PI * t);
       // 气走到的那几节同时到位
@@ -830,9 +963,10 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
 
   const clickFoot = (m: Move, side: 'L' | 'R') => {
     if (has(L7_FLAG.liu)) return;
-    if (!has(L7_FLAG.hehui)) return void hud.say('它胸腹里还是空的。', 2.5);
+    if (!has(L7_FLAG.hehui)) return void hud.say('它的胸膛还空着。', 2.5);
     if (!leading()) return;
     flash[side] = 0.75;
+    fig.pulls[side].tug = 0.13;
     used.tilt = true;
     push(m);
   };
@@ -842,69 +976,119 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
    */
   const SLOP = 24;
   const sloppyTap = (d: DragCtx) => !d.cancelled && d.click === false && Math.hypot(d.totalDx, d.totalDy) < SLOP;
-  // 点它右边那只展脚（画面左边）是抬，左边那只是压（logic 的「抬」「压」指幞头左脚的高低）。
-  // 按住往下扳＝点这只；往上扳＝点另一只（往上抬这头，头就往那头歪）（G5 冷玩：拖展脚原来没反应、转了镜头）。
-  // 每只四个点区：珠、杆各一个跟着瞥转的、一个停在摆正位置的（G4 第 5 条；杆是 G5 加的）
+  // 拉它右边那只（画面左边）是抬，左边那只是压（logic 的「抬」「压」指幞头左脚的高低）。
+  // 点一下是拉一格；按住拖，头跟着手走，松手停在最近的一格，一次能过两格（原来拖多远都只走一格、松手才动，冷玩 D12）。
+  // 每只五个点区：玉环、脚尖、杆，后两样各一个跟着瞥转的、一个停在摆正位置的
+  /** 正拖着的那只：从哪一格拖起 */
+  let hold: { side: 'L' | 'R'; from: number } | null = null;
+  /** 往下拖多少像素算一格：帽翅尖实际要走的那段，照眼下的镜头折算 */
+  const notchPx = () => {
+    const cam = stage.camera;
+    const perUnit = window.innerHeight / 2 / (rig.current.dist * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)));
+    return Math.max(36, 0.46 * perUnit);
+  };
   for (const side of ['L', 'R'] as const) {
     const m: Move = side === 'R' ? '抬' : '压';
     const other: Move = side === 'R' ? '压' : '抬';
-    for (const z of [fig.beadZones[side], fig.beadRest[side], fig.wingZones[side], fig.wingRest[side]])
+    const sgn = side === 'R' ? 1 : -1;
+    for (const z of [fig.pulls[side].zone, fig.beadZones[side], fig.beadRest[side], fig.wingZones[side], fig.wingRest[side]])
       input.add(z, {
+        name: side === 'R' ? '右帽翅' : '左帽翅',
         views: ['ren7'],
         enabled: () => started() && !busy,
+        onHover: (on) => (hoverAt = on ? side : hoverAt === side ? null : hoverAt),
         onClick: () => clickFoot(m, side),
+        onDrag: (d) => {
+          if (!hold) {
+            if (!leading() || running || queue.length) return;
+            hold = { side, from: pose[0] };
+          }
+          const h = THREE.MathUtils.clamp(hold.from + (sgn * d.totalDy) / notchPx(), -0.2, 2.2);
+          cur.head = (h - 1) * ANG.head[2];
+          cur.levers[0] = (h - 1) * ANG.lever[2];
+          show();
+        },
         onDragEnd: (d) => {
-          if (d.cancelled || d.click !== false) return;
-          if (sloppyTap(d)) return clickFoot(m, side);
-          if (Math.abs(d.totalDy) >= 12 && Math.abs(d.totalDy) >= Math.abs(d.totalDx) * 0.5) clickFoot(d.totalDy > 0 ? m : other, side);
+          const h = hold;
+          hold = null;
+          if (d.click) return;
+          const go = d.totalDy / notchPx();
+          const n = d.cancelled ? 0 : Math.min(2, Math.max(Math.abs(go) > 0.35 ? 1 : 0, Math.round(Math.abs(go))));
+          if (n) {
+            used.tilt = true;
+            flash[side] = 0.75;
+            const mv = go > 0 ? m : other;
+            push(...Array<Move>(h ? n : 1).fill(mv));
+          } else if (sloppyTap(d)) clickFoot(m, side);
+          else if (h) void tiltTo(h.from);
         },
       });
   }
+  input.add(fig.sash.zone, {
+    name: '腰间玉环',
+    views: ['ren7'],
+    enabled: () => leading(),
+    onClick: () => void undo(),
+    onDragEnd: (d) => void (!d.cancelled && d.click === false && (sloppyTap(d) || d.totalDy > 10) && undo()),
+  });
   const pressMirror = () => {
-    if (!has(L7_FLAG.hehui)) return void hud.say('它胸腹里还是空的。', 2.5);
+    if (!has(L7_FLAG.hehui)) return void hud.say('它的胸膛还空着。', 2.5);
     if (!leading()) return;
     flash.息 = 0.75;
     used.breath = true;
     push('息');
   };
   input.add(fig.mirrorZone, {
+    name: '护心镜',
     views: ['ren7'],
     enabled: () => started() && !busy && !has(L7_FLAG.liu),
+    onHover: (on) => (hoverAt = on ? '息' : hoverAt === '息' ? null : hoverAt),
     onClick: pressMirror,
     onDragEnd: (d) => void (sloppyTap(d) && pressMirror()),
   });
-  // 点头、点下巴（G5 冷玩第二轮：「顉其頤」把人引到下巴上，点了三下没反应）：把合会以后那一遍依次亮重放一遍
-  // （左珠、右珠、护心镜），只指地方。兜底点区，不挡展脚
-  // 冷玩 2026-12-12 D1、D5（29 个动作没进展，靠第一档提示才知道能动的是展脚和护心镜）：
-  // - 点头、下巴原来只把三处亮一遍、不出字，没看见就是「没反应」——加一句「扳不动」；
-  // - 点臂、扇原来只出「手要等气来」2.4 秒——前面加上「扳不动」，说完也把能扳的三处亮一遍；
-  // - 两只手原来没有点区（只有上臂、前臂、扇有），点手什么都没有——补上；
-  // - 在这些地方按住拖，原来这一下被点区吃掉、镜头也不转，像是「拖得动只是没拖对」——照旧转镜头，松手时说同一句。
-  // 只说这一处扳不动、指地方，不说该去扳哪儿（诚实条件 3、9）
-  const cant = (what: '头' | '手') => {
-    hud.say(
-      what === '头'
-        ? '它的头扳不动。「顉其頤」说的是它唱的时候抬下巴，不是扳手。'
-        : '它的手扳不动：手要等气来。',
-      4.2,
-    );
+  // 点它的脸：它再做一遍（冷玩 2026-12-12：29 个动作没进展的人点过下巴、手、臂、肩，都没人告诉他哪儿能动）。
+  // 点手、臂、扇：直说能动的是哪两样，再把那三处依次亮一遍；按住拖照旧转镜头，松手说同一句。兜底点区，不挡帽翅和护心镜
+  type Dud = '脸' | '手' | '扇' | '杆';
+  const cant = (what: Dud) => {
+    if (what === '脸') return void again();
+    if (what === '杆') return void hud.say('这根小杆是身子里头带着走的，拨不动。', 3.5);
+    if (what === '扇') return void hud.say(fanOff(pose) ? `和银纹比，${fanOff(pose)}。手扳不动它。` : '扇子张得正好。', 4);
+    hud.say('手扳不动。能动的只有帽翅和胸前的护心镜。', 4.2);
     if (introT < 0) introT = 0.3;
   };
-  const cantZone = (z: THREE.Object3D, what: '头' | '手') =>
+  const cantZone = (z: THREE.Object3D, what: Dud) =>
     input.add(z, {
+      name: { 脸: '脸', 手: '手臂', 扇: '扇子', 杆: '小杆' }[what],
       views: ['ren7'],
       fallback: true,
       enabled: () => leading(),
       onClick: () => cant(what),
       onDrag: (d) => rig.orbit(d.dx, d.dy),
-      onDragEnd: (d) => void (d.click === false && cant(what)),
+      onDragEnd: (d) => void (what !== '脸' && !d.cancelled && d.click === false && cant(what)),
     });
   const headZone = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
   headZone.position.set(0, 0.3, 0.05);
   fig.look.add(headZone);
-  cantZone(headZone, '头');
+  cantZone(headZone, '脸');
   // 两臂、扇：够不着（诚实条件 3）；兜底点区，不挡展脚和护心镜
-  for (const z of fig.limbZones) cantZone(z, '手');
+  for (const z of fig.limbZones) cantZone(z, z === fig.fanZone ? '扇' : '手');
+  for (const lv of fig.levers) cantZone(lv.zone, '杆');
+  // 点在玉环边上、没点中：环颤一下、亮一下，告诉人是它。也是兜底的点区，环本身、护心镜照样先接；正点着脸、小杆的不抢
+  const ringAt = new THREE.Vector3();
+  for (const side of ['L', 'R'] as const) {
+    input.add(nearZones[side], {
+      name: '环边',
+      views: ['ren7'],
+      fallback: true,
+      enabled: () => leading(),
+      visibleAt: (ray) => ray.distanceToPoint(headZone.getWorldPosition(ringAt)) > 0.3 && fig.levers.every((lv) => ray.distanceToPoint(lv.zone.localToWorld(ringAt.set(0.18, 0, 0))) > 0.14),
+      onClick: () => {
+        jolt[side] = 1;
+        sfx.tick();
+      },
+      onDrag: (d) => rig.orbit(d.dx, d.dy),
+    });
+  }
   // 两只手（右手另有捧手的点区，那是唱了以后的事；这里的只在流注时有、又是兜底，不和它抢）
   for (const a of [fig.arms.L, fig.arms.R]) {
     const z = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
@@ -913,7 +1097,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     cantZone(z, '手');
   }
 
-  /** 第三档：要点的那颗铜珠、或者护心镜闪着 */
+  /** 第三档：要拉的那只玉环、或者护心镜闪着 */
   let pointAt: keyof typeof halos | null = null;
   let pointT = 0;
   const point = () => {
@@ -977,7 +1161,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     await rig.go('ren7', 2.0);
     input.locked = false;
     busy = false;
-    hud.say('它在唱。举着的右手亮了。', 5);
+    hud.say('它在唱。举着扇子的那只手亮了。', 6);
   };
 
   // =====================================================================
@@ -998,7 +1182,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     onDragEnd: () => {
       if (!busy) ((cur.RA = ANG.arm[2]), show());
     },
-    onClick: () => hud.say('按住它举着的手，往上托。', 3),
+    onClick: () => hud.say('按住这只手，往上托。', 3),
   });
   const dance = async () => {
     if (busy) return;
@@ -1017,7 +1201,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       const [lu, side] = SONG[b + 1];
       ctx.l6?.strike(lu, side);
       voice(FACE_SING);
-      await breathe(p, n, false);
+      await breathe(p, n, 0.8);
       p = n;
       if (b === 3) {
         sfx.slide(1.2, 0.8);
@@ -1077,31 +1261,30 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     fig.organs['心'].visible = false;
     fig.heartLight.intensity = 0;
     inv.add(L7_ITEM.xin);
-    hud.say('废其心，则口不能言。', 5);
-    void tween(2.0, (k) => (faceLight.intensity = FACE_SING * (1 - k)), ease.inOut);
-    await wait(0.8);
+    hud.say('木心一离开胸口，歌声就断了。', 3.4);
+    void tween(0.9, (k) => (faceLight.intensity = FACE_SING * (1 - k)), ease.inOut);
+    await wait(0.3);
     await settle();
-    for (const e of fig.eyes) {
-      const m = e.material as THREE.MeshStandardMaterial;
-      await tween(0.7, (k) => (m.emissiveIntensity = EYE_ON * (1 - k)), ease.inOut);
-    }
-    await settle();
-    // 金线上的光从扇尖往回退到颈
-    for (let i = SEGS - 1; i >= 0; i--) {
-      const s = fig.segs[i];
-      await tween(0.6, (k) => s.set(s.len * (1 - k) + 0.1, 0.16 * (1 - k), 1.1, 0), ease.inOut);
-      s.set(0, 0, 0, 0);
-    }
-    await settle();
-    void rig.go('ren7', 1.6);
-    sfx.slide(1, 0.6);
-    await tween(1.0, (k) => fig.setDoors(1 - k), ease.inOut);
+    // 从取心到字卡 4 秒以内（2026-12-22 冷玩：原来眼、金线、胸扇、转身、日落一样样排着演，要 13 秒多，等的人以为没有下文，去点「退后」）：
+    // 两只玉眼一起暗，金线上的光从扇尖一口气退回颈，胸扇同时合上
+    sfx.slide(0.8, 0.6);
+    await tween(0.8, (k) => {
+      for (const e of fig.eyes) (e.material as THREE.MeshStandardMaterial).emissiveIntensity = EYE_ON * (1 - k);
+      fig.segs.forEach((g, n) => {
+        const u = THREE.MathUtils.clamp(k * SEGS - (SEGS - 1 - n), 0, 1);
+        if (u < 1) g.set(g.len * (1 - u) + 0.1, 0.16 * (1 - u), 1.1, 0);
+        else g.set(0, 0, 0, 0);
+      });
+      fig.setDoors(1 - k);
+    }, ease.inOutSine);
     sfx.latch();
     await settle();
-    // 慢慢转正对着西窗，伸出右手，停在那里（指南车上引臂的木人）
-    sfx.rumble(3);
+    // 慢慢转正对着西窗，伸出右手，停在那里（指南车上引臂的木人）；镜头绕到它侧面，窗外同时日落
+    sfx.rumble(2.4);
+    void rig.go('mo7', 2.5);
     const a0 = { ...cur, levers: [...cur.levers] };
-    await tween(3, (k) => {
+    const sun = ctx.l6?.sun();
+    await tween(2.5, (k) => {
       cur.head = lerp(a0.head, 0, k);
       cur.LA = lerp(a0.LA, ANG.arm[0], k);
       cur.RA = lerp(a0.RA, 0.25, k);
@@ -1109,12 +1292,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       cur.levers = a0.levers.map((v) => lerp(v, 0, k));
       show();
       fig.arms.R.swing.rotation.x = -1.4 * k;
-    }, ease.inOutSine);
-    await settle();
-    // 窗外日落；镜头绕到它侧面，看它伸着手
-    void rig.go('mo7', 4);
-    const sun = ctx.l6?.sun();
-    if (sun) await tween(5, (k) => {
+      if (!sun) return;
       applySun(sun, k);
       room.hour('日落', k);
     }, ease.inOutSine);
@@ -1168,14 +1346,22 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     st.root.visible = true;
   };
   const restore = () => {
+    // 第五件刚放进去、回应还没演完就关掉的存档：五件都在胸里，却还没立「合会」，再没有东西可放了。补上
+    if (started() && get<number>(L7_SAVE.organs, 0) === ALL_ORGANS && !has(L7_FLAG.hehui)) {
+      state.set(L7_FLAG.hehui);
+      state.set(L7_SAVE.pose, [...POSE_START]);
+    }
     const s = sc();
     renStage();
     organs = s.organs;
     pose = s.pose;
     held = null;
-    holdRest = dragging = false;
-    holdK = 0;
-    xiongCam();
+    holdRest = false;
+    past.length = queue.length = 0;
+    sashTold = false;
+    hold = null;
+    liftK = 0;
+    st.liftTray(0);
     for (const o of ORGANS) (organs & organBit(o) ? inSlot : inTray)(o);
     fig.organs['心'].visible = s.heartIn;
     fig.turn.rotation.y = s.facingWindow ? FACE_WINDOW : START_FACE;
@@ -1215,6 +1401,11 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       st.fill.intensity = 0;
       handLight.intensity = 0;
       st.fill.visible = handLight.visible = false;
+      // 第八关里玉环不管事了：收起来，免得还有人去拉
+      for (const p of [fig.pulls.L, fig.pulls.R, fig.sash]) {
+        p.root.visible = false;
+        if (p.hook) p.hook.visible = false;
+      }
     },
     // 第八关的把手（只在 l8_start 以后由第八关用；第七关自己不用）：铜人和它站的那一角交给第八关摆
     figure: () => ({ fig, root: st.root, fill: st.fill, rim: st.rim }),
@@ -1223,6 +1414,10 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  每帧：银片明灭、眼瞥、第三档闪、等捧的手、透光镜
   // =====================================================================
+  /** 从上一次碰它起歇了多久 */
+  let idleT = 0;
+  /** 玉环晃着的快慢，和上一帧挂点的角度 */
+  const swing = new Map([fig.pulls.L, fig.pulls.R, fig.sash].map((p) => [p, { v: 0, h: 0 }]));
   let glanceT = 6;
   let humT = 0;
   let lensSaid = false;
@@ -1244,8 +1439,24 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     await tween(0.5, (k) => (fig.look.rotation.y = lerp(a, 0, k)), ease.inOut);
   };
   const L7_VIEWS = ['hall7', 'ren7', 'xiong7', 'xin7'];
+  /**
+   * 竖屏的交互机位退到南墙那排书柜里去了（柜面 z ≈ 40.7，镜头 z 41.3 起）：柜子的隔板贴着镜头，整屏发黑。
+   * 退近就装不下左臂和扇影，所以镜头不动，把近裁面推到柜子前面——镜头到柜面这一段除了柜子什么都没有
+   */
+  const SOUTH = 40.2;
+  const NEAR = stage.camera.near;
+  const look = new THREE.Vector3();
+  const nearFit = () => {
+    const cam = stage.camera;
+    const over = cam.position.z - SOUTH;
+    const near = over > 0 && cam.getWorldDirection(look).z < -0.6 ? Math.max(NEAR, over / -look.z) : NEAR;
+    if (Math.abs(cam.near - near) < 1e-4) return;
+    cam.near = near;
+    cam.updateProjectionMatrix();
+  };
   stage.onUpdate((dt, t) => {
     if (!started() || !st.root.visible) return;
+    nearFit();
     if (reshow) {
       reshow = false;
       if (!has('l8_start')) show();
@@ -1257,25 +1468,25 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       silverK[i] += (g[i] - silverK[i]) * Math.min(1, dt * 5);
       silverLit(i, silverK[i], edge);
     }
-    // 拿起一件，对的那个槽口微亮（诚实条件 6）
-    // G5：亮一些（冷玩截图里没看出来槽口在亮）；放错以后对的那个槽口再亮一阵
+    // 拿起一件，空着的槽口一起微亮：能往哪些地方放。哪件进哪个槽看形状；放错以后对的那个再亮一阵（诚实条件 6）
     cueT = Math.max(0, cueT - dt);
-    for (const o of ORGANS) fig.slots[o].glow.emissiveIntensity = held === o ? 0.8 + 0.4 * Math.sin(t * 4) + 1.2 * Math.min(1, cueT) : 0;
+    for (const o of ORGANS)
+      fig.slots[o].glow.emissiveIntensity = held && !(organs & organBit(o)) ? 0.16 + 0.06 * Math.sin(t * 3) + (held === o ? 1.4 * Math.min(1, cueT) : 0) : 0;
     // 拿在手上的那一件轻轻浮着、左右微微转（见 holdRest）
     if (held && holdRest) {
       const g = fig.organs[held];
       g.position.y = holdAt.y + 0.045 * Math.sin(t * 3);
       g.quaternion.copy(torsoQ).multiply(swayQ.setFromAxisAngle(UP, 0.2 * Math.sin(t * 1.7)));
     }
-    // 拿着一件（点起来的；拖着走的时候不动镜头）：合会机位推近到胸腹，放进去、放回盘里再退回来（见 XIONG_NEAR）
-    const wantK = held && !dragging && rig.current === xiong7 ? 1 : 0;
-    if (holdK !== wantK) {
-      holdK = wantK > holdK ? Math.min(1, holdK + dt / 0.7) : Math.max(0, holdK - dt / 0.9);
-      xiongCam();
+    // 近景里朱漆盘升到腰前；退出去、五件齐了就落回座上
+    const up = !has(L7_FLAG.hehui) && rig.current === xiong7 ? 1 : 0;
+    if (liftK !== up) {
+      if (liftK === 1 - up) sfx.slide(0.8, 0.35);
+      liftK = up ? Math.min(1, liftK + dt / 1.0) : Math.max(0, liftK - dt / 0.9);
+      st.liftTray(ease.inOut(liftK));
+      if (liftK === up) sfx.latch();
     }
-    // 机位定义变了、镜头还没跟上（换机位的过渡里 refit 不动镜头）：停稳以后补一下
-    if (rig.current === xiong7 && !rig.busy && Math.abs(rig.target.y - xiong7.target.y) > 1e-4) rig.refit(xiong7);
-    // 竖屏的抓取面只在盘里、没拿起来时有（拿在胸前时会挡住后面的槽口）
+    // 抓取面只在盘里、没拿起来时有（拿在胸前时会挡住后面的槽口）
     for (const o of ORGANS) grabs[o].visible = held !== o && fig.organs[o].parent === st.tray;
     // 第三档：打开过一次，就一路带下去
     if (!guide && hud.hintTiers >= 3 && leading()) {
@@ -1285,20 +1496,69 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     pointT += dt;
     if (introT >= 0) introT = introT > 3.4 ? -1 : introT + dt;
     const INTRO = { L: 0.6, R: 1.3, 息: 2.0 };
-    for (const [k, h] of Object.entries(halos) as [keyof typeof halos, THREE.Mesh][]) {
+    // 空闲时轻轻颤：没用过的把手歇三秒就挨个颤一下；三样都用过了，歇很久才催一次
+    idleT = leading() && !running && !hold && introT < 0 ? idleT + dt : 0;
+    const fresh = (['R', 'L', '息'] as const).filter((k) => (k === '息' ? !used.breath : !used.tilt));
+    const calm = !fresh.length;
+    const list = calm ? (['R', 'L', '息'] as const) : fresh;
+    const since = idleT - (calm ? 16 : 3);
+    const every = calm ? 5 : 1.5;
+    const nth = Math.floor(since / every);
+    const phase = since > 0 ? (since - nth * every) / 0.9 : 1;
+    const shakeAt = phase < 1 ? list[nth % list.length] : null;
+    const env = shakeAt ? Math.sin(Math.PI * phase) : 0;
+    const buzz = env * Math.sin(t * 36);
+    for (const k of ['L', 'R'] as const) {
+      const p = fig.pulls[k];
+      const goal = hold?.side === k ? 0.1 : 0;
+      // 颤的是玉环，往下一沉一沉地、像有人在底下轻轻拽；帽翅不动——它一动，屏上的影子就得每帧重画（多八百次绘制）
+      if (jolt[k] > 0) {
+        p.tug = 0.08 * Math.sin(Math.PI * jolt[k]) + 0.02 * jolt[k] * Math.sin(t * 40);
+        swing.get(p)!.v += jolt[k] * Math.sin(t * 40) * dt * 40;
+        flash[k] = Math.max(flash[k], Math.min(1, jolt[k] * 1.6));
+        jolt[k] = Math.max(0, jolt[k] - dt / 0.8);
+      } else if (shakeAt === k) {
+        p.tug = 0.045 * env + 0.02 * buzz;
+        swing.get(p)!.v += buzz * dt * 26;
+      } else if (demoHold[k] <= 0) p.tug += (goal - p.tug) * Math.min(1, dt * 7);
+    }
+    if (jolt.腰 > 0) {
+      fig.sash.tug = 0.07 * Math.sin(Math.PI * jolt.腰) + 0.02 * jolt.腰 * Math.sin(t * 40);
+      jolt.腰 = Math.max(0, jolt.腰 - dt / 1.6);
+    } else fig.sash.tug += -fig.sash.tug * Math.min(1, dt * 7);
+    setGlow(sashGlow, 0.9 * Math.min(1, jolt.腰 * 1.6));
+    fig.sash.jade.emissiveIntensity = JADE_BASE + 1.1 * Math.min(1, jolt.腰 * 1.6);
+    // 余光
+    for (let i = 0; i < 4; i++) {
+      if (!ember[i] && !embers[i].visible) continue;
+      ember[i] = Math.max(0, ember[i] - dt / 1.1);
+      embers[i].position.copy(fig.levers[i].root.position).setZ(fig.levers[i].root.position.z + 0.08);
+      embers[i].scale.setScalar(0.7 + 0.3 * ember[i]);
+      setGlow(embers[i], 0.85 * Math.min(1, ember[i]));
+    }
+    if (!running && !busy) fig.press(shakeAt === '息' ? 0.3 * env + 0.2 * buzz : 0);
+    // 玉环是挂着的：头一歪它自己晃，慢慢停
+    for (const [k, p] of [['L', fig.pulls.L], ['R', fig.pulls.R], [null, fig.sash]] as const) {
+      const w = swing.get(p)!;
+      const h = k ? fig.head.rotation.z + fig.feet[k].rotation.z : p.tug * 1.5;
+      p.sway += 1.1 * (h - w.h);
+      w.h = h;
+      const step = Math.min(dt, 0.033);
+      w.v += (-46 * p.sway - 2.2 * w.v) * step;
+      p.sway = THREE.MathUtils.clamp(p.sway + w.v * step, -0.9, 0.9);
+    }
+    if (!has('l8_start')) fig.hang();
+    for (const k of ['L', 'R', '息'] as const) {
       flash[k] = Math.max(demoHold[k], flash[k] - dt * 2.5);
       const x = introT < 0 ? -1 : (introT - INTRO[k]) / 0.9;
       const intro = x > 0 && x < 1 ? 0.65 * Math.sin(Math.PI * x) : 0;
       const pointing = pointAt === k && leading() && !running ? 0.35 + 0.35 * Math.sin(pointT * 5) : 0;
-      // 没用过的那一处一呼一吸（周期约 2.6 秒，左右两珠和护心镜错开）；示范、开场那一遍亮完才起
-      const unused = k === '息' ? !used.breath : !used.tilt;
-      // 冷玩 2026-12-12 D1：展脚珠上这一圈（0.2±0.16）和各关节的金珠分不出来，没人看出它在指地方——两珠提到 0.34±0.22；护心镜照旧
-      const [ib, ia] = k === '息' ? [0.2, 0.16] : [0.34, 0.22];
-      const idle = unused && introT < 0 && leading() && !running ? ib + ia * Math.sin(t * 2.4 + (k === 'L' ? 0 : k === 'R' ? 2.1 : 4.2)) : 0;
-      (h.material as THREE.MeshBasicMaterial).opacity = Math.max(pointing, flash[k], intro, idle);
+      // 还没用过的，一直留一点微光；颤的那一下更亮
+      const idle = leading() && !running ? Math.max(fresh.includes(k) ? 0.12 : 0, shakeAt === k ? 0.6 * env : 0, hoverAt === k ? 0.4 : 0) : 0;
+      lightUp(k, Math.max(pointing, flash[k], intro, idle));
     }
-    // 玉眼隔一阵瞥一眼屏上的影子（它是活的：诚实条件 13）
-    if (organs & organBit('肝') && !has(L7_FLAG.xin) && !busy && !running) {
+    // 玉眼隔一阵瞥一眼屏上的影子（它是活的：诚实条件 13）。解谜的时候不瞥：脸一转，玩家当成姿态变了，玉环也跟着挪地方（2026-12-22 冷玩）
+    if (!leading() && organs & organBit('肝') && !has(L7_FLAG.xin) && !busy && !running) {
       glanceT -= dt;
       if (glanceT <= 0) {
         glanceT = 9 + Math.random() * 6;
@@ -1307,17 +1567,22 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     }
     // 等捧：举着的右手亮着，扇微微颤
     if (sc().handWaiting && !busy) {
-      handLight.intensity = 0.9 + 0.4 * Math.sin(t * 2.4);
+      const beat = 0.5 + 0.5 * Math.sin(t * 2.4);
+      handLight.intensity = 2.2 + 1.6 * beat;
+      setGlow(handGlow, 0.55 + 0.45 * beat);
       fig.arms.R.fan.root.rotation.z = 0.03 * Math.sin(t * 17);
       humT -= dt;
       if (humT <= 0) {
         humT = 14;
         hum(SONG.length, 0.035, 0.42);
       }
-    } else fig.arms.R.fan.root.rotation.z = 0;
+    } else {
+      fig.arms.R.fan.root.rotation.z = 0;
+      setGlow(handGlow, 0);
+    }
     // 透光镜照铜人：金线一闪
     if (ctx.lensOn && !lensWas && L7_VIEWS.includes(rig.current?.id ?? '')) {
-      if (!lensSaid) hud.say('镜子照得见它的纹，照不见它的心。', 4);
+      if (!lensSaid) hud.say('镜子在这儿帮不上忙，先收着吧。', 4);
       lensSaid = true;
       fig.segs.forEach((s) => void tween(0.6, (k) => s.set(s.len * k, 0.16, 0.8 * (1 - k), 1.5 * (1 - k)), ease.out).then(segIdle));
     }
@@ -1586,11 +1851,10 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     };
     /**
      * 诚实条件 11 的自动检查：81 个姿态下两粒展脚珠、护心镜在交互机位里出没出画、有没有被挡（画幅默认 16:9，4:3 也要过）。
-     * 头摆正查一遍；再「瞥到最大角」查一遍（G4 第 5 条）：头转到 GLANCE.window，珠子停在摆正位置的那个点区
-     * 要在画里、从镜头点过去头一个碰到的点区是它自己的（不被镜、另一只珠的点区盖住）。
-     * 瞥到最大角时珠子本身被挡住的姿态数记在 glanceHidden 里（不算错：点原来的地方照样算）。
+     * 两只玉环也查：在画里、露出六成以上、点环心先打到它自己。解谜时头不再瞥（2026-12-22），「瞥到最大角」那一遍去掉了。
      */
-    let glanceHidden = 0;
+    /** 上一次 checkClicks：两只玉环露得最少的那个姿态 */
+    let ringMin = { v: 1, at: '' };
     /** 上一次 checkClicks：81 个姿态里每粒珠露出来最少的几成 */
     let shownMin = { L: 1, R: 1 };
     /** 脚尖那片珠露出来几成：珠上 9 个点（中心、一圈 8 个），射线先打到珠自己的算露出来 */
@@ -1607,6 +1871,56 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
         if (!hit || hit.object === bead || hit.distance >= cam.position.distanceTo(p) - 0.03) n++;
       }
       return n / pts.length;
+    };
+    /** 玉环露出来几成：环上 12 个点，射线先打到铜人身上别的东西就算挡住 */
+    const ringShown = (cam: THREE.PerspectiveCamera, k: 'L' | 'R', meshes: THREE.Object3D[]) => {
+      const { root, ring } = fig.pulls[k];
+      const rc = new THREE.Raycaster();
+      let n = 0;
+      for (let i = 0; i < 12; i++) {
+        const a = (i * Math.PI) / 6;
+        const p = root.localToWorld(new THREE.Vector3(ring.r * Math.cos(a), ring.y + ring.r * Math.sin(a), 0));
+        rc.set(cam.position, p.clone().sub(cam.position).normalize());
+        const hit = rc.intersectObjects(meshes, false)[0];
+        if (!hit || hit.distance >= cam.position.distanceTo(p)) n++;
+      }
+      return n / 12;
+    };
+    /** 27 种头、臂的姿态（扇三档里取最差的）里两只玉环各露出几成，从最差的排起 */
+    const ringVis = (aspect = 16 / 9, drop = 0) => {
+      const cam = renCam(aspect, 'liu');
+      const keep = { cur, turn: fig.turn.rotation.y, look: fig.look.rotation.y };
+      fig.turn.rotation.y = FACE_WINDOW;
+      fig.look.rotation.y = 0;
+      for (const p of [fig.pulls.L, fig.pulls.R]) (p.sway = 0), (p.tug = drop);
+      const meshes = solid();
+      const out: [string, number][] = [];
+      for (const [h, a, b] of heads27) {
+        const v = { L: 1, R: 1 };
+        for (let f = 0; f < 3; f++) {
+          cur = angOf([h, a, b, f]);
+          show();
+          fig.root.updateMatrixWorld(true);
+          for (const k of ['L', 'R'] as const) v[k] = Math.min(v[k], ringShown(cam, k, meshes));
+        }
+        out.push([`${h}${a}${b}左`, +v.L.toFixed(2)], [`${h}${a}${b}右`, +v.R.toFixed(2)]);
+      }
+      cur = keep.cur;
+      fig.turn.rotation.y = keep.turn;
+      fig.look.rotation.y = keep.look;
+      show();
+      return out.sort((x, y) => x[1] - y[1]);
+    };
+    const heads27 = [0, 1, 2].flatMap((h) => [0, 1, 2].flatMap((a) => [0, 1, 2].map((b) => [h, a, b] as const)));
+    /** 铜人身上看得见、挡得住东西的网格 */
+    const solid = () => {
+      const meshes: THREE.Object3D[] = [];
+      fig.root.traverse((m) => {
+        const mesh = m as THREE.Mesh;
+        const mat = mesh.material as THREE.Material;
+        if (mesh.isMesh && mat.visible !== false && !mesh.userData.noShadow && mat.blending !== THREE.AdditiveBlending) meshes.push(mesh);
+      });
+      return meshes;
     };
     /** 81 个姿态里每粒珠露出来最少的几成，和少于一半的姿态（搜展脚长短用；改了 fig.feet 的 scale.x 也照查） */
     const beadVis = (aspect = 16 / 9) => {
@@ -1659,16 +1973,17 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       const fails: string[] = [];
       const rc = new THREE.Raycaster();
       /** 交互机位里同时点得动的点区（捧手的点区只在唱完以后、那时珠子不响应） */
-      const clickZones = [fig.beadZones.L, fig.beadZones.R, fig.beadRest.L, fig.beadRest.R, fig.wingZones.L, fig.wingZones.R, fig.wingRest.L, fig.wingRest.R, fig.mirrorZone];
+      const clickZones = [fig.beadZones.L, fig.beadZones.R, fig.beadRest.L, fig.beadRest.R, fig.wingZones.L, fig.wingZones.R, fig.wingRest.L, fig.wingRest.R, fig.pulls.L.zone, fig.pulls.R.zone, fig.sash.zone, fig.mirrorZone];
       const own = {
-        左珠: [fig.beadZones.L, fig.beadRest.L, fig.wingZones.L, fig.wingRest.L],
-        右珠: [fig.beadZones.R, fig.beadRest.R, fig.wingZones.R, fig.wingRest.R],
+        左珠: [fig.beadZones.L, fig.beadRest.L, fig.wingZones.L, fig.wingRest.L, fig.pulls.L.zone],
+        右珠: [fig.beadZones.R, fig.beadRest.R, fig.wingZones.R, fig.wingRest.R, fig.pulls.R.zone],
         镜: [fig.mirrorZone],
       } as Record<string, THREE.Object3D[]>;
       shownMin = { L: 1, R: 1 };
       // 点区照这个画幅放大（竖屏），查完放回眼下的
       zoneFit(aspect, renParams('liu', aspect).dist);
-      glanceHidden = 0;
+      ringMin = { v: 1, at: '' };
+      for (const p of [fig.pulls.L, fig.pulls.R]) p.sway = p.tug = 0;
       for (let h = 0; h < 3; h++)
         for (let a = 0; a < 3; a++)
           for (let b = 0; b < 3; b++)
@@ -1700,29 +2015,23 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
                 shownMin[k] = Math.min(shownMin[k], v);
                 if (v < 0.5) fails.push(`${h}${a}${b}${f} ${name}只露出 ${(v * 100).toFixed(0)}%`);
               }
-              // 瞥到最大角
-              fig.look.rotation.y = GLANCE.window;
-              fig.root.updateMatrixWorld(true);
-              let hid = false;
+              // 玉环：在画里、看得见大半、点环心先打到它自己的点区
               for (const [name, k] of [
                 ['左珠', 'L'],
                 ['右珠', 'R'],
               ] as const) {
-                const c = fig.beadRest[k].getWorldPosition(new THREE.Vector3());
+                const { root, ring } = fig.pulls[k];
+                const c = root.localToWorld(new THREE.Vector3(0, ring.y, 0));
                 const ndc = c.clone().project(cam);
-                if (Math.abs(ndc.x) > 0.95 || Math.abs(ndc.y) > 0.95) fails.push(`${h}${a}${b}${f} 瞥到最大角 ${name}的点区出画`);
+                const id = `${h}${a}${b}${f} ${k === 'L' ? '左环' : '右环'}`;
+                if (Math.abs(ndc.x) > 0.97 || Math.abs(ndc.y) > 0.97) fails.push(`${id}出画`);
                 rc.set(cam.position, c.clone().sub(cam.position).normalize());
                 const first = rc.intersectObjects(clickZones, false)[0];
-                // 先打到这只展脚自己的哪个点区都算（G5 加了杆的点区）
-                if (!first || !own[name].includes(first.object)) fails.push(`${h}${a}${b}${f} 瞥到最大角 ${name}点不到`);
-                // 珠子本身看不看得见（只记数）
-                const bp = fig.beads[k].getWorldPosition(new THREE.Vector3());
-                rc.set(cam.position, bp.clone().sub(cam.position).normalize());
-                const hit = rc.intersectObjects(meshes, false).filter((x) => ((x.object as THREE.Mesh).material as THREE.Material).visible)[0];
-                if (hit && !under(hit.object, fig.beads[k]) && hit.distance < cam.position.distanceTo(bp) - 0.06) hid = true;
+                if (!first || !own[name].includes(first.object)) fails.push(`${id}点不中`);
+                const v = ringShown(cam, k, meshes);
+                if (v < ringMin.v) ringMin = { v, at: id };
+                if (v < 0.6) fails.push(`${id}只露出 ${(v * 100).toFixed(0)}%`);
               }
-              if (hid) glanceHidden++;
-              fig.look.rotation.y = 0;
             }
       cur = keep.cur;
       fig.turn.rotation.y = keep.turn;
@@ -1796,11 +2105,11 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       silverPts,
       hiddenSilver: () => lastHidden,
       shadowOut: () => lastShadow,
-      /** 上一次 checkClicks：瞥到最大角时珠子本身被挡住的姿态数（81 个里） */
-      glanceHidden: () => glanceHidden,
+      ringMin: () => ringMin,
       /** 上一次 checkClicks：每粒珠 81 个姿态里露出来最少的几成 */
       shownMin: () => shownMin,
       beadVis,
+      ringVis,
       checkLoad,
       /** 书斋（自检的反例用：`__l7.room.moonDisc(true)` 以后 checkLoad 要报月亮） */
       room,

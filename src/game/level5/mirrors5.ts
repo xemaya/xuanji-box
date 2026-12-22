@@ -1,27 +1,27 @@
 import * as THREE from 'three';
 import { canvasTex, disc, lathe, shadowed, type Mats } from '../mats';
-import { drawBand } from './flower5';
+import { castMotif } from './flower5';
 import { useL5Tex } from './tex5';
 
 /** 师父两面镜子的半径（透光镜是第一关那一件，半径 0.43） */
 export const MASTER_R = 0.6;
 
 /**
- * 师父的镜子：铜镜和昭明镜从外面看一模一样（DESIGN「器物」：放进日光里才看出昭明镜也透光）。
- * 镜面朝 +Z（白铜，极亮），镜背朝 −Z：昭明镜背的锈色（AI 贴图 l5_zhaoming）、半球钮。
- * ribbon：钮上系一条绶（昭明镜从抽屉里出来就系着，挪过几轮也认得出哪面是哪面）。
+ * 师父的两面镜子，一样大。镜面朝 +Z（白铜，极亮），镜背朝 −Z：半球钮，底子是 AI 贴图 l5_zhaoming 的锈色。
+ * zhao 为真是昭明镜：绿锈、背上一枝花、钮上系一条红绶，花能透到墙上；为假是铜镜：红铜色、一圈圈水纹、没有绶，不透光。
+ * （2026-12-22 冷玩以后分开的：原来两面背上都是花，分不清哪一面投得出影子。）
  */
-export function buildMasterMirror(m: Mats, ribbon: boolean): THREE.Group {
+export function buildMasterMirror(m: Mats, zhao: boolean): THREE.Group {
   const g = new THREE.Group();
   const R = MASTER_R;
   // 老铜：比案上新铜件暗、带点绿（G3 美术评审 r1：光滑的新铜环一眼是占位）；镜缘再做旧一档，不留新黄铜的亮光（主 session G3）
   const aged = (m.bronze as THREE.MeshStandardMaterial).clone();
-  aged.color.set(0x5f5a44);
+  aged.color.set(zhao ? 0x5f5a44 : 0x7a4a30);
   aged.roughness = Math.max(aged.roughness, 0.7);
   aged.metalness = Math.min(aged.metalness, 0.45);
   // 镜缘单独一份：暗褐铜底上一层灰绿锈斑，细看的灯下也不发白（G4：原来一圈浅灰粉，像塑料圈）
   // 和锈过的镜背一样用不带高光的材质（细看那盏灯很强，标准材质的镜缘被照成一圈浅灰）
-  const rimMat = new THREE.MeshLambertMaterial({ color: 0xb09c7c, map: patina() });
+  const rimMat = new THREE.MeshLambertMaterial({ color: zhao ? 0xb09c7c : 0xd98a5c, map: patina() });
   // 镜缘：宽素缘，略高出镜背；镜面那一侧只留一道窄唇，镜面是下面那片微凸的白铜
   const rim = lathe(
     [
@@ -47,22 +47,22 @@ export function buildMasterMirror(m: Mats, ribbon: boolean): THREE.Group {
   face.rotation.x = Math.PI / 2;
   face.position.z = 0.05 - SR;
   g.add(face);
-  // 镜背：贴图（连弧、字、锈都在图上），兼作凹凸
+  // 镜背：贴图（锈在图上），兼作凹凸
   // 锈过的背：锈层不反光。用不带高光的材质（标准材质在细看的灯下会把整面锈照成一层灰白，贴图的绿锈全没了）
-  const backMat = new THREE.MeshLambertMaterial({ color: 0xd8ccb0 });
+  const backMat = new THREE.MeshLambertMaterial({ color: zhao ? 0xd8ccb0 : 0xe08a5a });
   useL5Tex(backMat as unknown as THREE.MeshStandardMaterial, 'l5_zhaoming', { wrap: THREE.ClampToEdgeWrapping, bump: 0.0025 });
   const back = new THREE.Mesh(new THREE.CircleGeometry(R - 0.065, 64), backMat);
   back.rotation.y = Math.PI;
   back.position.z = -0.032;
   g.add(back);
-  // 铭带：昭明镜的铭一圈（程序画，和映在墙上的那朵花同一套排法），压在贴图的柿蒂纹外面
-  const insc = new THREE.Mesh(
+  // 昭明镜一枝花：和映在墙上的那朵影子是同一幅；铜镜一圈圈水纹
+  const cast = new THREE.Mesh(
     new THREE.CircleGeometry(R - 0.065, 64),
-    new THREE.MeshLambertMaterial({ map: inscription(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+    new THREE.MeshLambertMaterial({ map: zhao ? backCast() : rippleCast(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
   );
-  insc.rotation.y = Math.PI;
-  insc.position.z = -0.034;
-  g.add(insc);
+  cast.rotation.y = Math.PI;
+  cast.position.z = -0.034;
+  g.add(cast);
   // 钮：半球，钮座一圈
   const knob = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), aged);
   knob.rotation.x = -Math.PI / 2;
@@ -70,11 +70,10 @@ export function buildMasterMirror(m: Mats, ribbon: boolean): THREE.Group {
   knob.scale.y = 0.8;
   g.add(knob);
   // 钮座：和锈过的镜背一个颜色，不反光（原来一圈亮金环，G3 美术评审 r3）
-  const seat = disc(0.13, 0.016, new THREE.MeshLambertMaterial({ color: 0x5c5a40 }), 32);
+  const seat = disc(0.13, 0.016, new THREE.MeshLambertMaterial({ color: zhao ? 0x5c5a40 : 0x7a4a30 }), 32);
   seat.position.z = -0.038;
   g.add(seat);
-  if (ribbon) g.add(buildRibbon());
-  g.userData.ribbon = ribbon;
+  if (zhao) g.add(buildRibbon());
   return shadowed(g);
 }
 
@@ -113,33 +112,27 @@ function patina(): THREE.Texture {
   return patinaTex;
 }
 
-let inscTex: THREE.Texture | null = null;
+let backTex: THREE.Texture | null = null;
 /**
- * 镜背上面那一层：铭带（阴面一道暗字，左上错开一道浅色的边，铸出来的字有棱），
- * 和钮外的内向八连弧（AI 贴图那一圈是八根辐条，像车轮：G3 美术评审 r2）。
- * 连弧这一圈先用贴图里素地那一环的锈色盖住辐条（同一张图缩小几档、一环一环套进去，锈色连得上），再画起棱的连弧。
+ * 镜背上那一枝花（铸出来的，左上一道亮、右下一道影），和它透在墙上的影子是同一幅（motif5.ts 的「月」）。
+ * AI 贴图正中是八根辐条，像车轮：先用贴图里素地那一环的锈色盖住（同一张图缩小几档、一环一环套进去，锈色连得上），再画花。
  */
-function inscription(): THREE.Texture {
-  if (inscTex) return inscTex;
+function backCast(): THREE.Texture {
+  if (backTex) return backTex;
   const S = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d')!;
   const H = S / 2;
-  const band = () => {
+  const flower = () => {
     g.save();
     g.translate(H, H);
-    const r = H * 0.765;
-    g.save();
-    g.translate(-2.5, -2.5);
-    drawBand(g, '月', r, 'rgba(226,206,160,0.5)', 1.1, 0.5);
-    g.restore();
-    drawBand(g, '月', r, 'rgba(34,28,18,0.88)', 1.1, 0.5);
+    castMotif(g, '月', H * 0.73, 'rgba(142,136,98,1)', 'rgba(228,210,160,0.8)', 'rgba(16,13,8,0.85)');
     g.restore();
   };
-  band();
-  inscTex = canvasTex(c);
-  const tex = inscTex;
+  flower();
+  backTex = canvasTex(c);
+  const tex = backTex;
   const img = new Image();
   img.onload = () => {
     g.clearRect(0, 0, S, S);
@@ -161,60 +154,64 @@ function inscription(): THREE.Texture {
       g.drawImage(img, -H, -H, S, S);
       g.restore();
     }
-    g.save();
-    g.translate(H, H);
-    // 起棱的线：左上一道亮、右下一道暗，中间一道锈色
-    const ridge = (path: () => void, w: number) => {
-      for (const [dx, col, lw] of [
-        [-2, 'rgba(206,186,136,0.55)', w],
-        [2, 'rgba(16,13,8,0.75)', w],
-        [0, 'rgba(96,98,72,0.95)', w * 0.7],
-      ] as const) {
-        g.save();
-        g.translate(dx, dx);
-        g.strokeStyle = col;
-        g.lineWidth = lw;
-        g.lineCap = 'round';
-        path();
-        g.stroke();
-        g.restore();
-      }
-    };
-    // 钮座外一圈、连弧外一圈
-    ridge(() => {
-      g.beginPath();
-      g.arc(0, 0, H * 0.25, 0, Math.PI * 2);
-    }, 9);
-    ridge(() => {
-      g.beginPath();
-      g.arc(0, 0, H * 0.62, 0, Math.PI * 2);
-    }, 10);
-    // 内向八连弧：八段弧首尾相接成一圈花边，弧背朝外、相接的尖朝里（原来八个半圆互相压着，读成一串相交的圆：G3 美术评审 r3）
-    const n = 8;
-    const hh = Math.PI / n;
-    const d = H * 0.4;
-    const rr = d * Math.sin(hh) * 1.3;
-    // 相邻两圆靠里的那个交点：在两圆心的分角线上，离圆心 rho
-    const rho = d * Math.cos(hh) - Math.sqrt(rr * rr - d * d * Math.sin(hh) * Math.sin(hh));
-    ridge(() => {
-      g.beginPath();
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2 + hh;
-        const cx = Math.cos(a) * d;
-        const cy = Math.sin(a) * d;
-        const t0 = Math.atan2(Math.sin(a - hh) * rho - cy, Math.cos(a - hh) * rho - cx);
-        const t1 = Math.atan2(Math.sin(a + hh) * rho - cy, Math.cos(a + hh) * rho - cx);
-        const wrap = (v: number) => Math.atan2(Math.sin(v), Math.cos(v));
-        g.arc(cx, cy, rr, a - Math.abs(wrap(t0 - a)), a + Math.abs(wrap(t1 - a)), false);
-      }
-      g.closePath();
-    }, 11);
-    g.restore();
-    band();
+    flower();
     tex.needsUpdate = true;
   };
   img.src = './tex/l5_zhaoming.webp';
   return tex;
+}
+
+let rippleTex: THREE.Texture | null = null;
+/** 铜镜背：红铜地上一圈圈水纹（铸出来的，左上一道亮、右下一道影）。没有头尾、没有正反，也不像哪一幅能投到墙上的画 */
+function rippleCast(): THREE.Texture {
+  if (rippleTex) return rippleTex;
+  const S = 1024;
+  const H = S / 2;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  // 地子：把贴图上那圈辐条盖住
+  const bg = g.createRadialGradient(H * 0.8, H * 0.75, H * 0.1, H, H, H * 0.97);
+  bg.addColorStop(0, '#9a5c3a');
+  bg.addColorStop(0.6, '#7c452b');
+  bg.addColorStop(1, '#5a3020');
+  g.fillStyle = bg;
+  g.beginPath();
+  g.arc(H, H, H * 0.97, 0, Math.PI * 2);
+  g.fill();
+  // 锈点
+  let s = 23;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 420; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = Math.sqrt(rnd()) * H * 0.94;
+    g.fillStyle = rnd() < 0.35 ? `rgba(88,104,74,${0.1 + rnd() * 0.22})` : `rgba(40,18,10,${0.08 + rnd() * 0.18})`;
+    g.beginPath();
+    g.ellipse(H + Math.cos(a) * r, H + Math.sin(a) * r, 3 + rnd() * 16, 2 + rnd() * 8, a, 0, Math.PI * 2);
+    g.fill();
+  }
+  // 水纹：七圈，一圈比一圈浪多；相邻两圈错开半个浪
+  const wave = (r: number, n: number, ph: number, w: number, col: string, d: number) => {
+    g.beginPath();
+    for (let i = 0; i <= 360; i++) {
+      const a = (i / 360) * Math.PI * 2;
+      const q = r + Math.sin(a * n + ph) * H * 0.021;
+      g[i ? 'lineTo' : 'moveTo'](H + d + Math.cos(a) * q, H + d + Math.sin(a) * q);
+    }
+    g.closePath();
+    g.lineWidth = w;
+    g.strokeStyle = col;
+    g.stroke();
+  };
+  for (let k = 0; k < 7; k++) {
+    const r = H * (0.3 + k * 0.098);
+    const n = 8 + k * 3;
+    const ph = k % 2 ? Math.PI : 0;
+    wave(r, n, ph, 17, 'rgba(24,9,4,0.8)', 5);
+    wave(r, n, ph, 17, 'rgba(255,190,140,0.75)', -4);
+    wave(r, n, ph, 16, '#a9653f', 0);
+  }
+  return (rippleTex = canvasTex(c));
 }
 
 /**

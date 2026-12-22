@@ -95,17 +95,21 @@ check('司南每一步存下来再读，接着走都到得了终局；旧版存�
   for (const v of [undefined, null, [], {}, { gear: { chi12: 0, chi24: 0 } }, [4, 4, 2, 0]]) assert.deepEqual(D.readState(v), D.START);
 });
 
-check('合影 343 种位置、一个解、无死局，三钮同动只改大小', () => {
+check('合影一枚玉钮七档、一个解、无死局，越近越小越正越清楚，旧档的三个数从头转', () => {
   const a = analyze(MECHS.focus5);
-  assert.deepEqual([a.states, a.minMoves, a.goals, a.dead], [343, 3, 1, 0]);
+  assert.deepEqual([a.states, a.minMoves, a.goals, a.dead], [7, 1, 1, 0]);
   assert.equal(F.focused(F.FOCUS_START), false);
   assert.ok(F.focused(F.FOCUS_TRUE));
-  const offset = F.imageShift(F.FOCUS_TRUE.map((v) => v + 1));
-  assert.ok(Math.hypot(offset.x, offset.y) < 1e-10 && offset.scale > 1);
-  assert.equal(F.readFocus([3, 0, 7]), F.FOCUS_START);
-  assert.equal(F.readFocus([2.5, 0, 1]), F.FOCUS_START);
-  assert.equal(F.readFocus(null), F.FOCUS_START);
-  assert.deepEqual(F.adjustFocus([4, 1, 2], 2, 4.7), F.FOCUS_TRUE);
+  assert.deepEqual(Object.values(F.focusImage(F.FOCUS_TRUE)).map((v) => v + 0), [1, 0, 0]);
+  // 从开头转过去，三样一路往准里走，没有假的「快对了」
+  for (let k = F.FOCUS_START; k < F.FOCUS_TRUE; k++) {
+    const [p, q] = [F.focusImage(k), F.focusImage(k + 1)];
+    assert.ok(p.scale > q.scale && p.turn > q.turn && p.blur >= q.blur && q.scale >= 1);
+  }
+  for (const old of [[4, 1, 5], [1, 4, 2], [2.5, 0, 1], null, undefined, 7, -1, 2.5, 'x']) assert.equal(F.readFocus(old), F.FOCUS_START);
+  assert.equal(F.readFocus(3), 3);
+  assert.equal(F.adjustFocus(4.4), F.FOCUS_TRUE);
+  assert.equal(F.adjustFocus(9), F.FOCUS_MAX);
 });
 check('律吕填到一半、画到一半都接得上，旧档通关后磬归架', () => {
   const at = (...f) => B.sceneFromFlags((k) => f.includes(k));

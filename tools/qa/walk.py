@@ -276,10 +276,10 @@ def first(g):
     view(g, "top")
     g.face("top", 0, -0.81, 0.11, 1.3)
     view(g, "rings")
-    for r, n in [(0.54, 4), (0.8, 7), (1.06, 10)]:
+    for r, n in [(0.54, 4), (1.06, 5), (0.8, 6)]:
         for _ in range(n):
             g.face("top", 0, -r, 0.12, 0.25)
-    g.tick(2)
+    g.tick(3)
     g.flag("rings_top")
     g.look("rings")
     g.slot("jade")
@@ -566,22 +566,22 @@ def fifth(g):
     g.click(*seat(3))
     rotate(3, 2)
     rotate(0, 1)
-    g.tick(4)
+    g.tick(8)
     g.look("focus-start")
     g.flag("l5_light")
 
-    def adjust(i, j):
-        x, y = g.js(
-            """a=>{const phi=Math.PI/2+a[0]*2*Math.PI/3, r=1.15+.116*a[1];return project(C.stage.scene.getObjectByName("合影").localToWorld(new T.Vector3(r*Math.cos(phi),r*Math.sin(phi),.15)))}""",
-            [i, j],
+    # 盘边一枚玉钮：拖到半路，再点第五道刻痕
+    def stop(k):
+        return g.js(
+            """k=>{const phi=(160-140/6*k)*Math.PI/180;return project(C.stage.scene.getObjectByName("合影").localToWorld(new T.Vector3(.97*Math.cos(phi),.97*Math.sin(phi),.12)))}""",
+            k,
         )
-        g.click(x, y)
 
-    adjust(0, 4)
-    adjust(1, 1)
+    drag_object(g, stop(0), stop(2))
+    assert g.js("C.state.get('l5_focus', null)") == 2, "玉钮没拖到第三道"
     g.look("focus-half")
     checkpoint(g, "focusmid")
-    adjust(2, 5)
+    g.click(*stop(4))
     g.tick(17)
     g.flag("l5_bi")
     g.look("focus-done")
@@ -644,28 +644,40 @@ def open_chest(g):
     view(g, "ren7")
     g.click(680, 446, 1.5)
     view(g, "xiong7")
+    # 朱漆盘升到腰前
+    g.tick(1.2)
     g.look("chest")
-    g.hit(0, 1)
+    named(g, "盘里的肝")
     g.look("held")
 
 
 def seventh(g):
     open_chest(g)
-    for i in range(5):
-        if i:
-            g.hit(0, 1.4)
-        g.hit(1, 4.2)
-        if g.js("C.rig.current.id") != "xiong7":
-            break
-    g.tick(30)
+    # 形状不对的槽放不进
+    named(g, "槽口心", 1)
+    assert g.js("C.state.get('l7_organs',0)") == 0
+    for o in "肝心脾肺肾":
+        if o != "肝":
+            named(g, "盘里的" + o, 1)
+        # 回应自己演，不挡手：放完接着拿下一件
+        named(g, "槽口" + o, 0.8)
+    g.tick(36)
     g.flag("l7_hehui")
     g.look("ready7")
     checkpoint(g, "pose")
-    g.button('.breath button:has-text("重看")', 12)
-    g.hit(0, 1)
-    g.button('.breath button:has-text("退一手")')
-    for j, i in enumerate([0, 8, 4, 8, 0, 0, 8, 4, 4]):
-        g.hit(i, 1.6)
+    pose = "C.state.get('l7_pose',null).join('')"
+    start = g.js(pose)
+    # 点脸：它再做一遍，姿态不变
+    named(g, "脸", 12)
+    assert g.js(pose) == start
+    # 走一手，拉腰间的玉环退回来
+    named(g, "左帽翅", 1.5)
+    assert g.js(pose) != start
+    named(g, "腰间玉环", 1.5)
+    assert g.js(pose) == start
+    ring = {"压": "左帽翅", "抬": "右帽翅", "息": "护心镜"}
+    for j, m in enumerate("压息抬息压压息抬抬"):
+        named(g, ring[m], 1.8)
         if j == 3:
             checkpoint(g, "dancemid")
     g.tick(40)

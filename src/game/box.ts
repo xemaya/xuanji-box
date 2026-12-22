@@ -375,7 +375,7 @@ const FIT_HALF: Record<string, number> = {
   left: 1.6,
   right: 1.6,
   top: 2.1,
-  gears: 1.5, // 闲桩上的中轮到 -1.4，曲柄绕主动轮；右边从动轮、「复」钮到 1.3
+  gears: 1.5, // 闲桩上的中轮到 -1.4，曲柄绕主动轮；右边从动轮、复位钮到 1.3
   shell: 1.2, // 西片入口到右侧蛇睛
   lock: 1.3,
   keyhole: 0.5,

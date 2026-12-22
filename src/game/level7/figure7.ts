@@ -323,6 +323,12 @@ export interface FigMats {
   dragon: THREE.MeshStandardMaterial;
   /** 脸面板的框、合页（箍带那份铜，不读顶点色） */
   trim: THREE.MeshStandardMaterial;
+  /** 把手的青玉：全身只有能动的地方用它 */
+  jade: THREE.MeshPhysicalMaterial;
+  /** 小展脚的哑黑 */
+  matte: THREE.MeshStandardMaterial;
+  /** 玉环下的红穗 */
+  silk: THREE.MeshStandardMaterial;
 }
 
 /**
@@ -556,6 +562,15 @@ function figMats(m: Mats): FigMats {
   // 黄杨木：AI 贴图偏橙，压淡、压暗一点（胸里有心灯照着，原来的颜色一照就白成一片）
   // 第二轮美术评审：脏器一片米色、像饼干——再压一档到包浆的暖黄
   boxwood.color.setRGB(0.46, 0.35, 0.23);
+  // 斜阳是橙的，青玉照成土黄：底色往青里带，自己再透一点光
+  const jade = m.jade.clone();
+  jade.map = jade.emissiveMap = jade.normalMap = null;
+  jade.color.setRGB(0.16, 0.4, 0.27);
+  jade.emissive.setHex(0x3fae7c);
+  jade.emissiveIntensity = 0.16;
+  jade.roughness = 0.35;
+  const matte = new THREE.MeshStandardMaterial({ color: 0x15110e, roughness: 0.92, metalness: 0 });
+  const silk = new THREE.MeshStandardMaterial({ color: 0x8e1a14, roughness: 0.85, metalness: 0 });
   const groove = new THREE.MeshStandardMaterial({ color: 0x1a110a, metalness: 0.5, roughness: 0.75 });
   // 玉眼：白玉，亮起来是暖金（光色一律暖，DESIGN 造型 7）。
   // G3 第二轮美术评审：借用的青玉材质不亮时发青、亮了发白，像机器人的灯眼——换成自己的温白玉，亮色只有暖金
@@ -612,7 +627,7 @@ function figMats(m: Mats): FigMats {
     bz, bzIn, dark, gold, goldDim, relief, band,
     pair: [bz, bzIn], facePair: [face, bzIn], reliefPair: [relief, bzIn], bandPair: [band, bzIn],
     boxwood, groove, eye, slot, lacquer,
-    bone, boneRelief, leaf, mirror, chased, robe, dragon, trim,
+    bone, boneRelief, leaf, mirror, chased, robe, dragon, trim, jade, matte, silk,
   };
 }
 
@@ -992,9 +1007,9 @@ export interface Lever {
   /** 装在哪：颈、肩是躯干上的固定点；右腕那只每帧跟着手腕走，角度照躯干算（读数永远是绝对的下、平、上） */
   root: THREE.Group;
   arm: THREE.Group;
-  bead: THREE.Mesh;
+  zone: THREE.Mesh;
 }
-/** 一根平杆、杆头一粒珠，和幞头展脚同一个模样。杆朝 +X；root.scale.x = -1 就朝 -X */
+/** 一根平杆、杆头一片扁脚尖，和幞头展脚同一个模样。杆朝 +X；root.scale.x = -1 就朝 -X */
 function lever(M: FigMats, len = 0.36): Lever {
   const root = new THREE.Group();
   const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.05, 24), M.dark);
@@ -1007,18 +1022,102 @@ function lever(M: FigMats, len = 0.36): Lever {
   const arm = new THREE.Group();
   arm.position.z = 0.03;
   root.add(arm);
-  const bar = new THREE.Mesh(new RoundedBoxGeometry(len, 0.05, 0.016, 2, 0.007), M.lacquer);
-  bar.position.x = len / 2 + 0.02;
-  arm.add(bar);
+  // 杆头是一片扁的脚尖（和幞头展脚一个样），不是一粒圆珠：圆珠配细杆，评审说像大头针、触角。
+  // 只是读数，不是把手：哑黑，脚尖收到比杆略宽一点（2026-12-22 冷玩：亮黑的球头像扳手，比玉环还像能动的）
+  const tip = new THREE.SphereGeometry(0.03, 16, 10).scale(1.3, 1.05, 0.5).translate(len + 0.02, 0, 0);
+  arm.add(new THREE.Mesh(joined([new RoundedBoxGeometry(len, 0.05, 0.016, 2, 0.007).translate(len / 2 + 0.02, 0, 0), tip]), M.matte));
   const edge = new THREE.Mesh(new RoundedBoxGeometry(len, 0.008, 0.018, 1, 0.003), M.gold);
   edge.position.set(len / 2 + 0.02, 0.019, 0);
   arm.add(edge);
-  // 杆头是一片扁的脚尖（和幞头展脚一个样），不是一粒圆珠：圆珠配细杆，评审说像大头针、触角
-  const bead = new THREE.Mesh(new THREE.SphereGeometry(0.042, 20, 12), M.goldDim);
-  bead.scale.set(1.55, 1.2, 0.42);
-  bead.position.x = len + 0.03;
-  arm.add(bead);
-  return { root: shadowed(root), arm, bead };
+  // 点它：说一声拨不动
+  const zone = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, len, 4, 8).rotateZ(PI / 2).translate(len / 2, 0, 0), new THREE.MeshBasicMaterial({ visible: false }));
+  zone.userData.noShadow = true;
+  arm.add(zone);
+  return { root: shadowed(root), arm, zone };
+}
+
+// =====================================================================
+//  把手：玉环（帽翅两只、腰间一只）；光带：一口气里往下传的「样子」
+// =====================================================================
+
+/** 几件几何并成一件（有索引的和没有的不能并，先都拆开） */
+function joined(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+}
+
+/** 全身只有把手是青玉：玉环、护心镜的镜钮。各一份材质，亮起来互不相干 */
+export interface Pull {
+  /** 挂点：装在帽翅尖、腰带上。转到竖直由 hang() 管 */
+  root: THREE.Group;
+  /** 往下拽多少（世界单位）、眼下晃到多少（弧度，屏幕平面里） */
+  tug: number;
+  sway: number;
+  jade: THREE.MeshPhysicalMaterial;
+  zone: THREE.Mesh;
+  /** 环心在挂点下多少、环的半径（自检用） */
+  ring: { y: number; r: number };
+  /** 挂点停着时的高度 */
+  rest: number;
+  /** 从帽翅尖弯出来的金钩（腰间那只没有） */
+  hook?: THREE.Mesh;
+}
+function pull(M: FigMats, tassel: number, r = 0.1): Pull {
+  const root = new THREE.Group();
+  const ringY = -0.06 - r;
+  const gold = joined([
+    // 挂钩、环下的箍
+    new THREE.TorusGeometry(0.03, 0.009, 6, 16).translate(0, -0.03, 0),
+    new THREE.CylinderGeometry(0.034, 0.04, 0.05, 16).translate(0, ringY - r - 0.035, 0),
+  ]);
+  root.add(new THREE.Mesh(gold, M.gold));
+  const jade = M.jade.clone();
+  root.add(new THREE.Mesh(new THREE.TorusGeometry(r, r * 0.32, 14, 36).translate(0, ringY, 0), jade));
+  // 穗：往下微微放宽，梢头收一点
+  const top = ringY - r - 0.05;
+  const silk = new THREE.LatheGeometry(
+    ([
+      [0.0, 0],
+      [0.026, 0],
+      [0.036, -0.35],
+      [0.05, -0.85],
+      [0.046, -1],
+      [0.0, -1],
+    ] as const).map(([x, y]) => new THREE.Vector2(x, top + y * tassel)),
+    14,
+  );
+  root.add(new THREE.Mesh(silk, M.silk));
+  const h = -top + tassel;
+  const zone = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.17, r + 0.13, h + 0.1, 10), new THREE.MeshBasicMaterial({ visible: false }));
+  zone.position.y = -h / 2;
+  root.add(zone);
+  // 不投影：屏上的影子、银片只认帽翅那根杆（环一直在晃，投下去影子的头尖就糊了）
+  root.traverse((m) => (m.userData.noShadow = true));
+  return { root, tug: 0, sway: 0, jade, zone, ring: { y: ringY, r }, rest: 0 };
+}
+
+/** 光带：一根发光的短棍，斜度就是那一节的样子；摆法见 level7 的 wave()。飞着的时候才可见 */
+export interface Ghost {
+  root: THREE.Group;
+  /** 棍朝哪边（0 朝它的左，π 朝它的右） */
+  side: THREE.Group;
+  arm: THREE.Group;
+  mat: THREE.MeshBasicMaterial;
+}
+function ghost(len = 0.42): Ghost {
+  const root = new THREE.Group();
+  const side = new THREE.Group();
+  const arm = new THREE.Group();
+  // 芯亮、外面一层淡的，两层套着看是一道光，不是一根棍
+  const core = (r: number) => new THREE.CapsuleGeometry(r, len, 4, 10).rotateZ(PI / 2).translate(len / 2, 0, 0);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffa440, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
+  const m = new THREE.Mesh(joined([core(0.013), core(0.026), core(0.044)]), mat);
+  m.renderOrder = 9;
+  m.userData.noShadow = true;
+  arm.add(m);
+  side.add(arm);
+  root.add(side);
+  root.visible = false;
+  return { root, side, arm, mat };
 }
 
 // =====================================================================
@@ -1283,7 +1382,7 @@ function buildArm(M: FigMats, side: 1 | -1, fanBlades: number): Arm {
   thumb.position.set(-0.1, -0.1, 0.03);
   thumb.rotation.z = -0.35;
   hand.add(thumb);
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.06, 24), M.gold);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.06, 24), M.dark);
   cuff.position.y = -0.01;
   hand.add(cuff);
   // 扇装在手板下端、掌后让开一截，扇面微微前倾：举过头全开时让开幞头的右珠（G3 自动检查搜出来的，见幞头那段）
@@ -1483,8 +1582,23 @@ export interface Figure {
    */
   wingZones: { L: THREE.Mesh; R: THREE.Mesh };
   wingRest: { L: THREE.Mesh; R: THREE.Mesh };
-  /** 点了说「手要等气来」的手臂、扇的点区 */
+  /** 把手：帽翅尖上垂的两只玉环，腰带上挂的一只（退回上一手）。挂着、不投影 */
+  pulls: { L: Pull; R: Pull };
+  sash: Pull;
+  /** 护心镜的玉钮 */
+  knob: THREE.MeshPhysicalMaterial;
+  /** 三只玉环照眼下的头姿、各自的 sway、tug 摆正（apply 里也调；只改了 sway 的时候单调它） */
+  hang(): void;
+  /** 护心镜按下去多少 0 … 1 */
+  press(k: number): void;
+  /** 三道光带：帽翅→左肩、左肩→右肩、右肩→右腕 */
+  ghosts: Ghost[];
+  /** 三道光带走的路（躯干局部）。第三条照右臂眼下的姿势现取 */
+  ghostPath(i: number): THREE.Vector3[];
+  /** 点了说「手扳不动」的手臂、扇的点区 */
   limbZones: THREE.Mesh[];
+  /** 其中扇子的那一个 */
+  fanZone: THREE.Mesh;
   /** 举着的右手（捧手） */
   handZone: THREE.Mesh;
   slots: Record<Organ, Slot>;
@@ -1734,6 +1848,10 @@ export function buildFigure(mats: Mats): Figure {
     }
   // 护心镜：胸扇的扣，按它吸气。装在左扇上、压住合缝
   const mirror = new THREE.Group();
+  // 按钮的样子（2026-12-22）：镜子高出胸甲一截，套在一圈铜箍里，按下去陷进箍里。镜钮是玉的
+  const plunger = new THREE.Group();
+  const PROUD = 0.06;
+  const knob = M.jade.clone();
   {
     const at = DL.sh.at(4.02, 0.0, 0.0);
     mirror.position.copy(at.p).add(V(0, 0, 0.012));
@@ -1742,11 +1860,19 @@ export function buildFigure(mats: Mats): Figure {
     disc.rotation.x = PI / 2;
     const bez = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.018, 10, 56), mats.gold);
     bez.position.z = 0.014;
-    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.05, 24, 12, 0, PI * 2, 0, PI / 2), mats.gold);
+    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.078, 28, 14, 0, PI * 2, 0, PI / 2), knob);
     boss.rotation.x = PI / 2;
+    boss.scale.y = 0.7;
     boss.position.z = 0.012;
     // 原来镜面一圈十六粒连珠：浮雕自己有云纹带，拿掉
-    mirror.add(disc, bez, boss);
+    plunger.add(disc, bez, boss);
+    plunger.position.z = PROUD;
+    const collar = new THREE.Mesh(
+      new THREE.LatheGeometry([[0.236, -0.03], [0.275, -0.03], [0.278, 0.03], [0.262, 0.046], [0.24, 0.046], [0.236, -0.03]].map(([x, y]) => new THREE.Vector2(x, y)), 56),
+      M.dark,
+    );
+    collar.rotation.x = PI / 2;
+    mirror.add(plunger, collar);
     DL.d.add(shadowed(mirror));
   }
   const mirrorZone = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.2, 24), new THREE.MeshBasicMaterial({ visible: false }));
@@ -1800,7 +1926,7 @@ export function buildFigure(mats: Mats): Figure {
       m.position.set(x, y, -0.108);
       cav.add(m);
       // 槽口描一道暗金细线（第二轮美术评审：亮金粗边像儿童的形状配对玩具）
-      const line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outline(o), true), 64, 0.0038, 5, true), M.goldDim);
+      const line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outline(o), true), 64, 0.0055, 5, true), M.goldDim);
       line.position.set(x, y, -0.106);
       cav.add(line);
       const zone = new THREE.Mesh(new THREE.BoxGeometry(o === '肺' ? 0.62 : 0.3, o === '脾' ? 0.32 : 0.24, 0.12), new THREE.MeshBasicMaterial({ visible: false }));
@@ -1982,6 +2108,7 @@ export function buildFigure(mats: Mats): Figure {
   const beadRest = {} as { L: THREE.Mesh; R: THREE.Mesh };
   const wingZones = {} as { L: THREE.Mesh; R: THREE.Mesh };
   const wingRest = {} as { L: THREE.Mesh; R: THREE.Mesh };
+  const pulls = {} as { L: Pull; R: Pull };
   {
     const capMat = M.lacquer;
     const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24, 0, PI * 2, 0, PI / 2), capMat);
@@ -2041,6 +2168,17 @@ export function buildFigure(mats: Mats): Figure {
       const zone = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
       zone.position.copy(bead.position);
       f.add(zone);
+      // 环不直接挂在脚尖上，用一根弯金钩挑出去：直挂的话，头左歪、同一侧手臂举着的几种姿态里环躲在手臂后面，只露四成。
+      // 位置是照 __l7.ringVis 在页面里搜的：27 种头、臂的姿态里两只环都看得见大半（数在 LOG 2026-12-22）
+      const at = k === 'R' ? V(L + 0.29, 0.09, 0.2) : V(L - 0.25, 0.02, 0.12);
+      const p = (pulls[k] = pull(M, 0.3));
+      p.root.position.copy(at);
+      p.rest = at.y;
+      const from = k === 'R' ? V(L + 0.05, 0, 0) : V(L - 0.25, 0, 0.01);
+      const bend = k === 'R' ? [V(L + 0.17, 0.0, 0.06), V(L + 0.26, 0.05, 0.16)] : [V(L - 0.25, 0.035, 0.06)];
+      p.hook = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([from, ...bend, at.clone()]), 20, 0.013, 8), M.gold);
+      p.hook.userData.noShadow = true;
+      f.add(p.root, p.hook);
       feet[k] = f;
       beads[k] = bead;
       beadZones[k] = zone;
@@ -2088,7 +2226,19 @@ export function buildFigure(mats: Mats): Figure {
     levers.push(neck, la, ra, wr);
   }
 
-  // ---- 点区：手臂、扇（点了说「手要等气来」）、举着的右手（捧） ----
+  // ---- 腰带右前方挂的玉环：拉一下退回上一手。交互机位从它右前方看过来，手臂垂着、举着都挡不住这里 ----
+  const sash = pull(M, 0.2, 0.085);
+  {
+    const at = belt.at(3.06, -0.62, 0.13);
+    sash.root.position.copy(at.p);
+    torso.add(sash.root);
+  }
+
+  // ---- 光带三道 ----
+  const ghosts = [ghost(), ghost(), ghost()];
+  for (const g of ghosts) torso.add(g.root);
+
+  // ---- 点区：手臂、扇（点了说「手扳不动」）、举着的右手（捧） ----
   const hit = () => new THREE.MeshBasicMaterial({ visible: false });
   const limbZones: THREE.Mesh[] = [];
   for (const a of [L, R]) {
@@ -2172,13 +2322,35 @@ export function buildFigure(mats: Mats): Figure {
   for (const s of segs) for (const m of s.meshes) m.castShadow = false;
   root.traverse((m) => {
     const mesh = m as THREE.Mesh;
-    if (mesh.isMesh && (mesh.material as THREE.MeshBasicMaterial).visible === false) mesh.castShadow = mesh.receiveShadow = false;
+    if (mesh.isMesh && (mesh.userData.noShadow || (mesh.material as THREE.MeshBasicMaterial).visible === false)) mesh.castShadow = mesh.receiveShadow = false;
   });
+  // 护心镜按下去、弹回来都在胸甲的影子里：不投影，省得一按就重画整张影子
+  plunger.traverse((m) => (m.castShadow = false));
   // 铜人是圆柱、球面：纯金属在点光下只剩一条高光，多反一点屋里的环境
   root.traverse((m) => {
     const mesh = m as THREE.Mesh;
     if (mesh.isMesh && !mesh.userData.noShadow) envScale(mesh, 1.5);
   });
+
+  const hangOne = (p: Pull, s: number, tilt: number) => {
+    // 挂点在歪着的头上、右边那只还是镜像的：先把头歪的那点角度转回来，再加上晃
+    p.root.rotation.z = s * (p.sway - tilt);
+    p.root.position.y = p.rest - p.tug;
+  };
+  sash.rest = sash.root.position.y;
+  const hang = () => {
+    hangOne(pulls.L, 1, head.rotation.z + feet.L.rotation.z);
+    hangOne(pulls.R, -1, head.rotation.z + feet.R.rotation.z);
+    hangOne(sash, 1, 0);
+  };
+  const toTorso = (o: THREE.Object3D, p: THREE.Vector3) => torso.worldToLocal(o.localToWorld(p));
+  const ghostPath = (i: number): THREE.Vector3[] => {
+    torso.updateWorldMatrix(true, true);
+    const [, la, ra, wr] = levers.map((lv) => lv.root.position.clone());
+    if (i === 0) return [toTorso(feet.L, V(0.12, 0, 0.05)), V(0.42, 5.0, 0.25), la];
+    if (i === 1) return [la, V(0.32, 4.5, 0.46), V(0, 4.42, 0.56), V(-0.32, 4.5, 0.46), ra];
+    return [ra, toTorso(R.hum, V(0.16, -0.35, 0.2)), toTorso(R.fore, V(0.1, -0.1, 0.2)), toTorso(R.fore, V(0.08, -0.5, 0.18)), wr];
+  };
 
   const wristW = new THREE.Vector3();
   const apply: Figure['apply'] = (a) => {
@@ -2192,6 +2364,7 @@ export function buildFigure(mats: Mats): Figure {
     R.wrist.getWorldPosition(wristW);
     torso.worldToLocal(wristW);
     levers[3].root.position.copy(wristW).add(V(-0.1, 0.0, 0.14));
+    hang();
   };
 
   return {
@@ -2213,7 +2386,15 @@ export function buildFigure(mats: Mats): Figure {
     beadRest,
     wingZones,
     wingRest,
+    pulls,
+    sash,
+    knob,
+    hang,
+    press: (k: number) => void (plunger.position.z = PROUD - 0.052 * k),
+    ghosts,
+    ghostPath,
     limbZones,
+    fanZone,
     handZone,
     slots,
     organs,

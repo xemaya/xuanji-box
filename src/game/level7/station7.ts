@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Ctx } from '../ctx';
 import { shadowed, SUNLIT, variant } from '../mats';
@@ -57,6 +58,8 @@ export interface Station7 {
   /** 朱漆盘：五件脏器摆在盘里的位置（高座局部） */
   tray: THREE.Group;
   trayAt: Record<string, THREE.Vector3>;
+  /** 朱漆盘升到腰前（1）、落回座面（0）：装脏器用近景，盘和槽口才同框 */
+  liftTray(k: number): void;
   /** 四片银（头、左臂、右臂、扇）和一道身形的刻线 */
   silver: THREE.MeshStandardMaterial[];
   screen: THREE.Group;
@@ -227,27 +230,31 @@ export function buildStation7(ctx: Ctx): Station7 {
     const bottom = new THREE.Mesh(new RoundedBoxGeometry(2.6, 0.06, 0.95, 2, 0.025), lac);
     bottom.position.y = 0.03;
     tray.add(bottom);
+    const walls: THREE.BufferGeometry[] = [];
     for (const [w, d, x, z] of [
       [2.6, 0.06, 0, 0.445],
       [2.6, 0.06, 0, -0.445],
       [0.06, 0.95, 1.27, 0],
       [0.06, 0.95, -1.27, 0],
     ] as const) {
-      const r = new THREE.Mesh(new RoundedBoxGeometry(w, 0.16, d, 2, 0.02), lacIn);
-      r.position.set(x, 0.1, z);
-      tray.add(r);
+      walls.push(new RoundedBoxGeometry(w, 0.16, d, 2, 0.02).translate(x, 0.1, z));
     }
+    tray.add(new THREE.Mesh(mergeGeometries(walls)!, lacIn));
     // 盘沿一圈金：四根细条压在盘壁顶上
+    const lips: THREE.BufferGeometry[] = [];
     for (const [w, d, x, z] of [
       [2.64, 0.075, 0, 0.445],
       [2.64, 0.075, 0, -0.445],
       [0.075, 0.96, 1.27, 0],
       [0.075, 0.96, -1.27, 0],
     ] as const) {
-      const lip = new THREE.Mesh(new RoundedBoxGeometry(w, 0.02, d, 2, 0.008), mats.gold);
-      lip.position.set(x, 0.185, z);
-      tray.add(lip);
+      lips.push(new RoundedBoxGeometry(w, 0.02, d, 2, 0.008).translate(x, 0.185, z));
     }
+    // 盘升到近景里，亮金的盘沿正好把斜阳照进镜头、糊成一片白：盘沿用哑一些的金
+    const lipGold = mats.gold.clone();
+    lipGold.roughness = 0.62;
+    lipGold.color.multiplyScalar(0.55);
+    tray.add(new THREE.Mesh(mergeGeometries(lips)!, lipGold));
     const order = ['肝', '心', '脾', '肺', '肾'];
     order.forEach((o, i) => (trayAt[o] = new THREE.Vector3(-0.96 + i * 0.48, 0.1, 0)));
     shadowed(tray);
@@ -256,6 +263,24 @@ export function buildStation7(ctx: Ctx): Station7 {
       if (mesh.isMesh) envScale(mesh, 0.3);
     });
   }
+
+  // 托盘的两根铜杆：落着的时候缩在座里、不显；盘升起来，杆跟着从座面里抽出来
+  const TRAY_UP = 3.12;
+  const posts = new THREE.Mesh(
+    mergeGeometries(
+      [-0.8, 0.8].flatMap((x) => [new THREE.CylinderGeometry(0.045, 0.045, 1, 16).translate(x, 0.5, 0), new THREE.CylinderGeometry(0.028, 0.028, 1, 16).translate(x, 1.5, 0)]),
+    )!,
+    mats.bronze,
+  );
+  posts.position.copy(tray.position);
+  posts.visible = false;
+  posts.castShadow = posts.receiveShadow = true;
+  stand.add(posts);
+  const liftTray = (k: number) => {
+    tray.position.y = TRAY_UP * k;
+    posts.visible = k > 0.001;
+    posts.scale.y = Math.max(0.001, (TRAY_UP * k) / 2);
+  };
 
   // ---- 漆屏：黑漆座屏，屏心 AI 漆面（四边螺钿缠枝），中间平脱银片的舞姿 ----
   const screen = new THREE.Group();
@@ -527,5 +552,5 @@ export function buildStation7(ctx: Ctx): Station7 {
     });
   };
 
-  return { root, seat, tray, trayAt, silver, screen, fill, rim, bake };
+  return { root, seat, tray, trayAt, liftTray, silver, screen, fill, rim, bake };
 }

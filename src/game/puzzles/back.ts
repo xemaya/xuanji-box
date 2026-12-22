@@ -78,7 +78,7 @@ export function buildBack(ctx: Ctx): void {
   const rot = state.get<number[]>('shell_rot', TILES.map((t) => t.start));
   if (!state.has('seal_back') && trace(rot).done) rot[0] = (rot[0] + 1) % 6;
   let solved = state.has('seal_back');
-  const tiles: { g: THREE.Group; mat: THREE.MeshStandardMaterial }[] = [];
+  const tiles: { g: THREE.Group; lines: THREE.MeshStandardMaterial[] }[] = [];
 
   const drawTile = (channels: [number, number][]) => {
     const S = 256;
@@ -130,25 +130,29 @@ export function buildBack(ctx: Ctx): void {
     );
     cap.position.z = 0.07;
     g.add(cap);
-    const tex = canvasTex(drawTile(def.channels));
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      color: 0xd9a94e,
-      metalness: 1,
-      roughness: 0.3,
-      emissiveMap: tex,
-      emissive: 0xff9a2a,
-      emissiveIntensity: 0,
-      transparent: true,
-      depthWrite: false,
+    // 一条纹一张面：刻了两条的片，只亮接通的那条
+    const lines = def.channels.map((ch, n) => {
+      const tex = canvasTex(drawTile([ch]));
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        color: 0xd9a94e,
+        metalness: 1,
+        roughness: 0.3,
+        emissiveMap: tex,
+        emissive: 0xff9a2a,
+        emissiveIntensity: 0,
+        transparent: true,
+        depthWrite: false,
+      });
+      // 纹样面：尖顶六边形，UV 取自位置所以转 30° 不影响贴图朝向
+      const top = new THREE.Mesh(new THREE.CircleGeometry(HR - 0.02, 6, Math.PI / 6), mat);
+      top.position.z = 0.102 + n * 0.0015;
+      top.renderOrder = 2;
+      g.add(top);
+      return mat;
     });
-    // 纹样面：尖顶六边形，UV 取自位置所以转 30° 不影响贴图朝向
-    const top = new THREE.Mesh(new THREE.CircleGeometry(HR - 0.02, 6, Math.PI / 6), mat);
-    top.position.z = 0.102;
-    top.renderOrder = 2;
-    g.add(top);
     g.rotation.z = -rot[i] * (Math.PI / 3);
-    tiles.push({ g, mat });
+    tiles.push({ g, lines });
 
     let turning = false;
     input.add(g, {
@@ -175,11 +179,13 @@ export function buildBack(ctx: Ctx): void {
 
   let lastPowered = 0;
   const refresh = (quiet = false) => {
-    const { powered, done } = trace(rot);
+    const { powered, lit, done } = trace(rot);
     tiles.forEach((t, i) => {
-      const to = powered.has(i) ? 1.2 : 0;
-      const from = t.mat.emissiveIntensity;
-      if (from !== to) void tween(0.3, (k) => (t.mat.emissiveIntensity = from + (to - from) * k));
+      t.lines.forEach((mat, n) => {
+        const to = lit.has(`${i}:${n}`) ? 1.2 : 0;
+        const from = mat.emissiveIntensity;
+        if (from !== to) void tween(0.3, (k) => (mat.emissiveIntensity = from + (to - from) * k));
+      });
     });
     if (!quiet && powered.size > lastPowered) sfx.bell(660 + powered.size * 55, 0.04, 0, 0.8);
     lastPowered = powered.size;
@@ -204,7 +210,7 @@ export function buildBack(ctx: Ctx): void {
     ctx.seals.light('back');
     sfx.solve();
     input.locked = false;
-    hud.say('蛇首归位，玄武门开了。', 4);
+    hud.say('金线接通了，玄武门开了。', 4);
   };
 
   addSubView(ctx, 'shell', 'back', [CX, 0, 0.1], 3.3, { zone: [CX, 0, 2.1, 2.1], label: '龟甲', enabled: () => !solved });

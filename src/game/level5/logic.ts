@@ -35,7 +35,7 @@ export const SEATS: readonly (readonly [number, number])[] = [
 ];
 /** 设计稿里的名字（求解器、文档用） */
 export const SEAT_NAMES = ['承日座', '中窗下', '东窗下', '案后', '东北角', '照壁前', '西窗下', '照壁侧'] as const;
-/** 游戏里说的名字（诚实条件 5：不叫「承日座」） */
+/** 提示里说的名字（诚实条件 5：不叫「承日座」） */
 export const SEAT_SAY = ['窗下的铜座', '中窗下的镜台', '东窗下的镜台', '案后的镜台', '东北角的镜台', '照壁前的镜台', '西窗下的镜台', '照壁侧的镜台'] as const;
 /** 「…上的镜子」用的短说法：窗下铜座上的、东窗下镜台上的（不然一句里两个「的」） */
 const on = (seat: number) => `${SEAT_SAY[seat].replace('的', '')}上的`;
@@ -154,12 +154,12 @@ export interface Target {
 }
 
 /**
- * 屏门（教学一拍）：透光镜 + 铜镜；屏门心的小圆玉刻一小圈日光镜铭，要日光镜的花正、走 3 格。
+ * 屏门（教学一拍）：透光镜 + 铜镜；屏门心的小圆玉刻一只小鸟，要日光镜的花正、走 3 格。
  * 开局：透光镜在窗下铜座上朝北（揭示那一下放上去的），铜镜立在东窗下。
  */
 export const MEN: Target = { name: 'l5.men', mirrors: ['日', null], D: { 日: 3 }, start: [[0, 0], [2, 0]] };
 /**
- * 璧（合璧）：透光镜 + 昭明镜 + 铜镜；外圈日光镜铭要日光镜的花走 11 格，内圈昭明镜铭要昭明镜的花走 5 格，两朵都正。
+ * 璧（合璧）：透光镜 + 昭明镜 + 铜镜；外圈的鸟要日光镜的花走 11 格，内圈的花要昭明镜的花走 5 格，两朵都正。
  * 开局就是屏门开的那一刻：铜镜在窗下铜座上朝北、透光镜在照壁前，昭明镜在屏座的抽屉里。
  */
 export const BI: Target = { name: 'l5.bi', mirrors: ['日', '月', null], D: { 日: 11, 月: 5 }, start: [[5, 2], [-1, 0], [0, 0]] };
@@ -267,7 +267,7 @@ export function filled(target: Target, r: Trace): Pic[] {
 export const done = (target: Target, st: St) => filled(target, trace(target.mirrors, st)).length === Object.keys(target.D).length;
 
 /**
- * 照壁上那一圈此刻什么样（诚实条件 4：三种错各有各的样子，不渐亮；这里只报事实，画面照着画）。
+ * 照壁上那一圈此刻什么样（诚实条件 4：三种错各有各的样子，不渐亮；这里只报事实，画面照着画，字幕照着说）。
  * - full：这一圈满了；
  * - pic：落在璧上、是这一圈的那朵花（没有就是 null）；
  * - others：落在璧上的别的花（认错镜：另一面镜子的花压在这一圈上）。
@@ -427,11 +427,13 @@ export function mirrorName(target: Target, m: number): string {
   const k = target.mirrors[m];
   return k === '日' ? '透光镜' : k === '月' ? '昭明镜' : '铜镜';
 }
+/** 提示里带上认得出的样子：昭明镜系着红绳 */
+const hintName = (target: Target, m: number) => (target.mirrors[m] === '月' ? '系红绳的昭明镜' : mirrorName(target, m));
 
 /** 第三档那一手怎么说（场景里同时让那面镜子或那个座闪一下） */
 export function moveText(target: Target, st: St, mv: Move): string {
   const m = Number(mv.match(/\d/)![0]);
-  const name = mirrorName(target, m);
+  const name = hintName(target, m);
   const seat = st[m][0];
   if (mv.startsWith('右转')) return seat === SUN_SEAT ? `点一下${on(seat)}${name}，让它往下一个方向送光。` : `点一下${on(seat)}${name}，转一格。`;
   if (mv.startsWith('左转')) return `把${on(seat)}${name}往回拧一格。`;
@@ -439,10 +441,10 @@ export function moveText(target: Target, st: St, mv: Move): string {
   if (mv.startsWith('挪')) return `把${on(seat)}${name}拖到${SEAT_SAY[Number(mv.split('@')[1])]}上。`;
   if (mv.startsWith('换')) {
     const k = Number(mv[2]);
-    return `把${on(seat)}${name}拖到${SEAT_SAY[st[k][0]]}上，和那面${mirrorName(target, k)}对调。`;
+    return `把${on(seat)}${name}拖到${SEAT_SAY[st[k][0]]}上，和那面${hintName(target, k)}对调。`;
   }
   const s = Number(mv.split('@')[1]);
-  return `在物品栏选中${name}，点${SEAT_SAY[s]}放上去。`;
+  return `在物品栏选中${mirrorName(target, m)}，点${SEAT_SAY[s]}放上去。`;
 }
 
 /** 读档：存的摆法坏了（手改过、别的版本）就回这一段的开局 */
@@ -496,7 +498,7 @@ export const L5_ITEM = { tong: 'l5_tongjing', zhao: 'l5_zhaoming' } as const;
 export const L5_KEEP = ['lens'];
 
 /** 结局字卡和师父那一条 */
-export const MASTER_NOTE = '自非亭午夜分，\n不见曦月。\n午以日照璧，夜以月照匣。\n若忘其时，试问黄钟。';
+export const MASTER_NOTE = '「自非亭午夜分，不见曦月。」\n不到正午，见不着日头；\n不到半夜，见不着月亮。\n正午，拿日光照这块玉。\n半夜，拿月光照那只匣子。\n忘了时辰，就听钟。';
 
 type Has = (f: string) => boolean;
 type Get = <T>(k: string, def: T) => T;
@@ -576,7 +578,7 @@ export function hintsL5(has: Has, get: Get): string[] {
   if (sc.phase === 'pre') {
     const lensSeat = sc.st[LENS][0];
     return [
-      '南窗的日光正落在窗下那只铜座上，座上空着。',
+      '南窗的日光正落在窗下那只铜座上，座上还空着。',
       lensSeat < 0
         ? '在物品栏选中透光镜，点窗下的铜座，把它放上去。'
         : lensSeat === SUN_SEAT
@@ -585,7 +587,7 @@ export function hintsL5(has: Has, get: Get): string[] {
     ];
   }
   if (sc.phase === 'after')
-    return sc.pastNoon ? ['日影过了正午。点窗下铜座上的透光镜，收回来。'] : ['璧孔里退出来一条，点开读读。'];
+    return sc.pastNoon ? ['正午过了。点窗下铜座上的透光镜，收回来。'] : ['玉璧中间的孔里退出来一小卷纸，点开读读。'];
   const t = sc.target;
   const st = sc.st;
   const r = trace(t.mirrors, st);
@@ -596,59 +598,77 @@ export function hintsL5(has: Has, get: Get): string[] {
     const lensPic = r.pics['日'];
     const reversed = r.hit && !!lensPic && lensPic.flips % 2 === 1;
     return [
-      '光够得着屏门吗？东窗下还立着一面镜子；镜子按住拖得动，放得到别的镜台上。照壁的屏门心嵌着一小块圆玉，刻的是你镜背上那一圈字。',
-      (reversed ? '门上的字是反的。' : '光要落到屏门心的小圆玉上，字要正、大小正好。') + '窗下那只铜座上，不一定非放你的镜子。',
+      '光够得着屏门吗？东窗下还立着一面镜子；镜子按住拖得动，放得到别的镜台上。照壁的门心嵌着一小块圆玉，刻的就是你镜背上那只鸟。',
+      (reversed ? '门上的鸟飞反了。' : '光要落到屏门心的小圆玉上，鸟要朝得对、大小正好。') + '窗下那只铜座上，不一定非放你的镜子。',
       third,
     ];
   }
-  const first = '外圈刻的是透光镜背上的铭，内圈是昭明镜的。比比你的花和刻圈谁大。';
+  const first = '玉上刻了两圈：外圈是透光镜背上的鸟，内圈是昭明镜背上的花。比一比，光影和刻的谁大。';
   return [
-    sc.zhaoInDrawer ? `屏座的抽屉退出来了，里面是一面镜子，先拿起来。${first}` : first,
-    '花走得越远越大；字反了，再照一次会怎样？（臨鑑而立，景到）',
-    sc.zhaoInDrawer ? '点屏座抽屉里的昭明镜，拿起来。' : third,
+    sc.zhaoInDrawer ? `照壁脚下的抽屉开了，里面是一面镜子，先拿起来。${first}` : first,
+    '光离开那面镜子以后，走得越远，影子越大。影子反了，再照一面镜子会怎样？',
+    sc.zhaoInDrawer ? '点抽屉里的昭明镜，拿起来。' : third,
   ];
 }
 
-// ---- 合影。日、月两圈都照满时，三个调焦滑块从璧缘露出来。
-// 模拟三处等距支承的偏移。差动使星影平移，同动改变影的大小。刻孔不动。
-export type Focus5 = readonly [number, number, number];
-export const FOCUS_START: Focus5 = [1, 4, 2];
-export const FOCUS_TRUE: Focus5 = [4, 1, 5];
+// ---- 合影。日、月两圈都照满时，璧心推出一面小铜盘：盘上七个孔、七点糊开的光。
+// 盘边一圈铜环，环上一枚玉钮，转一个量：偏得越多，光影越大、越歪、越糊；转到位，七点落进七孔。
+// （2026-12-22 小改：原来是三枚滑钮，各管一个方向的平移，三个一起动才改大小。）
+export const FOCUS_MAX = 6;
+export const FOCUS_START = 0;
+export const FOCUS_TRUE = 4;
 export const FOCUS_KEY = 'l5_focus';
 export const FOCUS_LOCK = 'l5_focused';
-export const focusAxis = (i: number) => Math.PI / 2 + i * Math.PI * 2 / 3;
-export function readFocus(value: unknown): Focus5 {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(x => Number.isInteger(x) && x >= 0 && x <= 6)) return FOCUS_START;
-  return [value[0], value[1], value[2]];
+/** 旧档存的是三枚滑钮的三个数：那时没合上的，从头转 */
+export const readFocus = (v: unknown): number => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= FOCUS_MAX ? (v as number) : FOCUS_START);
+export const adjustFocus = (stop: number): number => Math.max(0, Math.min(FOCUS_MAX, Math.round(stop)));
+/** 光影此刻的样子：scale 大小、turn 歪多少（弧度）、blur 糊多少（0 清楚 … 1 最糊） */
+export function focusImage(s: number) {
+  // 越往外一档差得越少：起始那档收在「七点各挨着自己那个孔」的范围里，对得上号（冷玩 2026-12-22）；正解两边那两档照样看得出没合上
+  const d = s - FOCUS_TRUE;
+  const a = Math.abs(d);
+  const g = Math.sign(d);
+  return { scale: 1 - g * (0.085 * a - 0.00625 * a * a), turn: -g * (0.145 * a - 0.01375 * a * a), blur: Math.min(1, a / 3) };
 }
-export function adjustFocus(s: Focus5, i: number, stop: number): Focus5 {
-  const n: [number, number, number] = [...s];
-  n[i] = Math.max(0, Math.min(6, Math.round(stop)));
-  return n;
-}
-export function imageShift(s: Focus5) {
-  let x = 0, y = 0, scale = 1;
-  s.forEach((v, i) => {
-    const d = v - FOCUS_TRUE[i];
-    x += .084 * d * Math.cos(focusAxis(i));
-    y += .084 * d * Math.sin(focusAxis(i));
-    scale += .065 * d;
-  });
-  return { x, y, scale };
-}
-export function focused(s: Focus5): boolean {
-  const v = imageShift(s);
-  return Math.hypot(v.x, v.y, v.scale - 1) < .001;
-}
-export function focusHints(s: Focus5) {
-  const v = imageShift(s);
-  const offset = Math.hypot(v.x, v.y);
-  const direction = Math.abs(v.x) > Math.abs(v.y) ? v.x > 0 ? '右' : '左' : v.y > 0 ? '上' : '下';
+export const focused = (s: number): boolean => Math.abs(s - FOCUS_TRUE) < 1e-6;
+export function focusHints(s: number) {
   return [
-    '璧上的七处镶口与七点光，是同一把斗。看准一颗星，再看看斗柄的长短。',
-    offset > .03
-      ? `星影偏${direction}。滑钮往外推，光就往那枚钮靠。三枚一起往外，斗会变大。`
-      : `斗心已合。影子偏${v.scale > 1 ? '大' : '小'}，让三枚钮一起往${v.scale > 1 ? '里收' : '外推'}。`,
-    '从靠近璧心的第一道刻痕起数。上钮到第五道，左下到第二道，右下到第六道。',
+    '铜盘上七个孔、七点光，是同一个形状。盘边的铜环转得动。',
+    `拖着环上那枚玉钮转。眼下七点光${s < FOCUS_TRUE ? '比孔散得开，顺时针转，它们就收拢' : s > FOCUS_TRUE ? '比孔挤得紧，逆时针转，它们就散开' : '正落在孔里'}。`,
+    '玉钮停在从左边数起的第五道刻痕上，七点光正好落进七个孔。',
   ];
+}
+
+// ---- 玉上眼下的样子，用白话说一遍（光每落到屏门、玉璧上一次说一句；近观里点玉璧再说一遍）。
+// 只说屏上看得见的：大了小了、左右反没反。不说为什么（诚实条件 1）。
+const PIC_SAY: Record<Pic, string> = { 日: '鸟影', 月: '花影' };
+export function readImage(target: Target, r: Trace): string {
+  if (!r.hit) return '';
+  const door = target.mirrors.length === 2;
+  const rings = ringState(target, r);
+  const out: string[] = [];
+  for (const { key: k, full, pic, D } of rings) {
+    if (!pic) continue;
+    if (full) out.push(door ? '小鸟亮了' : k === '日' ? '外圈的鸟亮了' : '内圈的花亮了');
+    else {
+      const size = pic.len > D ? '比刻的大' : pic.len < D ? '比刻的小' : '和刻的一样大';
+      out.push(`${PIC_SAY[k]}${size}，${pic.flipped ? (pic.len === D ? '左右却是反的' : '左右也是反的') : '方向是对的'}`);
+    }
+  }
+  if (!out.length) return '光落在上面，只有一团白，没有花样。';
+  return out.join('；') + '。';
+}
+
+/**
+ * 头一回没合上时说的：只说没合上、走近看看，不替玩家比（冷玩 2026-12-22：一没合上就念「大了、反了」，把该自己看的说完了）。
+ * 同一处第二回起、或者自己去点玉，才说 readImage 那样细的。
+ */
+export function readMiss(target: Target, r: Trace): string {
+  if (!r.hit) return '';
+  const rings = ringState(target, r);
+  if (!rings.some(({ pic }) => pic)) return readImage(target, r);
+  if (target.mirrors.length === 2) return '影子落在屏门上，和门心刻的没合上。走近看看。';
+  const lit = rings.find(({ full }) => full);
+  if (lit) return lit.key === '日' ? '外圈的鸟亮了，内圈还没有。走近看看。' : '内圈的花亮了，外圈还没有。走近看看。';
+  return '影子落在玉璧上，和刻的没合上。走近看看。';
 }

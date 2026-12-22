@@ -48,7 +48,7 @@ const gears = {
         out.push([`${g}→${p}`, { ...s, [g]: p }]);
       }
     }
-    // 铜板右下角的「复」钮：三枚轮子退回开局，小齿轮落回手里（right.ts）。没有它，轮系有 3 个死局。
+    // 铜板右下角的复位钮：三枚轮子退回开局，小齿轮落回手里（right.ts）。没有它，轮系有 3 个死局。
     // 只做「取下小齿轮」也能消掉死局，但乱拨碰对会升到 17.5%（过了 deduce 的 15% 线），复原是 7.8%
     if (s.L !== GEAR_START.L || s.M !== GEAR_START.M || s.S !== null) out.push(['复', { ...GEAR_START }]);
     return out;
@@ -337,12 +337,11 @@ const l5Model = (t) => ({
 });
 const men5 = l5Model(L5_MEN_T);
 const bi5 = l5Model(L5_BI_T);
-import { FOCUS_START, adjustFocus, focused } from '../../src/game/level5/logic.ts';
+import { FOCUS_MAX, FOCUS_START, adjustFocus, focused } from '../../src/game/level5/logic.ts';
 const focus5 = {
-  name: 'l5.focus', family: 'slide', start: FOCUS_START, key: s => s.join(''),
-  // 点任意一格可直达，不能把一次拨动算作连续六步。
-  moves: s => s.flatMap((from, i) => Array.from({ length: 7 }, (_, j) => j).filter(j => j !== from)
-    .map(j => [`${i}→${j}`, adjustFocus(s, i, j)])),
+  // 一枚玉钮、七档（2026-12-22 小改以前是三枚滑钮、343 个位置）。拖一下或点一道刻痕就到，不能把一次转动算作连续几步。
+  name: 'l5.focus', family: 'slide', start: FOCUS_START, key: s => String(s),
+  moves: s => Array.from({ length: FOCUS_MAX + 1 }, (_, j) => j).filter(j => j !== s).map(j => [`转到${j}`, adjustFocus(j)]),
   goal: focused,
 };
 Object.assign(MECHS, { men5, bi5, focus5 });

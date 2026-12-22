@@ -339,24 +339,26 @@ export class Hud {
    * 笺：{字} 镜下发亮的字（平时也看得见）。
    * tabs：一册书的几页，上面一排页签，点了换页（同一张笺，不重新弹出）。
    */
-  showNote(n: { title: string; body: string; sign?: string }, tabs?: { labels: string[]; at: number; go: (i: number) => void }): Promise<void> {
+  showNote(n: { title: string; body: string; sign?: string; pic?: () => string }, tabs?: { labels: string[]; at: number; go: (i: number) => void }): Promise<void> {
     const body = n.body
       .split('\n')
       .map((ln) => `<p>${ln.replace(/\{(.)\}/g, '<b class="hid">$1</b>')}</p>`)
       .join('');
+    // 带图的笺竖读时比窄屏宽，字会被挤到纸外：竖拿手机先横读
+    let flat = this.horizontal || (!!n.pic && matchMedia('(max-width: 640px) and (orientation: portrait)').matches);
     const open = !this.note.classList.contains('hidden');
     // 信笺一铺开就收掉底下的字幕：开局那句教程、「获得××」原来都挂在信上、压着「收起」（换页不收）
     if (!open) this.hush();
     const tabRow = tabs ? `<div class="note-tabs">${tabs.labels.map((l, i) => `<button class="note-tab${i === tabs.at ? ' on' : ''}" data-i="${i}">${l}</button>`).join('')}</div>` : '';
-    this.note.innerHTML = `${tabRow}<div class="paper${this.horizontal ? ' horizontal' : ''}${open && tabs ? ' flip' : ''}"><h2>${n.title}</h2><div class="body">${body}</div>${n.sign ? `<div class="sign">${n.sign}</div>` : ''}</div><div class="paper-row"><button class="note-mode">${this.horizontal ? '竖读' : '横读'}</button><button class="note-close">收起</button></div>`;
+    this.note.innerHTML = `${tabRow}<div class="paper${flat ? ' horizontal' : ''}${open && tabs ? ' flip' : ''}"><h2>${n.title}</h2>${n.pic ? n.pic() : ''}<div class="body">${body}</div>${n.sign ? `<div class="sign">${n.sign}</div>` : ''}</div><div class="paper-row"><button class="note-mode">${flat ? '竖读' : '横读'}</button><button class="note-close">收起</button></div>`;
     const mode = this.note.querySelector<HTMLButtonElement>('.note-mode')!;
     const paper = this.note.querySelector<HTMLElement>('.paper')!;
     paper.tabIndex = 0;
     mode.onclick = () => {
-      this.horizontal = !this.horizontal;
-      paper.classList.toggle('horizontal', this.horizontal);
+      this.horizontal = flat = !flat;
+      paper.classList.toggle('horizontal', flat);
       paper.scrollTo(0, 0);
-      mode.textContent = this.horizontal ? '竖读' : '横读';
+      mode.textContent = flat ? '竖读' : '横读';
     };
     if (tabs)
       this.note.querySelectorAll<HTMLButtonElement>('.note-tab').forEach((b) => {

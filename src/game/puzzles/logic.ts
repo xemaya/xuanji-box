@@ -15,8 +15,23 @@ export const LOCK_RINGS: { chars: string[]; target: number; start: number }[] = 
 /** 朱雀面钥孔：钥齿的正解（0..3 四档）。只在透光镜下才能从锁里看到 */
 export const KEY_TARGET = [2, 0, 3, 1];
 
-/** 天盘三环开局各转了几格（每格 30°）；三环都回到 0 就拼回北斗 */
-export const RING_START = [4, 7, 10];
+/** 天盘三环开局各转了几格（每格 30°，点一下退一格）；三环都回到 0 就拼回北斗。都不超过六下 */
+export const RING_START = [4, 6, 5];
+
+/**
+ * 哪几环亮着（内、中、外）。盘心、盘边各有一颗不动的星，亮从这两头来：
+ * 内环对上盘心就亮，外环对上盘边就亮，中环要对上一条已经亮着的邻环。
+ */
+export function ringsLit(steps: readonly number[]): [boolean, boolean, boolean] {
+  const [a, b, c] = steps.map((s) => s % 12 === 0);
+  return [a, b && (a || c), c];
+}
+
+/** 相邻两环的线头碰上了，却都没连到不动的星：看着接上了，亮不起来 */
+export function ringsFloat(steps: readonly number[]): boolean {
+  const [a, b, c] = steps;
+  return b !== 0 && (a === b || b === c);
+}
 
 // ---------------------------------------------------------------- 白虎面：轮系
 // 模数 0.04：节圆半径 = 0.02 × 齿数
@@ -40,11 +55,11 @@ export const PEGS: Record<PegId, [number, number]> = {
 };
 const MESH_EPS = 0.016;
 
-/** 开局：大轮、中轮摆成一条走不通的岔路，小齿轮还在物品栏。铜板右下角的「复」钮也把轮系拨回这里 */
+/** 开局：大轮、中轮摆成一条走不通的岔路，小齿轮还在物品栏。铜板右下角的复位钮也把轮系拨回这里 */
 export const GEAR_START: Readonly<Record<'L' | 'M' | 'S', PegId | null>> = { L: 'B', M: 'E', S: null };
 
 /**
- * 眼下这副摆法还接得通吗（不按「复」钮、只靠挪轮子和补小齿轮）。
+ * 眼下这副摆法还接得通吗（不按复位钮、只靠挪轮子和补小齿轮）。
  * 接不通的就是死局：比如开局直接把小齿轮装上闲桩，三枚轮子就一步也挪不动了。
  */
 export function trainSolvable(place: Partial<Record<'L' | 'M' | 'S', PegId | null>>): boolean {
@@ -147,15 +162,17 @@ function neighbour(tile: number, edge: number): { tile: number; edge: number } |
 }
 
 /** 纯逻辑：给定七片各自的转数，返回通了电的片与是否到尾 */
-export function trace(rot: number[]): { powered: Set<number>; done: boolean } {
+export function trace(rot: number[]): { powered: Set<number>; lit: Set<string>; done: boolean } {
   const powered = new Set<number>();
+  /** 「片:第几条纹」：有的片上刻了两条，只有接通的那条亮 */
+  const lit = new Set<string>();
   let done = false;
   const seen = new Set<string>();
   const walk = (tile: number, inEdge: number) => {
     const key = `${tile}:${inEdge}`;
     if (seen.has(key)) return;
     seen.add(key);
-    for (const [a, b] of TILES[tile].channels) {
+    for (const [n, [a, b]] of TILES[tile].channels.entries()) {
       // 顺时针转 rot 步后，原来在 a 的端口到了 a - rot
       const ea = (((a - rot[tile]) % 6) + 6) % 6;
       const eb = (((b - rot[tile]) % 6) + 6) % 6;
@@ -164,11 +181,12 @@ export function trace(rot: number[]): { powered: Set<number>; done: boolean } {
       else if (eb === inEdge) out = ea;
       if (out < 0) continue;
       powered.add(tile);
-      const n = neighbour(tile, out);
-      if (n === 'sink') done = true;
-      else if (n) walk(n.tile, n.edge);
+      lit.add(`${tile}:${n}`);
+      const next = neighbour(tile, out);
+      if (next === 'sink') done = true;
+      else if (next) walk(next.tile, next.edge);
     }
   };
   walk(SOURCE.tile, SOURCE.edge);
-  return { powered, done };
+  return { powered, lit, done };
 }

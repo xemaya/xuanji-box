@@ -8,7 +8,7 @@
  *   每一步按下面的顺序归一类（只取第一个命中的）：
  *     pickup  act === 'take'（拿起来、捡走）
  *     guess   要某条 know 才知道怎么做，但不知道也试得出来：blind ≤ BRUTE，或 sweep（一路扫过去就看得见答案）
- *             「不知道」= 完全不懂这套文化知识的人；常识也算线索（METHOD 四·2）
+ *             「不知道」= 完全不懂文化知识的人；解法不许靠游戏外的知识（METHOD 四·2）
  *     told    要的 know 就写在这个地方（同一处给出、没用工具），或步骤自己标了 told
  *     aha     要的 know 来自别处、或要用贯穿工具才看得见，而且试不出来
  *     deduce  没有 know 门槛，但机关本身要想：minMoves ≥ 4、乱拨碰对的概率 ≤ 15%、状态 ≥ 20，
@@ -246,7 +246,7 @@ export function analyzeLevel(spec) {
   const toolSteps = steps.filter(usesTool);
   const toolReveals = new Set(toolSteps.flatMap((s) => s.gives.filter((f) => kind(f) === 'know')));
 
-  // ---- 文化即解法：解法依赖带 culture 标注的知识
+  // ---- 要玩家自己带来的知识（标了 culture 的线索）：应当是 0
   const culture = steps.filter((s) => s.needs.some((f) => knowMeta[f.slice(5)]?.culture || knowMeta[f]?.culture));
 
   const count = (c) => [...cls.values()].filter((v) => v === c).length;

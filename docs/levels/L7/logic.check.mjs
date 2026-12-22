@@ -54,12 +54,27 @@ ok(!L.sung(L.POSE_START) && L.lit(L.POSE_START).join() === 'true,false,false,fal
   const [has, get] = store({ l7_hehui: true, l7_pose: [...L.POSE_START] });
   const h = L.hintsL7(has, get);
   ok(h.length === 3 && h[2] === L.moveText(L.SOLUTION[0]), '顉颐时提示三档，第三档是从当前姿态算的下一手');
-  ok(h[1].includes('小展脚') && h[1].includes('最先送'), '第二档讲「样子」看小展脚、讲倒着排');
-  ok(!h[0].includes('三口气'), '气没通时第一档不说「三口气就全换一遍」');
+  ok(/头的样子传给左臂.*左臂刚才的样子传给右臂.*右臂刚才的样子传给扇子/.test(h[1]) && h[1].includes('最先'), '第二档讲一口气怎么传、讲倒着排');
+  ok(/帽翅/.test(h[0]) && /护心镜/.test(h[0]) && !h[0].includes('三口气'), '第一档说清能动的是哪两样；气没通时不说「三口气就都换过一遍」');
   const [has2, get2] = store({ l7_hehui: true, l7_pose: [0, 2, 2, 2, 3] });
-  ok(L.hintsL7(has2, get2)[0].includes('三口气'), '气通了第一档加一句「三口气就全换一遍」');
+  ok(L.hintsL7(has2, get2)[0].includes('三口气'), '气通了第一档加一句「三口气就都换过一遍」');
   ok(L.hintsL7(...store({ l7_hehui: true, l7_liu: true, l7_wu: true, l7_xin: true })).length === 0, '取了心以后没有提示');
   ok(L.hintsL7(...store({})).length > 0 && L.hintsL7(...store({ l7_hehui: true, l7_liu: true })).some((t) => t.includes('托')), '合会前、等捧手时都有提示（捧手是托）');
+}
+
+// ---- 字：白话。合会、提示里不靠五行、《列子》、机关行话（座沿的铭文不算，不当线索）
+{
+  const says = [...Object.values(L.ORGAN_SAY), ...['抬', '压', '息'].map(L.moveText)];
+  for (const o of [{}, { l7_hehui: true, l7_pose: [...L.POSE_START] }, { l7_hehui: true, l7_pose: [0, 2, 2, 2, 3] }, { l7_hehui: true, l7_liu: true }, { l7_hehui: true, l7_liu: true, l7_wu: true }]) says.push(...L.hintsL7(...store(o)));
+  const odd = says.filter((t) => /顉|颐|捧其手|废其心|目能视|口能言|足能步|四肢能举|气能行|平脱|展脚|幞头|领颅|小展脚|一息/.test(t));
+  ok(odd.length === 0, `字幕、提示都是白话${odd.length ? '：' + odd[0] : ''}`);
+  ok(L.hintsL7(...store({})).some((t) => t.includes('形状一样')), '合会的提示说的是看形状');
+}
+
+// ---- 扇子差在哪一头：和漆屏上的扇比
+{
+  const fan = (f) => L.fanOff([0, 0, 2, f, 3]);
+  ok(fan(0).includes('还没张够') && fan(1) === '' && fan(2).includes('张过头'), '扇子说得出是张过头还是没张够；对上了不说');
 }
 
 // ---- 诚实条件 1：每一息只动气走到的那几节，取上家吸气前的样子；气只增不减

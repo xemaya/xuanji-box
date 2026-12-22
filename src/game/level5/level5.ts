@@ -1,6 +1,5 @@
 import { buildFocus5 } from './focus5';
 import { FOCUS_KEY, FOCUS_LOCK, focusHints, focused, readFocus } from './logic';
-import { instrument } from '../../ui/instrument';
 import { passage, closing, nextChapter } from '../passage';
 import * as THREE from 'three';
 import type { DragCtx } from '../../engine/interact';
@@ -22,9 +21,10 @@ import {
   MEN,
   mirrorName,
   placeFace,
+  readImage,
+  readMiss,
   ringState,
   sceneFromFlags,
-  SEAT_SAY,
   SUN_SEAT,
   trace,
   turn,
@@ -54,7 +54,7 @@ const L5_EXPOSURE = 1.35;
 const CHIME: Record<'door' | Pic, number> = { door: 1174.7, 日: 880, 月: 1318.5 };
 /** 拖着拧转台：横向拖多少像素算一格 */
 const TWIST_PX = 46;
-const NOTE = { title: '璧中尺素', body: MASTER_NOTE, sign: '师记' };
+const NOTE = { title: '璧中小条', body: MASTER_NOTE, sign: '师记' };
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -197,6 +197,12 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   let backSaid = 0;
   let outSaid = 0;
   let zhaoSeen = false;
+  let lastSig = '';
+  /** 屏门、玉璧各说过一回「没合上」没有：头一回只说没合上，第二回起才说大了小了反没反 */
+  const missed = { men: false, bi: false };
+  /** 铜镜不透光、只会折光：转它、拿起它各说一次 */
+  const tongSaid = { twist: false, lift: false };
+  const TONG_SAY = '这面铜镜不透光，只会把照来的光折到别处。';
   /** 光到没到这只座上（经过它拐了弯，或者停在它的镜背上） */
   const lit = (r: Trace, seat: number) => {
     if (r.path.includes(seat)) return true;
@@ -210,6 +216,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     st.showLight(r);
     spoke = false;
     let line = '';
+    const sig = r.hit ? readImage(target, r) : '';
     if (target === MEN) {
       const full = ringState(MEN, r)[0].full;
       if (full && glow.door.to === 0 && live) sfx.bell(CHIME.door, 0.16, 0, 3.4);
@@ -220,22 +227,22 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       const rings = ringState(BI, r);
       for (const ring of rings) {
         const g = glow[ring.key];
-        if (ring.full && g.to === 0 && live) {
-          sfx.bell(CHIME[ring.key], 0.17, 0, 3.6);
-          // 只满了一圈（两圈都满就是合璧，那一拍自己演）
-          if (sc.phase === 'bi' && rings.filter((x) => x.full).length === 1)
-            line = ring.key === '日' ? '外圈那八个大字从刻槽里亮了；内圈还暗着。' : '内圈那一圈小字从刻槽里亮了；外圈还暗着。';
-        }
-        // 玉璧转过半格以后刻字就不再接着光（不然花和转开的刻字两套一起亮，读成重影）
+        if (ring.full && g.to === 0 && live) sfx.bell(CHIME[ring.key], 0.17, 0, 3.6);
+        // 玉璧转过半格以后刻纹就不再接着光（不然光影和转开的刻纹两套一起亮，读成重影）
         g.to = ring.full && !sc.jadeTurned ? 1 : 0;
       }
-      // 昭明镜头一回透出花来（落在围屏或玉璧上）：和透光镜显影那一下一样说一句（冷玩：全程没看出昭明镜自己投出什么）
-      const shown = !!r.pics['月'] && (r.end === 'screen' || (r.end === 'wall' && r.dir !== 4));
-      if (live && shown && !zhaoSeen && sc.phase === 'bi') {
+      // 昭明镜头一回透出花来，落在围屏上：说一句（冷玩：全程没看出昭明镜自己投出什么）。落在玉上的，下面照样子说
+      if (live && r.pics['月'] && !zhaoSeen && sc.phase === 'bi' && (r.end === 'screen' || (r.end === 'wall' && r.dir !== 4))) {
         zhaoSeen = true;
-        if (!line && !done(BI, cur)) line = `昭明镜背上的连弧和那一圈小字也透了出来，落在${r.end === 'screen' ? '玉璧' : '围屏'}上。`;
+        if (r.end === 'wall') line = '昭明镜也透光：背上那枝花，落在了围屏上。';
       }
     }
+    // 光落到屏门、玉璧上：把眼下的样子说一遍（哪一圈亮了、另一圈大了小了反没反）。对上了就由下一拍自己说
+    if (live && sig && sig !== lastSig && !done(target, cur) && (sc.phase === 'men' || sc.phase === 'bi')) {
+      line = missed[sc.phase] ? sig : readMiss(target, r);
+      if (Object.keys(r.pics).length) missed[sc.phase] = true;
+    }
+    lastSig = sig;
     // 打在镜背上：一声闷响；头两回说一句
     if (live && r.end === 'back' && lastEnd !== 'back') {
       sfx.clunk(0.35);
@@ -294,6 +301,9 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     inv.drop();
     await wait(.55);
     if (rig.current.id !== 'bi5') await rig.go('bi5', 1.15);
+    // 先停一停，让人看清整幅画，再推出小铜盘（冷玩 2026-12-22：一合上铜盘就把花挡住了）
+    hud.say('鸟和花都落进了刻线，玉璧整个亮了。', 4);
+    await wait(2.4);
     await focus.open();
     busy = input.locked = false;
   };
@@ -308,16 +318,18 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     sc = sceneFromFlags(has, get);
     await wait(0.8);
     if (busy || sc.phase !== 'men' || !onDesk(0)) return;
-    hud.say('镜背的连弧和铭文透了出来，落在北边的围屏上，比镜子大了一圈。', 6);
+    hud.say('镜背上的鸟透了出来，落在北边的围屏上，比镜子大了一圈。', 6);
     await wait(6.2);
     if (busy || sc.phase !== 'men' || !onDesk(0) || hud.noteOpen || everMoved) return;
     // 回忆字幕：第一关屉中短笺（DESIGN「揭示」：这一步本来就是直给）
-    hud.say('「迎光视之，背纹尽透于壁。」', 6);
+    hud.say('师父的短笺里写过：迎着日光，镜背的花纹会透到墙上。', 6);
   };
 
   const openDoor = async () => {
     busy = true;
-    await wait(1.4);
+    // 说清做对了什么（冷玩 2026-12-22：门自己开了，不知道为什么）
+    hud.say('影子里的鸟正好落进门心的圆玉，屏门松开了。', 5.5);
+    await wait(1.8);
     // 换成合璧这一段：昭明镜插在第 1 位（还在抽屉里）
     target = BI;
     cur = [cur[0], [-1, 0], cur[1]];
@@ -334,7 +346,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     st.drawerMirror.visible = true;
     // 推近到照壁：门后的玉璧、抽屉里的镜子（拿到线索这一拍）
     await rig.go('bi5', 1.6);
-    hud.say('玉上有两圈铭文。屏座的抽屉里，又露出一面镜子。', 6);
+    hud.say('门后是一块玉璧，刻着两圈：外圈是鸟，内圈是花。下面的抽屉开了，里面有一面镜子。', 6);
     busy = false;
   };
 
@@ -344,7 +356,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     st.drawerMirror.visible = false;
     syncInv();
     sfx.pickup();
-    hud.say('获得「昭明镜」。和师父那面铜镜一样大、一样的背，钮上系着一条绶。', 5);
+    hud.say('拿到了昭明镜。背上铸着一枝花，和玉璧内圈刻的一样，钮上系着红绳。', 5);
     void tween(0.7, (k) => st.setDrawer(1 - k * 0.6), ease.inOut);
   };
 
@@ -354,7 +366,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     state.set(FOCUS_LOCK);
     if (focus.visible) {
       sfx.bell(880, .15, .1, 2.7);
-      hud.say('七点合了。斗柄之外，还有细碎的光。', 5);
+      hud.say('七点光都落进了孔里。', 3);
       await wait(1);
       await focus.close();
     }
@@ -365,8 +377,9 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     // 日光最盛的那几秒：璧心最亮，透光镜那朵大花里浮出一片聚不清的细点，随即淡回去（诚实条件 6）
     void tween(1.4, (k) => st.peak(k), ease.inOutSine);
     await wait(0.6);
+    hud.say('鸟和花淡了下去，光里浮出一片细碎的小点，看不清是什么。', 6);
     await tween(1.6, (k) => st.specks(k), ease.inOutSine);
-    await wait(1.8);
+    await wait(2.4);
     void tween(1.6, (k) => st.peak(1 - k), ease.inOutSine);
     await tween(1.6, (k) => st.specks(1 - k), ease.inOutSine);
     state.set(L5_FLAG.bi);
@@ -378,7 +391,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     await tween(1.5, (k) => st.jadeTurn(k), ease.inOut);
     sfx.paper();
     await tween(0.9, (k) => st.noteOut(k), ease.out);
-    hud.say('玉璧在屏心转了半格，璧孔里退出来一小卷。', 6);
+    hud.say('玉璧转了半格，中间的孔里退出来一小卷纸。', 6);
     input.locked = false;
     busy = false;
   };
@@ -402,7 +415,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     await tween(6.5, (k) => st.setHour(k), ease.inOut);
     for (const g of Object.values(glow)) g.to = 0;
     // G5 冷玩第二轮：读完那一条以后不知道还要干什么，等了一分半。字幕留久一点，没收再提一次；铜座上的透光镜微微一闪一闪（每帧那里）
-    hud.say('光斑从铜座上往东挪开了。透光镜还立在座上，该收回来了。', 10);
+    hud.say('正午过了，日光从铜座上挪开了。透光镜还立在座上，该收回来了。', 10);
     noonAgain = 22;
     busy = false;
   };
@@ -465,8 +478,9 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   const twist = (s: number, d: number) => {
     const m = seatOf(s);
     if (m < 0) return;
+    let dragJust = false;
     if (!everMoved && !dragSaid && ++twistsNoMove >= 4) {
-      dragSaid = true;
+      dragSaid = dragJust = true;
       hud.say('镜子拿得下来：按住镜子，拖到别的镜台上；拖到案外，就收回手里。', 7);
     }
     const f0 = cur[m][1];
@@ -477,6 +491,10 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     save();
     animTurn(s, m, f0, f1);
     const r = refresh();
+    if (target.mirrors[m] === null && !tongSaid.twist && !spoke && !busy && !dragJust) {
+      tongSaid.twist = true;
+      hud.say(TONG_SAY, 5);
+    }
     check(r);
   };
   const heldMirror = () => {
@@ -495,6 +513,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     inv.drop();
     sfx.latch();
     commit(next);
+    st.rimFlash(models()[m]);
     darkNote(s);
     return true;
   };
@@ -587,11 +606,15 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     // 射线先穿过挡在前面的空镜台的点击柱：璧孔里那一条、抽屉里的镜子照样拿得到
     if (at === 'note') return void readNote();
     if (at === 'zhao') return pickZhao();
-    if (at === 'yu') hud.say('门心嵌着一小块圆玉，阴刻一圈小字：见日之光，天下大明。', 6);
-    else if (at === 'men') hud.say('屏门掩着，推不开。门上只有一对铜吊环，没有锁眼。', 5);
-    else if (at === 'ti') hud.say('屏座上一只抽屉，拉环拉不动。', 4);
-    else if (at === 'bi')
-      hud.say(sc.jadeTurned ? '玉璧在屏心转过了半格。' : '青白玉璧，阴刻两圈字：外圈八个大字「见日之光，天下大明」；内圈字小而密，起头是「内清质以昭明」。', sc.jadeTurned ? 4 : 8);
+    // 有光落在上面：把眼下的样子再说一遍
+    const seen = last?.hit && !sc.jadeTurned && (at === 'yu' || at === 'bi') ? readImage(target, last) : '';
+    // 自己问过了：以后就直接说细的
+    if (seen && last && Object.keys(last.pics).length && (sc.phase === 'men' || sc.phase === 'bi')) missed[sc.phase] = true;
+    if (seen) hud.say(seen, 7);
+    else if (at === 'yu') hud.say('门心嵌着一小块圆玉，刻着一只小鸟，和透光镜背上的一样。', 6);
+    else if (at === 'men') hud.say('屏门推不开，也没有锁眼。', 4);
+    else if (at === 'ti') hud.say('抽屉拉不开。', 3);
+    else if (at === 'bi') hud.say(sc.jadeTurned ? '玉璧转过了半格。' : '玉璧上刻着两圈：外圈一只鸟，内圈一枝花。', sc.jadeTurned ? 4 : 7);
   };
 
   st.seats.forEach((seat0, s0) => {
@@ -609,11 +632,6 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       // 座上有镜子：抓手光标，看得出拖得动（每次悬停时读）
       get cursor() {
         return playing() && seatOf(s0) >= 0 ? 'grab' : 'pointer';
-      },
-      onHover: (on) => {
-        if (!on) return;
-        const k = seatOf(s0);
-        if (k >= 0 && onDesk(k)) hud.say(mirrorName(target, k), 1.1);
       },
       onDragStart: (c: DragCtx) => {
         s = seatUnder(c.ray, s0);
@@ -648,6 +666,10 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
           // 拿起来：光从空了的座上穿过去
           st.showLight(trace(target.mirrors, cur.map((e, j) => (j === m ? ([-1, e[1]] as const) : e))));
           sfx.click(0.6);
+          if (target.mirrors[m] === null && !tongSaid.lift) {
+            tongSaid.lift = true;
+            hud.say(TONG_SAY, 5);
+          }
         }
         // 指针压在哪只镜台上（镜托、立杆、底座都算），镜子就悬到那只镜台上方：松手落在哪儿，事先看得见
         const over = seatUnder(c.ray, -1);
@@ -691,6 +713,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
         if (k < 0) {
           sfx.latch();
           commit(cur.map((e, j) => (j === m ? ([to, placeFace(to, e[1])] as const) : e)));
+          st.rimFlash(models()[m]);
           darkNote(to);
         } else {
           // 两面对调：各照原来那面的朝向立着
@@ -699,6 +722,8 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
           const [sm, fm] = cur[m];
           const [sk, fk] = cur[k];
           commit(cur.map((e, j) => (j === m ? ([sk, fk] as const) : j === k ? ([sm, fm] as const) : e)));
+          st.rimFlash(models()[m]);
+          st.rimFlash(models()[k]);
           darkNote(sk);
         }
       },
@@ -722,24 +747,9 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
           return;
         }
         // 空座：说一句它是什么（冷玩 2026-12-12：开局点空铜座、空镜台全无回应）
-        hud.say(s === SUN_SEAT ? '窗下的铜座，托叉空着；日光正落在上面。' : `${SEAT_SAY[s]}，托钩上空着。`, 4);
+        hud.say(s === SUN_SEAT ? '窗下的铜座空着，日光正落在上面。' : '空镜台，放得下一面镜子。', 4);
       },
     });
-  });
-
-  // 光走得短，玉上的字只有几像素。照壁近观可辨认当前投影，不预报摆法。
-  const image = instrument(ctx, 'mirror-read', () => active() && !busy && !focus.visible && rig.current.id === 'bi5' && !sc.jadeTurned);
-  image.watch(() => {
-    const im = last;
-    if (!im?.hit) return image.show(sc.doorOpen ? '玉璧 · 内外两重铭带' : '屏门 · 圆玉未见光');
-    const summary = (['日','月'] as const).flatMap(k => {
-      const p = im.pics[k];
-      if (!p) return [];
-      const d = target.D[k];
-      const size = d === undefined ? '' : p.len === d ? '合圈' : p.len < d ? '小于刻圈' : '大于刻圈';
-      return [k + '纹 · ' + (p.flips % 2 ? '反字' : '正字') + ' ' + size];
-    });
-    image.show(summary.join('　') || '有光无纹');
   });
 
   // 物品栏点透光镜：第五关里是「拿在手上」（别的关照旧拿到眼前细看）
@@ -772,8 +782,8 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   });
   // 案上的纸和书：各一句（纸上那几行本来就写在纸面上，念出来；书只是书）
   for (const [obj, line] of [
-    [st.props.paper, '纸上是师父的字，写了几行就搁下了：迎光视之，背纹尽透，于壁分明。日中……'],
-    [st.props.books, '几册线装书，摞在案头。'],
+    [st.props.paper, '师父没写完的几行字：迎着日光，镜背的花纹会透到墙上，清清楚楚。正午……'],
+    [st.props.books, '几册线装书。'],
   ] as const)
     input.add(obj, {
       views: ['an5'],

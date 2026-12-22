@@ -712,7 +712,7 @@ export const mapHit = (angle: number) => Math.abs(mapTurn(angle)) <= PLATE8.snap
 /** 越近越亮：差两格半（75°）以外是 0，对上是 1 */
 export const mapNear = (angle: number) => Math.max(0, 1 - Math.abs(mapTurn(angle)) / 2.5) ** 1.5;
 /**
- * 盘上七颗星和多出来的那一颗摆在哪（盘面坐标，x 右 y 上）。七颗照匣顶刻的那副北斗（puzzles/top.ts 的 DIPPER），
+ * 盘上七颗星和多出来的那一颗摆在哪（盘面坐标，x 右 y 上）。七颗照匣顶刻的那副北斗（puzzles/dipper.ts 的 DIPPER），
  * 缩一点、转到斗柄朝左；客星顺着斗柄再往外一颗的地方，和结局藻顶上的位置一个方向。
  */
 export const MAP8 = { scale: 0.92, turn: -115 * D2R, guest: [0.3, -1.36] } as const;

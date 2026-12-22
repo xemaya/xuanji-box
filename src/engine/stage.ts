@@ -21,6 +21,8 @@ const GradeShader = {
     uWarm: { value: 0 },
     /** 透光镜只染镜心一圈（第四关：镜外保留晨光的暖色），0 = 整屏染（前三关） */
     uLensMask: { value: 0 },
+    /** 镜下留住亮金色（第一关天盘：接上的星线是金的，不能被抽成白的），0 = 不留 */
+    uLensGold: { value: 0 },
     uAspect: { value: 1 },
     uLift: { value: 0 },
   },
@@ -30,7 +32,7 @@ const GradeShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse, tGlow;
-    uniform float uTime, uLens, uFade, uVignette, uAspect, uWarm, uLensMask, uLift;
+    uniform float uTime, uLens, uFade, uVignette, uAspect, uWarm, uLensMask, uLensGold, uLift;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     vec3 sceneColor(vec2 uv) {
@@ -57,7 +59,8 @@ const GradeShader = {
       float ripple = 0.5 + 0.5 * sin(r * 34.0 - uTime * 1.6);
       cool += vec3(0.0, 0.035, 0.05) * ripple * smoothstep(0.75, 0.25, r) * 0.35;
       float lm = mix(1.0, smoothstep(0.5, 0.3, r), uLensMask);
-      col = mix(col, cool, uLens * mix(0.82, 0.45, uLensMask) * lm);
+      float gold = uLensGold * smoothstep(0.5, 0.75, (col.r - col.b) / max(col.r, 1e-3)) * smoothstep(0.35, 0.9, l);
+      col = mix(col, cool, uLens * mix(0.82, 0.45, uLensMask) * lm * (1.0 - gold));
       // 镜缘的亮环
       float rim = smoothstep(0.62, 0.74, r) * smoothstep(0.92, 0.74, r);
       float rimL = mix(rim, smoothstep(0.27, 0.32, r) * smoothstep(0.42, 0.32, r), uLensMask);

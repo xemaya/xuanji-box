@@ -469,6 +469,24 @@ body {
   border-right: 1px solid var(--rule);
 }
 
+/* 笺上的图：墨线，两处朱砂 */
+.note-pic {
+  --still: #a83a24;
+  display: block;
+  width: min(46vh, 330px, 62vw);
+  height: min(46vh, 330px, 62vw);
+  margin: auto 20px;
+  flex: none;
+}
+
+.paper.horizontal .note-pic {
+  margin: 4px auto 12px;
+}
+
+body.lens-on .note-pic {
+  --still: #ffd08a;
+}
+
 /* 笺纸的文武边：外粗内细两道框 */
 .paper::after {
   content: '';

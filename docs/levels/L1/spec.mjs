@@ -5,6 +5,7 @@
 //   reread → told（镜下藏字自动发亮，怎么做信和镜铭都明写）；peek / teeth / keyhole 合成一步、told（齿形画在钥孔里）；
 //   rings → sweep（隐图随环转，字摆正那一环就对了）；shell → sweep（接通的甲片会亮会响）；
 //   两处 culture 拿掉也解得开，改成 theme（主题，不计入「文化即解法」）；systems 同理清空。
+//   2026-12-22 天盘小改：三环同一条规则，接上就亮、就锁住；星名和无关星线去掉。
 //   诚实地算，第一关是 2 个思考步（lock、gears）。它让人惊艳靠的是步数以外的东西，见 METHOD「第一关真正的长处」。
 export default {
   id: 'L1',
@@ -23,7 +24,7 @@ export default {
     镜铭: { how: '屉中短笺：持以观匣，隐者自现；字迹、暗纹、锁中机括皆不能遁' },
     斗转星移: { how: '透光镜下重读信，四字发亮', theme: '成语「斗转星移」；北斗、星移本身就是全关的主题' },
     齿形: { how: '透光镜下看钥孔，照出锁里四根簧销的长短' },
-    连星成斗: { how: '朱雀笺：以镜观天，连星成斗；斗口所指，北辰居中', theme: '北斗七星的形状、斗口两星指向北辰' },
+    连星成斗: { how: '朱雀笺画着三道环上接好的样子，盘心、盘边那两颗星不动', theme: '北斗七星的形状、斗口两星指向北辰' },
   },
   steps: [
     { id: 'letter', at: 'desk', act: 'take', gives: ['item:letter', 'know:镜照'], say: '读师父的信' },
@@ -41,7 +42,7 @@ export default {
     { id: 'teeth', at: 'S', act: 'tap', needs: ['item:key', 'know:齿形'], mech: 'key', told: true, consumes: ['item:key'], gives: ['open:sealS'], say: '照着钥孔里的齿形调钥、插钥', pattern: ['工具二用', '回访'] },
     { id: 'nicheS', at: 'S', act: 'take', needs: ['open:sealS'], gives: ['know:连星成斗'], say: '朱雀笺' },
     { id: 'jade', at: 'inv', act: 'combine', needs: ['item:jadeA', 'item:jadeB'], consumes: ['item:jadeA', 'item:jadeB'], gives: ['item:jade'], say: '两半合璧' },
-    { id: 'rings', at: 'T', act: 'turn', needs: ['open:sealE', 'open:sealW', 'open:sealN', 'open:sealS', 'item:lens', 'know:连星成斗'], mech: 'rings', sweep: true, gives: ['open:heart'], say: '镜下转三环拼北斗（哪环的星名摆正，那环就对了）', pattern: '文化图形' },
+    { id: 'rings', at: 'T', act: 'turn', needs: ['open:sealE', 'open:sealW', 'open:sealN', 'open:sealS', 'item:lens', 'know:连星成斗'], mech: 'rings', sweep: true, gives: ['open:heart'], say: '镜下转三环，从盘心、盘边两颗不动的星把线接起来（接上的一环变金、锁住）', pattern: '对位拼合' },
     { id: 'finale', at: 'T', act: 'place', needs: ['open:heart', 'item:jade'], consumes: ['item:jade'], gives: ['goal', 'item:xuanji'], say: '玉璧入天心' },
   ],
 };

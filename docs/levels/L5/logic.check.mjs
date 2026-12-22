@@ -165,8 +165,8 @@ const reach = (t, cap) => {
   const texts = [...h, ...hm, ...hb, ...hb2];
   for (const t of [L.MEN, L.BI]) for (const s of reach(t, 400)) { const mv = L.nextMove(t, s); if (mv) texts.push(L.moveText(t, s, mv)); }
   ok(texts.every((x) => !x.includes('承日') && !x.includes('日光镜')), '诚实条件 5：提示里没有「承日座」「日光镜」');
+  ok(texts.every((x) => !/铭|字|《|臨/.test(x)), '提示不提铭文、不引古书（2026-12-22 小改：换成花鸟，不用认字）');
   ok(texts.every((x) => !/反一次|隔两面|反两次|双数/.test(x)), '诚实条件 1：提示里不写「多照一次就反一次」「隔两面复正」');
-  ok(hb[1].includes('臨鑑而立'), '《墨经》「臨鑑而立，景到」只在合璧第二档出现');
 }
 
 // ---- 读档：诚实条件在读档后也成立
@@ -185,7 +185,24 @@ const reach = (t, cap) => {
   ok(sc5.phase === 'done' && !sc5.lensOnDesk && sc5.inHand.length === 0 && sc5.pastNoon, '结局：透光镜收回物品栏，师父的两面留在镜台上');
   ok(same(L.parseSt(L.BI, [[0, 2], [-1, 0], [1, 0]]), L.BI.start) && same(L.parseSt(L.BI, [[1, 0], [1, 1], [-1, 0]]), L.BI.start) && same(L.parseSt(L.MEN, 'x'), L.MEN.start), '坏存档（铜座回窗外那一档、两面同座、乱写）回到这一段的开局');
 }
-ok(L.MASTER_NOTE.startsWith('自非亭午夜分') && L.MASTER_NOTE.includes('夜以月照匣') && L.MASTER_NOTE.includes('黄钟'), '璧中尺素连到黄钟和照匣');
+ok(L.MASTER_NOTE.includes('自非亭午夜分') && L.MASTER_NOTE.includes('月光照那只匣子') && L.MASTER_NOTE.includes('听钟'), '璧中小条连到钟声和照匣，原文旁边有白话');
+
+// ---- 玉上的样子用白话说出来（2026-12-22 小改）：和画面、判定说的是同一件事
+{
+  const say = (t, st) => L.readImage(t, L.trace(t.mirrors, st));
+  ok(say(L.MEN, [[0, 0], [5, 2]]) === '鸟影比刻的大，左右也是反的。', '屏门：透光镜先照、铜镜后照——又大又反');
+  ok(say(L.MEN, L.MEN_ANSWER) === '小鸟亮了。', '屏门的答案：小鸟亮了');
+  ok(say(L.BI, [[0, 1], [1, 3], [3, 2]]) === '外圈的鸟亮了；花影比刻的大，左右也是反的。', '只满外圈：先亮外圈，另一圈差在哪说得出');
+  ok(say(L.BI, [[1, 3], [3, 2], [0, 1]]) === '鸟影比刻的小，左右也是反的；内圈的花亮了。', '只满内圈：先亮内圈');
+  ok(say(L.BI, L.BI_ANSWER) === '外圈的鸟亮了；内圈的花亮了。', '答案：两圈都亮');
+  ok(say(L.BI, [[-1, 0], [-1, 0], [0, 0]]) === '', '光没落到玉上就不说');
+  const miss = (t, st) => L.readMiss(t, L.trace(t.mirrors, st));
+  ok(miss(L.MEN, [[0, 0], [5, 2]]) === '影子落在屏门上，和门心刻的没合上。走近看看。', '屏门头一回没合上：只说没合上');
+  ok(miss(L.BI, [[0, 1], [1, 3], [3, 2]]) === '外圈的鸟亮了，内圈还没有。走近看看。', '玉璧头一回只满一圈：说哪圈亮了，不说另一圈差在哪');
+  ok([L.MEN, L.BI].flatMap((t) => reach(t, 4000).map((s) => miss(t, s))).every((x) => !/大|小|反/.test(x)), '头一回没合上的话里不说大小、不说正反');
+  const all = [L.MEN, L.BI].flatMap((t) => reach(t, 4000).map((s) => say(t, s)));
+  ok(all.every((x) => !/次|因为|所以|应该|先|再/.test(x)), '诚实条件 1：只说看得见的，不说规矩、不说该放哪');
+}
 
 // ---- 给第八关的镜案坐标（L5_DESK）：结局以后的摆法就是合璧的答案收走透光镜；承日座的斜角真把正午的日送到各档
 {

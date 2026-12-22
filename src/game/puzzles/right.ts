@@ -4,14 +4,14 @@ import { clamp, ease, tween, wrapPi } from '../../engine/tween';
 import { addSubView, makeFacePanel, makePickup, makeSealDoor } from '../box';
 import type { Ctx } from '../ctx';
 import { buildCrank, buildJadeHalf, buildKey } from '../items';
-import { box, disc, FONT_SEAL, gearGeometry, hitMat, inlayText, lathe, shadowed } from '../mats';
+import { box, disc, gearGeometry, hitMat, inlay, lathe, shadowed } from '../mats';
 import { FIXED, fits, GEAR_DEF, GEAR_START, PEGS, solveTrain, trainSolvable, type GearId, type PegId } from './logic';
 
 
 /**
  * 白虎面（右）：轮系。
  * 开局大轮、中轮摆成一条走不通的岔路；要腾挪两枚、补上小齿轮，再插曲柄摇开白虎门。
- * 摆进死局（例如开局就把小齿轮装上闲桩）时，铜板右下角的「复」钮把三枚轮子退回开局、小齿轮落回手里。
+ * 摆进死局（例如开局就把小齿轮装上闲桩）时，铜板右下角的复位钮把三枚轮子退回开局、小齿轮落回手里。
  */
 export function buildRight(ctx: Ctx): void {
   const { mats, state, sfx, hud, input } = ctx;
@@ -51,20 +51,30 @@ export function buildRight(ctx: Ctx): void {
     face.add(plate);
   }
 
+  const axleEye = new THREE.MeshBasicMaterial({ color: 0x120a04 });
   const boss = (x: number, y: number) => {
     const b = lathe(
       [
+        // 一眼看得出是根轴：宽座、细身、平头，头上一个顶针眼（原来是圆头，像颗装饰钉）
         [0.0, 0],
-        [0.085, 0],
-        [0.075, 0.025],
-        [0.046, 0.03],
-        [0.046, 0.16],
-        [0.0, 0.165],
+        [0.12, 0],
+        [0.114, 0.018],
+        [0.098, 0.022],
+        [0.092, 0.012],
+        [0.062, 0.012],
+        [0.058, 0.036],
+        [0.044, 0.04],
+        [0.044, 0.15],
+        [0.037, 0.158],
+        [0.0, 0.158],
       ],
       mats.gold,
-      20,
+      24,
     );
     b.position.set(x, y, 0.03);
+    const eye = new THREE.Mesh(new THREE.CircleGeometry(0.017, 14), axleEye);
+    eye.position.z = 0.1595;
+    b.add(eye);
     face.add(b);
     return b;
   };
@@ -92,17 +102,39 @@ export function buildRight(ctx: Ctx): void {
   const pegBoss = {} as Record<PegId, THREE.Mesh>;
   for (const p of Object.keys(PEGS) as PegId[]) pegBoss[p] = boss(...PEGS[p]);
 
-  // 从动轮 → 兽首门的连杆（装饰，交代因果）
-  const rod = box(0.05, 0.62, 0.03, mats.bronze, 0.01);
-  rod.position.set(0.82, 0.12, 0.045);
-  rod.rotation.z = 0.62;
+  // 从动轮 → 兽首门的连杆：下端别在轮子的偏心处，上端在导环里进出（轮子一转它就跟着走）
+  const ROD = { len: 0.76, pin: 0.138, at: Math.PI / 2, guide: [0.68, 0.32] as const };
+  const rod = box(0.05, ROD.len, 0.03, mats.bronze, 0.01);
   face.add(rod);
+  const eyelet = lathe(
+    [
+      [0.036, 0],
+      [0.036, 0.05],
+      [0.062, 0.05],
+      [0.07, 0],
+    ],
+    mats.gold,
+    24,
+  );
+  eyelet.position.set(ROD.guide[0], ROD.guide[1], 0.028);
+  face.add(eyelet);
+  const swing = (turnedBy: number) => {
+    const x = FIXED.O[0] + Math.cos(ROD.at + turnedBy) * ROD.pin;
+    const y = FIXED.O[1] + Math.sin(ROD.at + turnedBy) * ROD.pin;
+    const a = Math.atan2(ROD.guide[1] - y, ROD.guide[0] - x);
+    rod.position.set(x + (Math.cos(a) * ROD.len) / 2, y + (Math.sin(a) * ROD.len) / 2, 0.045);
+    rod.rotation.z = a - Math.PI / 2;
+  };
+  swing(0);
+  /** 从动轮没接上时停在哪，连杆就从哪算起 */
+  let phaseO0: number | null = null;
 
   const place: Record<'L' | 'M' | 'S', PegId | null> = { ...state.get('gears', GEAR_START) };
   let crankIn = state.has('crank_in');
   let solved = state.has('seal_right');
   let driveAngle = 0;
   let turned = 0;
+  let rodTurn = 0;
 
   const layout = () => {
     for (const g of ['L', 'M', 'S'] as const) {
@@ -124,6 +156,9 @@ export function buildRight(ctx: Ctx): void {
       phase[id as GearId] = theta + Math.PI - Math.PI / b.n + ((theta - phase[parent as GearId]) * a.n) / b.n;
     }
     for (const id of Object.keys(meshes) as GearId[]) meshes[id].rotation.z = phase[id];
+    if (!linked.has('O')) phaseO0 = null;
+    else swing(phase.O - (phaseO0 ??= phase.O - rodTurn));
+    if (phaseO0 !== null) rodTurn = phase.O - phaseO0;
   };
 
   // ---- 拖动齿轮换桩 ----
@@ -171,7 +206,7 @@ export function buildRight(ctx: Ctx): void {
           else {
             sfx.deny();
             place[g] = from;
-            hud.say(trainSolvable(place) ? '这枚轮子在这儿放不下，会和旁边的轮子顶住。' : '这枚轮子在这儿放不下。三枚轮子已经互相顶死了——铜板右下角有一枚「复」钮。', 5);
+            hud.say(trainSolvable(place) ? '这枚轮子在这儿放不下，会和旁边的轮子顶住。' : '这枚轮子在这儿放不下。三枚轮子已经互相顶死了——铜板右下角有一枚带回转箭头的圆钮。', 5);
           }
         }
         place[g] = to;
@@ -222,11 +257,11 @@ export function buildRight(ctx: Ctx): void {
     });
   }
 
-  // ---- 「复」钮：三枚轮子退回开局，装上的小齿轮落回手里（没有它，轮系有 3 个死局，只能清档重来）----
+  // ---- 复位钮（回转箭头）：三枚轮子退回开局，装上的小齿轮落回手里（没有它，轮系有 3 个死局，只能清档重来）----
   {
     const KX = 1.14;
     const KY = -0.88;
-    // 金口的座圈 + 深色的钮帽 + 鎏金「复」字：和轴桩的金头一个调子，又一眼看得出是能按的
+    // 金口的座圈 + 深色的钮帽 + 鎏金箭头：和轴桩的金头一个调子，又一眼看得出是能按的
     const base = lathe(
       [
         [0.0, 0],
@@ -247,7 +282,23 @@ export function buildRight(ctx: Ctx): void {
     const cap = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.094, 0.05, 32).rotateX(Math.PI / 2), mats.bronzeDark));
     cap.position.z = 0.025;
     knob.add(cap);
-    const glyph = inlayText('复', 0.13, 0.13, { font: FONT_SEAL });
+    // 回转箭头：不认得字也知道是「退回去」
+    const ic = document.createElement('canvas');
+    ic.width = ic.height = 192;
+    const ig = ic.getContext('2d')!;
+    ig.strokeStyle = ig.fillStyle = '#fff';
+    ig.lineWidth = 17;
+    ig.lineCap = 'butt';
+    ig.beginPath();
+    ig.arc(96, 98, 50, -Math.PI * 0.42, Math.PI * 1.06);
+    ig.stroke();
+    ig.beginPath();
+    ig.moveTo(120, 14);
+    ig.lineTo(68, 48);
+    ig.lineTo(124, 82);
+    ig.closePath();
+    ig.fill();
+    const glyph = inlay(ic, 0.14, 0.14);
     glyph.position.z = 0.051;
     knob.add(glyph);
     const hit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.16), hitMat());
@@ -334,7 +385,7 @@ export function buildRight(ctx: Ctx): void {
     let warned = false;
     const AX = new THREE.Vector3(0, 0, 1);
     const REF = new THREE.Vector3(1, 0, 0);
-    const NEED = Math.PI * 2 * 1.15;
+    const NEED = Math.PI * 2 * 0.95;
     const ia: Interactable = {
       views: ['right'],
       cursor: 'grab',
@@ -363,7 +414,7 @@ export function buildRight(ctx: Ctx): void {
         if (solved) return;
         if (reaches) {
           turned = clamp(turned + Math.abs(d), 0, NEED);
-          door.setAmount(turned / NEED);
+          door.setAmount((turned / NEED) * 0.8);
           if (turned >= NEED) void solve();
         } else if (!warned && Math.abs(driveAngle) > 4) {
           warned = true;
@@ -373,7 +424,7 @@ export function buildRight(ctx: Ctx): void {
     };
     input.add(crank, ia);
     // 柄臂细、柄头小，差一点没拖准就成了转镜头，近观被拖歪（冷玩 #12）：沿柄垫一块看不见的宽抓手，跟着柄转。
-    // 兜底点区——射线上有齿轮、轴桩、「复」钮时仍归它们，不抢
+    // 兜底点区——射线上有齿轮、轴桩、复位钮时仍归它们，不抢
     const pad = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.26, 0.34), hitMat());
     pad.position.set(0.2, 0, 0.2);
     crank.add(pad);
@@ -390,12 +441,14 @@ export function buildRight(ctx: Ctx): void {
   const solve = async (instant = false) => {
     solved = true;
     door.opened = true;
-    door.setAmount(1);
     if (instant) {
+      door.setAmount(1);
       ctx.seals.light('right', true);
       return;
     }
     state.set('seal_right');
+    // 摇到八成，剩下的门自己滑到底：看着已经开了、却还拿不到，是第一关冷玩两次都提的
+    void tween(0.6, (k) => door.setAmount(0.8 + 0.2 * k), ease.out);
     sfx.clunk();
     ctx.seals.light('right');
     sfx.solve();
