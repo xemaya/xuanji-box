@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import type { Xiaoyang } from './xiaoyang';
 
-/** 第三关各机关模块（pots3、sync3、xiaoxi3、date3、book3、finale3）共用的东西 */
+/** 第三关各机关模块（gate3、pots3、sync3、muren3、finale3）共用的东西 */
 export interface L3Env {
   ctx: Ctx;
   xy: Xiaoyang;

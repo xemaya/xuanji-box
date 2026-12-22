@@ -36,6 +36,10 @@ export function skipUnlitFragments(): void {
   THREE.ShaderChunk.lights_fragment_begin = lit.replace(point, loop) + source.slice(end);
 }
 
+let revision = 0;
+/** 投影物每动一次加一：别处（案上的接触阴影）跟着它重画 */
+export const shadowRevision = (): number => revision;
+
 interface Stamp {
   object: THREE.Mesh;
   world: THREE.Matrix4;
@@ -43,6 +47,28 @@ interface Stamp {
   material: THREE.Material | THREE.Material[];
   revision: number;
   instances: number;
+}
+
+/** 灯的光锥、离屏烘焙照旧全收；只有玩家眼里的那一遍，看不清的小件不提交 */
+const eye = { on: false, at: new THREE.Vector3(), scale: 0 };
+const lampCones = new WeakSet<THREE.Frustum>();
+const ball = new THREE.Sphere();
+
+/**
+ * 远处铆钉、轴头、齿尖这类小件，在屏幕上半径不足一个半像素：画了也看不出，却各占一次提交。
+ * 全屋摆满时（第八关）一千三百多件里有两百来件是这样。凑近以后自然又画出来。
+ */
+export function skipSpecks(): void {
+  const inside = THREE.Frustum.prototype.intersectsObject;
+  THREE.Frustum.prototype.intersectsObject = function (object) {
+    if (!inside.call(this, object)) return false;
+    if (!eye.on || lampCones.has(this)) return true;
+    const mesh = object as THREE.InstancedMesh;
+    const bounds = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry?.boundingSphere;
+    if (!mesh.isMesh || !bounds) return true;
+    ball.copy(bounds).applyMatrix4(mesh.matrixWorld);
+    return ball.radius * eye.scale > 1.5 * ball.center.distanceTo(eye.at);
+  };
 }
 
 /** 每盏灯只记光锥里的投影物。相机环绕、烛焰和浮尘不会改变灯看到的深度。 */
@@ -57,6 +83,7 @@ class DepthCache {
     if (!light.intensity && shadow.map && !shadow.needsUpdate) return;
     shadow.updateMatrices(light);
     const frustum = shadow.getFrustum();
+    lampCones.add(frustum);
     let dirty = !shadow.map || !this.view.equals(shadow.matrix);
     this.view.copy(shadow.matrix);
     let n = 0;
@@ -67,21 +94,21 @@ class DepthCache {
       const version = 'version' in position ? position.version : position.data.version;
       const batch = mesh as THREE.InstancedMesh;
       const instances = batch.isInstancedMesh ? batch.count : 0;
-      const revision = version + (geometry.index?.version ?? 0) + (batch.instanceMatrix?.version ?? 0) +
+      const changed = version + (geometry.index?.version ?? 0) + (batch.instanceMatrix?.version ?? 0) +
         (Array.isArray(material)
           ? material.reduce((v, m) => v + m.version + Number(m.visible), 0)
           : material.version + Number(material.visible));
       let prev = this.stamps[n];
       if (!prev) {
-        prev = this.stamps[n] = { object: mesh, world: new THREE.Matrix4(), geometry, material, revision, instances };
+        prev = this.stamps[n] = { object: mesh, world: new THREE.Matrix4(), geometry, material, revision: changed, instances };
         dirty = true;
       }
       if (prev.object !== mesh || prev.geometry !== geometry || prev.material !== material ||
-          prev.revision !== revision || prev.instances !== instances || !prev.world.equals(matrixWorld)) {
+          prev.revision !== changed || prev.instances !== instances || !prev.world.equals(matrixWorld)) {
         prev.object = mesh;
         prev.geometry = geometry;
         prev.material = material;
-        prev.revision = revision;
+        prev.revision = changed;
         prev.instances = instances;
         prev.world.copy(matrixWorld);
         dirty = true;
@@ -90,7 +117,10 @@ class DepthCache {
       if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || mesh.morphTargetInfluences || batch.morphTexture) dirty = true;
       n++;
     }
-    if (dirty || n !== this.stamps.length) shadow.needsUpdate = true;
+    if (dirty || n !== this.stamps.length) {
+      shadow.needsUpdate = true;
+      revision++;
+    }
     this.stamps.length = n;
   }
 }
@@ -101,7 +131,9 @@ export function cacheShadows(scene: THREE.Scene, camera: THREE.Camera, canvas: H
   const lights: THREE.SpotLight[] = [];
   const casters: THREE.Mesh[] = [];
   canvas.addEventListener('webglcontextrestored', () => caches.clear());
+  scene.onAfterRender = () => { eye.on = false; };
   scene.onBeforeRender = (_renderer, _scene, cam) => {
+    eye.on = false;
     if (cam !== camera || !camera.layers.isEnabled(0)) return;
     lights.length = casters.length = 0;
     scene.traverseVisible(o => {
@@ -116,5 +148,8 @@ export function cacheShadows(scene: THREE.Scene, camera: THREE.Camera, canvas: H
       }
       caches.get(light)!.update(light, casters);
     }
+    eye.at.setFromMatrixPosition(cam.matrixWorld);
+    eye.scale = (camera.projectionMatrix.elements[5] * canvas.height) / 2;
+    eye.on = true;
   };
 }

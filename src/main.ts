@@ -368,7 +368,7 @@ async function boot(): Promise<void> {
   const ended = complete(state, chapter.n);
   const homes = [
     'overview', 'armil', 'desk3',
-    state.has('l4_lu') ? 'dock4' : 'yard4',
+    'yard4',
     'an5', 'hall6',
     state.has('l7_hehui') ? 'ren7' : 'hall7',
     state.has('l8_zhao') && !state.has('l8_feng') ? (state.has('l8_di') ? 'xia8' : 'ren8') : 'an8',

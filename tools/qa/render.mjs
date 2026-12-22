@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import { cacheShadows, skipUnlitFragments } from '../../src/engine/lighting.ts';
+import { cacheShadows, skipSpecks, skipUnlitFragments } from '../../src/engine/lighting.ts';
 import { Resolution } from '../../src/engine/resolution.ts';
 
 const q = new Resolution();
@@ -85,6 +85,44 @@ check(true, '光束收窄');
 canvas.dispatchEvent(new Event('webglcontextrestored'));
 check(true, '恢复图形上下文');
 console.log('✓ 相机环绕复用阴影，移动、遮挡、灯位和上下文变化刷新投影');
+
+// 远处看不清的小件不提交；凑近、灯的光锥、离屏烘焙照旧全收
+{
+  skipSpecks();
+  scene.onAfterRender();
+  canvas.height = 900;
+  const speck = new T.Mesh(new T.SphereGeometry(0.01), new T.MeshStandardMaterial());
+  speck.geometry.computeBoundingSphere();
+  scene.add(speck);
+  camera.position.set(0, 0, 40);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const view = new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  scene.updateMatrixWorld();
+  assert.equal(view.intersectsObject(speck), true, '画外：不剔');
+  scene.onBeforeRender(null, scene, camera);
+  assert.equal(view.intersectsObject(speck), false, '远处的小件');
+  speck.scale.setScalar(40);
+  scene.updateMatrixWorld();
+  assert.equal(view.intersectsObject(speck), true, '同样远的大件');
+  speck.scale.setScalar(1);
+  speck.position.z = 38;
+  scene.updateMatrixWorld();
+  assert.equal(view.intersectsObject(speck), true, '凑近的小件');
+  speck.position.set(0, 0, 0);
+  scene.updateMatrixWorld();
+  const cone = lamp.shadow.getFrustum();
+  lamp.target.position.set(0, 0, 0);
+  lamp.angle = 0.45;
+  scene.updateMatrixWorld();
+  scene.onBeforeRender(null, scene, camera);
+  lamp.shadow.updateMatrices(lamp);
+  assert.equal(cone.intersectsObject(speck), true, '灯的光锥');
+  scene.onAfterRender();
+  assert.equal(view.intersectsObject(speck), true, '主画面画完');
+  scene.remove(speck);
+}
+console.log('✓ 小件剔除只对玩家眼里的那一遍，凑近照画，影子不缺');
 
 skipUnlitFragments();
 const chunk = T.ShaderChunk.lights_fragment_begin;

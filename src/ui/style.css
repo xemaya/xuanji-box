@@ -70,8 +70,7 @@ body {
 }
 /* 格子自己写了 pointer-events:auto，容器上的 none 管不住它：变暗、窥管里看不见的格子也会截走点击 */
 .chrome.dim .inv .slot,
-.chrome.dim .tools .btn,
-body.sighting .inv .slot {
+.chrome.dim .tools .btn {
   pointer-events: none !important;
 }
 /* 察看时镜钮照样能按：拿到眼前的东西也要能举镜照（第二关：镜照璇玑） */
@@ -153,7 +152,7 @@ body.sighting .inv .slot {
   color: var(--gold);
   /* 衬一团暗底：标题落在亮的东西上（四象归位的光脉、漆屏的螺钿花边）时原来只剩半个字 */
   padding: 4px 22px;
-  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.5) 72%, transparent);
+  background: linear-gradient(90deg, transparent, rgba(9, 6, 4, 0.84) 20%, rgba(9, 6, 4, 0.84) 80%, transparent);
   text-shadow:
     0 0 14px rgba(0, 0, 0, 0.9),
     0 1px 3px #000;
@@ -273,7 +272,7 @@ body.sighting .inv .slot {
   bottom: 26px;
   width: 78px;
   height: 78px;
-  /* 压在笺（z 10）上面：读信、读日录时也能举镜 */
+  /* 压在笺（z 10）上面：读信时也能举镜 */
   z-index: 11;
   border-radius: 50%;
   border: 2px solid var(--gold-dim);
@@ -535,21 +534,6 @@ body.lens-on .paper .hid {
   }
 }
 
-/* 隐墨：平时看不见，举着透光镜才显（第三关日录） */
-.paper .ink {
-  color: transparent;
-  transition:
-    color 0.6s,
-    text-shadow 0.6s;
-}
-
-body.lens-on .paper .ink {
-  color: #e6fdff;
-  text-shadow:
-    0 0 6px #bff6ff,
-    0 0 18px #6fe6ff;
-}
-
 /* 一册书的页签 */
 .note-tabs {
   display: flex;
@@ -753,289 +737,6 @@ body:has(#title:not(.gone)) .again-tip {
   opacity: 1;
 }
 
-/* ---------- 窥管 ---------- */
-.sight {
-  position: absolute;
-  inset: 0;
-  pointer-events: none !important;
-  opacity: 0;
-  transition: opacity 0.25s;
-  --r: 45vmin;
-  background: radial-gradient(circle at 50% 50%, transparent 0, transparent calc(var(--r) - 5vmin), rgba(0, 0, 0, 0.5) calc(var(--r) - 1.2vmin), #000 var(--r));
-}
-
-.sight.on {
-  opacity: 1;
-}
-
-.sight i {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  pointer-events: none;
-}
-
-.sight .ring {
-  width: calc(var(--r) * 2);
-  height: calc(var(--r) * 2);
-  margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
-  border-radius: 50%;
-  border: 2px solid rgba(214, 170, 92, 0.5);
-  box-shadow:
-    0 0 0 6px rgba(20, 14, 8, 0.9),
-    0 0 0 8px rgba(214, 170, 92, 0.22),
-    inset 0 0 60px rgba(0, 0, 0, 0.75);
-}
-
-.sight .cross {
-  width: 9vmin;
-  height: 9vmin;
-  margin: -4.5vmin 0 0 -4.5vmin;
-  border-radius: 50%;
-  border: 1px solid rgba(240, 207, 136, 0.42);
-  background:
-    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 50% 0 / 1px 28% no-repeat,
-    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 50% 100% / 1px 28% no-repeat,
-    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 0 50% / 28% 1px no-repeat,
-    linear-gradient(rgba(240, 207, 136, 0.5), rgba(240, 207, 136, 0.5)) 100% 50% / 28% 1px no-repeat;
-  transition:
-    border-color 0.3s,
-    box-shadow 0.3s,
-    transform 0.3s;
-}
-
-.sight.lit .cross {
-  border-color: rgba(150, 235, 255, 0.95);
-  box-shadow: 0 0 22px rgba(120, 220, 255, 0.6);
-  transform: scale(0.82);
-}
-
-.finder {
-  position: absolute;
-  left: 18px;
-  bottom: 18px;
-  width: min(300px, 38vmin);
-  height: min(300px, 38vmin);
-  pointer-events: none;
-  border-radius: 50%;
-}
-
-/* 第二关「星盘」：小盘展开到圆窗正中 */
-.finder.big {
-  left: 50%;
-  top: 50%;
-  bottom: auto;
-  width: 84vmin;
-  height: 84vmin;
-  transform: translate(-50%, -50%);
-  z-index: 2;
-}
-
-/* 寻星盘可以点：点哪儿，窥管转到哪儿 */
-.sight.on .finder {
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-/* 第二关窥管里的机钮：转仪、定极、定始、两枚刻度轮、记（右侧一列，镜钮上面） */
-.l2-bar {
-  position: absolute;
-  right: 20px;
-  bottom: 104px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-  pointer-events: none;
-}
-
-.sight.on .l2-bar {
-  pointer-events: auto;
-}
-
-/* 窥管外不只是看不见，读屏和页面文字里也不该有这几枚机钮 */
-.sight:not(.on) .l2-bar,
-.sight:not(.on) .l2-read {
-  visibility: hidden;
-}
-
-.l2-bar button {
-  font: inherit;
-  font-size: 15px;
-  letter-spacing: 0.3em;
-  padding: 8px 10px 8px 14px;
-  color: #f0cf88;
-  background: rgba(20, 14, 8, 0.82);
-  border: 1px solid rgba(214, 170, 92, 0.55);
-  border-radius: 3px;
-  cursor: pointer;
-  user-select: none;
-  touch-action: none;
-}
-
-.l2-bar button:hover {
-  border-color: rgba(240, 207, 136, 0.9);
-  box-shadow: 0 0 14px rgba(255, 190, 90, 0.2);
-}
-
-.l2-bar button:active {
-  transform: translateY(1px);
-}
-
-.l2-dial {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.l2-dial b {
-  font-weight: normal;
-  font-size: 13px;
-  letter-spacing: 0.2em;
-  color: rgba(240, 207, 136, 0.75);
-}
-
-.l2-dial button {
-  width: 38px;
-  padding: 6px 0;
-  letter-spacing: 0;
-  text-align: center;
-}
-
-/* 读数：刻度轮的现值 */
-.l2-read {
-  position: absolute;
-  left: 50%;
-  top: 64px;
-  transform: translateX(-50%);
-  padding: 6px 16px;
-  font-size: 16px;
-  letter-spacing: 0.25em;
-  color: #f0cf88;
-  background: rgba(20, 14, 8, 0.7);
-  border: 1px solid rgba(214, 170, 92, 0.4);
-  border-radius: 3px;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-@media (max-aspect-ratio: 1/1) {
-  .l2-bar {
-    right: 12px;
-    bottom: 96px;
-    gap: 8px;
-  }
-  /* 手指点得中：竖屏手机上不小于四十来像素 */
-  .l2-bar button {
-    font-size: 13px;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 6px 8px 6px 11px;
-  }
-  .l2-dial button {
-    width: 44px;
-  }
-  /* 竖屏：靠左贴底，让开右下角的镜钮（居中时长读数压在镜钮底下） */
-  .l2-read {
-    top: auto;
-    bottom: 26px;
-    left: 12px;
-    transform: none;
-    padding: 6px 10px;
-    font-size: 12px;
-    letter-spacing: 0.12em;
-  }
-}
-
-/* 竖屏：圆窗下面是字幕和镜钮的地方，寻星盘挪到圆窗上面的空处 */
-@media (max-aspect-ratio: 1/1) {
-  .finder {
-    left: 12px;
-    top: 64px;
-    bottom: auto;
-    width: min(150px, 40vw);
-    height: min(150px, 40vw);
-  }
-}
-
-/* 定时读数：金针所指 */
-.dial {
-  position: absolute;
-  left: 50%;
-  top: 16px;
-  transform: translateX(-50%);
-  padding: 8px 22px 9px;
-  text-align: center;
-  color: #f1dfb4;
-  background: rgba(12, 9, 6, 0.86);
-  border: 1px solid rgba(227, 187, 108, 0.45);
-  border-radius: 3px;
-  opacity: 0;
-  transition:
-    opacity 0.35s,
-    border-color 0.4s,
-    box-shadow 0.4s;
-  pointer-events: none !important;
-  white-space: nowrap;
-}
-
-.dial p {
-  margin: 0;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 12px;
-}
-
-.dial .want {
-  margin-top: 3px;
-  font-size: 15px;
-  letter-spacing: 0.22em;
-  color: rgba(241, 223, 180, 0.62);
-}
-
-.dial.on {
-  opacity: 1;
-}
-
-.dial span {
-  font-size: 15px;
-  letter-spacing: 0.3em;
-  color: rgba(227, 187, 108, 0.7);
-}
-
-.dial b {
-  font-family: var(--seal);
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-}
-
-.dial i {
-  font-style: normal;
-  color: rgba(227, 187, 108, 0.6);
-}
-
-.dial em {
-  font-style: normal;
-  font-size: 13px;
-  letter-spacing: 0.2em;
-  padding: 1px 6px 2px 8px;
-  color: #ffb69a;
-  border: 1px solid rgba(255, 150, 120, 0.55);
-  border-radius: 2px;
-}
-
-.dial.ok {
-  border-color: rgba(150, 235, 255, 0.9);
-  box-shadow: 0 0 24px rgba(120, 220, 255, 0.45);
-}
-
-body.sighting .inv {
-  opacity: 0;
-  pointer-events: none !important;
-}
-
 .again-tip {
   position: absolute;
   left: 50%;
@@ -1048,32 +749,6 @@ body.sighting .inv {
 }
 
 @media (max-width: 720px) {
-  /* 窄屏：读数牌让到顶栏下面、物品栏左边 */
-  .dial {
-    left: 12px;
-    top: 62px;
-    transform: none;
-    padding: 6px 12px 7px;
-  }
-
-  .dial p {
-    gap: 8px;
-    justify-content: flex-start;
-  }
-
-  .dial span {
-    font-size: 12px;
-    letter-spacing: 0.16em;
-  }
-
-  .dial b {
-    font-size: 21px;
-  }
-
-  .dial .want {
-    font-size: 12px;
-    letter-spacing: 0.12em;
-  }
 
   .inv {
     --slot: 58px;

@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { updateTweens } from './tween';
-import { cacheShadows, skipUnlitFragments } from './lighting';
+import { cacheShadows, skipSpecks, skipUnlitFragments } from './lighting';
 import { Resolution } from './resolution';
 import { Bloom } from './bloom';
 
@@ -72,13 +72,14 @@ const GradeShader = {
 
       // 暗部辅助只抬中低亮度，保留纯黑和金属高光。
       col += uLift * min(col, vec3(0.16)) * (1.0 - smoothstep(0.1, 0.7, l));
-      // 颗粒
-      float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 91.7) - 0.5;
-      col += g * 0.009;
 
       gl_FragColor = vec4(max(col, 0.0) * uFade, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
+      // 颗粒：放在最后一步，只有一两个色阶，用来化开暗部的色带。
+      // 原来加在色调映射之前，暗部被放大好几倍，看着像脏点。
+      float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 91.7) - 0.5;
+      gl_FragColor.rgb += g * 0.007 * uFade;
     }
   `,
 };
@@ -108,6 +109,7 @@ export class Stage {
 
   constructor(public canvas: HTMLCanvasElement) {
     skipUnlitFragments();
+    skipSpecks();
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer = renderer;
     renderer.shadowMap.enabled = true;

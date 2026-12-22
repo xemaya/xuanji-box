@@ -346,9 +346,12 @@ dialog::backdrop {
     padding: 3px;
   }
 }
-/* 漆面行记和时辰牌 */
+/* 漆面行记和时辰牌。上沿钉住：换页签时面板高矮不同，居中的话页签会上下跳，下一下就点空 */
 .folio {
+  --folio-top: max(5dvh, 50dvh - 290px);
   overflow: hidden;
+  margin-top: var(--folio-top);
+  max-height: calc(97dvh - var(--folio-top));
 }
 .folio[open] {
   display: flex;
@@ -589,9 +592,6 @@ dialog::backdrop {
   pointer-events: none !important;
 }
 .chrome.dim .inv {
-  visibility: hidden;
-}
-body.sighting .inv {
   visibility: hidden;
 }
 .caption {
@@ -1051,129 +1051,20 @@ body.lens-on .paper .hid {
     bottom: 104px;
   }
 }
-.drive-bar:not([hidden]) {
-  position: absolute;
-  left: 22px;
-  bottom: 22px;
-  display: flex;
-  gap: 10px;
-  z-index: 15;
-}
-.drive-bar .btn {
-  padding: 7px 13px;
-  min-height: 44px;
-  font-size: 16px;
-}
-.drive-pad {
-  position: absolute;
-  bottom: 58px;
-  left: 0;
-  width: 246px;
-  padding: 10px;
-  background: var(--lacquer);
-  border: 1px solid var(--inlay);
-  box-shadow: var(--edge);
-}
-.drive-pad output {
-  display: block;
-  text-align: center;
-  color: #ebd5ac;
-  font-size: 15px;
-  margin: 2px auto 8px;
-}
-.drive-pad > div {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-}
-.drive-pad > div:last-child,
-.drive-pad .pivot {
-  margin-top: 5px;
-  grid-template-columns: repeat(2, 1fr);
-}
-.drive-pad .btn {
-  padding: 4px;
-  letter-spacing: 0.05em;
-}
-.drive-pad button[aria-pressed='true'] {
-  background: #e1bb74;
-  color: #2b1b0e;
-}
-.chrome.dim .drive-bar,
-#ui:has(.note:not(.hidden)) .drive-bar {
-  visibility: hidden;
-}
-#ui:has(.drive-bar:not([hidden])) .caption {
-  bottom: 82px;
-}
-#ui:has(.drive-pad:not([hidden])) .caption {
-  top: 74px;
-  bottom: auto;
-}
-@media (max-width: 720px) {
-  .drive-bar {
-    left: 9px !important;
-    bottom: 15px !important;
-    gap: 5px !important;
-  }
-  .drive-bar .btn {
-    font-size: 15px;
-    padding: 4px 9px;
-  }
-  .drive-pad {
-    width: min(calc(100vw - 105px), 248px);
-    bottom: 53px;
-  }
-  .drive-pad .btn {
-    padding: 4px;
-  }
-  #ui:has(.drive-pad:not([hidden])) .caption {
-    top: 104px;
-    max-width: 74vw;
-    margin-left: 4px;
-  }
-}
-.tune output {
-  letter-spacing: 0.1em;
-  font: 19px var(--seal);
-}
 .mirror-read output {
   font-size: 15px;
 }
 @media (max-width: 720px) {
-  .tune output {
-    font-size: 15px;
-    letter-spacing: 0;
-  }
-  .tune .btn,
   .breath .btn {
     padding: 3px 6px;
   }
-}
-.drive-pad[inert] {
-  opacity: 0.65;
 }
 #ui:has(.mirror-read:not(.hidden)) .caption {
   top: 65px;
   bottom: auto;
 }
-.comparison {
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  min-width: max-content;
-}
-#ui:has(.comparison:not(.hidden)) .caption {
-  top: 68px;
-  bottom: auto;
-}
 @media (max-width: 720px) {
-  .comparison {
-    flex-wrap: nowrap;
-    max-width: none;
-    bottom: 8vh;
-  }
-  #ui:has(.mirror-read:not(.hidden), .comparison:not(.hidden)) .caption {
+  #ui:has(.mirror-read:not(.hidden)) .caption {
     top: 108px;
     left: 8px;
     max-width: 88vw;
@@ -1181,26 +1072,6 @@ body.lens-on .paper .hid {
   }
 }
 @media (max-height: 520px) {
-  .comparison {
-    left: 8px;
-    bottom: 12px;
-    transform: none;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .comparison output {
-    max-width: 94px;
-  }
-  .comparison .btn {
-    width: 75px;
-  }
-  #ui:has(.comparison:not(.hidden)) .caption {
-    right: 4px;
-    margin-right: 0;
-    width: 20vw;
-    padding: 8px;
-    font-size: 14px;
-  }
 }
 .ending.colophon {
   justify-content: center;
@@ -1237,13 +1108,6 @@ body.lens-on .paper .hid {
     left: 10px;
     top: 12px;
     padding: 4px 8px;
-  }
-  .comparison {
-    min-width: 0;
-    width: max-content;
-    max-width: 97vw;
-    flex-wrap: wrap;
-    justify-content: center;
   }
 }
 .tray-card {
@@ -1330,12 +1194,6 @@ body.lens-on .paper .hid {
   }
   .tray-card p {
     margin: 4px;
-  }
-  #ui:has(.drive-pad:not([hidden])) .caption {
-    top: 65px;
-    left: 275px;
-    right: 86px;
-    max-width: none;
   }
 }
 .room-plan {

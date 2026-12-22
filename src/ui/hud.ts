@@ -336,13 +336,13 @@ export class Hud {
 
   // ---------- 笺 ----------
   /**
-   * 笺：{字} 镜下发亮的字（平时也看得见）；⟦一段⟧ 隐墨（平时看不见，镜下才显，第三关日录）。
+   * 笺：{字} 镜下发亮的字（平时也看得见）。
    * tabs：一册书的几页，上面一排页签，点了换页（同一张笺，不重新弹出）。
    */
   showNote(n: { title: string; body: string; sign?: string }, tabs?: { labels: string[]; at: number; go: (i: number) => void }): Promise<void> {
     const body = n.body
       .split('\n')
-      .map((ln) => `<p>${ln.replace(/\{(.)\}/g, '<b class="hid">$1</b>').replace(/⟦([^⟧]*)⟧/g, '<span class="ink">$1</span>')}</p>`)
+      .map((ln) => `<p>${ln.replace(/\{(.)\}/g, '<b class="hid">$1</b>')}</p>`)
       .join('');
     const open = !this.note.classList.contains('hidden');
     // 信笺一铺开就收掉底下的字幕：开局那句教程、「获得××」原来都挂在信上、压着「收起」（换页不收）
@@ -482,8 +482,9 @@ export class Hud {
         skip.remove();
         for (const p of paras) p.classList.add('show');
         fin.classList.add('show');
-        row.inert = false;
         row.classList.add('show');
+        // 「展开全文」和下面这排钮在同一处：字刚好自己放完时那一下点过来，不能算成选了「掩卷」（冷玩 2026-12-22）
+        window.setTimeout(() => (row.inert = false), 600);
         done();
       };
       this.skipText = show;
@@ -534,58 +535,5 @@ export class Hud {
     document.querySelector('.again-tip')?.remove();
     document.querySelector('.ending')?.remove();
     this.chrome.classList.remove('gone');
-  }
-
-  // ---------- 窥管 ----------
-  private dialEl: HTMLElement | null = null;
-  /** 定时读数：金针此刻指着哪个节气、哪个时辰。null = 收起；ok = 对上了 */
-  setDial(v: { date: string; hour: string; ok?: boolean; want?: string } | null): void {
-    if (!this.dialEl) {
-      this.dialEl = el('div', 'dial');
-      this.root.append(this.dialEl);
-    }
-    this.dialEl.classList.toggle('on', !!v);
-    if (!v) return;
-    this.dialEl.classList.toggle('ok', !!v.ok);
-    const html = `<p><span>金针所指</span><b>${v.date}</b><i>·</i><b>${v.hour}时</b></p>` + (v.want ? `<p class="want"><span>玉衡所刻</span>${v.want}</p>` : '');
-    if (this.dialEl.innerHTML !== html) this.dialEl.innerHTML = html;
-  }
-
-  /** 漏刻读数（第三关）：漏箭指到哪一个时辰、月影落在哪里。与定时读数共用一块牌子 */
-  setClock(v: { hour: string; geng: string; moon: string; stop?: boolean; ok?: boolean } | null): void {
-    if (!this.dialEl) {
-      this.dialEl = el('div', 'dial');
-      this.root.append(this.dialEl);
-    }
-    this.dialEl.classList.toggle('on', !!v);
-    if (!v) return;
-    this.dialEl.classList.toggle('ok', !!v.ok);
-    const html = `<p><span>漏箭所指</span><b>${v.hour}</b><i>·</i><b>${v.geng}</b>${v.stop ? '<em>箭尽</em>' : ''}</p><p class="want"><span>月影所及</span>${v.moon}</p>`;
-    if (this.dialEl.innerHTML !== html) this.dialEl.innerHTML = html;
-  }
-
-  private finderEl: HTMLCanvasElement | null = null;
-  /** 寻星盘：窥管视角左下角的一张小星图。画什么由调用方定 */
-  finder(): HTMLCanvasElement {
-    if (!this.finderEl) {
-      this.setSight(document.body.classList.contains('sighting'));
-      this.finderEl = document.createElement('canvas');
-      this.finderEl.className = 'finder';
-      this.finderEl.width = this.finderEl.height = 400;
-      this.sightEl!.append(this.finderEl);
-    }
-    return this.finderEl;
-  }
-
-  private sightEl: HTMLElement | null = null;
-  /** 窥管视角的圆形视野与准星。lit 让准星亮一下（对准了什么的时候） */
-  setSight(on: boolean, lit = false): void {
-    if (!this.sightEl) {
-      this.sightEl = el('div', 'sight', '<i class="ring"></i><i class="cross"></i>');
-      this.root.prepend(this.sightEl);
-    }
-    this.sightEl.classList.toggle('on', on);
-    this.sightEl.classList.toggle('lit', lit);
-    document.body.classList.toggle('sighting', on);
   }
 }

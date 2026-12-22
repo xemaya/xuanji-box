@@ -62,30 +62,37 @@ check('载入、迁移、批量保存和存储不可用时的内存进度', () =
     globalThis.localStorage.setItem = () => {
       throw Error('满');
     };
-    after.set('l3_pots');
-    assert.ok(after.has('l3_pots') && after.saveFailed);
+    after.set('l3_water');
+    assert.ok(after.has('l3_water') && after.saveFailed);
   } finally {
     delete globalThis.localStorage;
   }
 });
 
-check('入台各步都能续走，偏离示范路径后提示仍指向可走的路', () => {
-  const run = (p, dock) => {
-    const field = dock ? D.L4_DOCK : D.L4_YARD_HITCHED;
-    const path = D.routeFrom(p, dock);
-    assert.ok(path);
-    for (const m of path) {
-      assert.deepEqual(D.savedPose(p, field), p);
-      const r = D.tryMove(field, p, m);
-      assert.ok(r.ok);
-      p = r.to;
-    }
-    assert.ok(dock ? D.dockSolved(p) : D.plateOpens(p));
-  };
-  run([...D.XIAONAN, 0], false);
-  run(D.DOCK_START, true);
-  run([4, 4, 2, 0], true);
-  for (const bad of [[], null, [3, 9, 2, 0], [7, 1, 6, 0], ['7', 1, 0, 0]]) assert.equal(D.savedPose(bad, D.L4_DOCK), null);
+check('司南每一步存下来再读，接着走都到得了终局；旧版存档和坏档从头开局', () => {
+  let s = D.START;
+  const steps = [
+    { do: 'pull' },
+    { do: 'put', gear: 'chi24', slot: D.MAN },
+    { do: 'put', gear: 'chi12', slot: 0 },
+    { do: 'turn', side: 'L' },
+    { do: 'turn', side: 'R' },
+    { do: 'hitch' },
+    { do: 'wedge', at: 'drum' },
+    { do: 'wind' },
+  ];
+  for (const a of steps) {
+    const r = D.act(s, a);
+    assert.equal(r.why, undefined, JSON.stringify(a));
+    s = D.readState(JSON.parse(JSON.stringify(r.s)));
+    assert.deepEqual(s, r.s);
+  }
+  assert.ok(D.repaired(s));
+  assert.equal(D.act(s, { do: 'pull' }).then, 'go');
+  // 没修好就放车：退回棚里，齿轮不动，照样修得好
+  const bad = D.returned({ ...D.START, wedge: 'drum', hitched: true, wound: true });
+  assert.deepEqual([bad.hitched, bad.wound, bad.wedge, bad.gear], [false, false, 'hand', D.START.gear]);
+  for (const v of [undefined, null, [], {}, { gear: { chi12: 0, chi24: 0 } }, [4, 4, 2, 0]]) assert.deepEqual(D.readState(v), D.START);
 });
 
 check('合影 343 种位置、一个解、无死局，三钮同动只改大小', () => {
@@ -100,16 +107,21 @@ check('合影 343 种位置、一个解、无死局，三钮同动只改大小',
   assert.equal(F.readFocus(null), F.FOCUS_START);
   assert.deepEqual(F.adjustFocus([4, 1, 2], 2, 4.7), F.FOCUS_TRUE);
 });
-check('律吕半句续奏，不能混用两段，旧档通关后磬归架', () => {
-  const scene = B.sceneFromFlags((k) => k === 'l6_start');
-  const original = { phase: 'shu', slots: B.SHU_TARGET.slice(0, 3) };
-  assert.deepEqual(B.resumePhrase(scene, original), original);
-  for (const invalid of [null, {}, { ...original, phase: 'sheng' }, { ...original, slots: [12] }, { ...original, slots: B.SHU_TARGET }])
-    assert.equal(B.resumePhrase(scene, invalid).slots.length, 0);
-  const done = B.sceneFromFlags((k) => ['l6_start', 'l6_shu', 'l6_qing_got', 'l6_sheng'].includes(k));
-  assert.ok(done.qingHung && !done.qingInHand && !done.listening);
+check('律吕填到一半、画到一半都接得上，旧档通关后磬归架', () => {
+  const at = (...f) => B.sceneFromFlags((k) => f.includes(k));
+  const pu = at('l6_start');
+  const star = at('l6_start', 'l6_shu', 'l6_qing_got', 'l6_qing');
+  assert.equal(B.resumeTune(pu, { phase: 'pu', got: 4, laid: [] }).got, 4);
+  assert.deepEqual(B.resumeTune(star, { phase: 'star', got: 6, laid: [6, 1] }).laid, [6, 1]);
+  // 旧版的半句（l6_phrase 的样子）、坏档：从头来，不越过判定
+  for (const invalid of [null, {}, { phase: 'shu', slots: [4, 7, 9] }, { phase: 'star', laid: B.REST }, { phase: 'star', laid: [12] }]) {
+    assert.equal(B.resumeTune(pu, invalid).got, 0);
+    assert.equal(B.resumeTune(star, invalid).laid.length, 0);
+  }
+  const done = at('l6_start', 'l6_shu', 'l6_qing_got', 'l6_sheng');
+  assert.ok(done.qingHung && !done.qingInHand && !done.listening && !done.drawer);
 });
-check('镜影待辨、已辨、已接镜不混用。旧星、误位、空尺均不算客星', () => {
+check('镜影待辨、已辨、已接镜不混用。旧档的盘角照样读，九度以内吸住', () => {
   const read = (keys) =>
     C.restoreL8(
       (k) => keys.includes(k),
@@ -117,21 +129,36 @@ check('镜影待辨、已辨、已接镜不混用。旧星、误位、空尺均�
     );
   assert.deepEqual(read(['l8_plate']), [C.L8_HOLD.indexOf('人'), 1, C.AIM.f, C.AIM.a, 0]);
   assert.equal(read(['l8_zhao', 'l8_di'])[4], 1);
-  assert.equal(C.measureMap(0, null), 'empty');
-  assert.equal(C.measureMap(0, { guest: false }), 'charted');
-  assert.equal(C.measureMap(1, { guest: true }), 'skew');
-  assert.equal(C.measureMap(-12, { guest: true }), 'guest');
+  assert.ok(C.mapHit(0) && C.mapHit(-12) && C.mapHit(0.3) && !C.mapHit(1) && !C.mapHit(C.PLATE8.initial));
+  assert.equal(C.mapAngle(11), -1);
   assert.equal(C.mapAngle(NaN), C.PLATE8.initial);
 });
 
-check('水路提示覆盖 210 种合法水量，对时方案覆盖 1,728 种轮位和离合状态', () => {
+check('第三关提示从眼下走得通：闸杆 32 种摆法、210 种水量、864 种轮位和链子', () => {
+  // 闸：从开局够得着的每一种摆法
+  const seen = new Map([[Water.BARS_START.join(), Water.BARS_START]]);
+  for (const b of seen.values())
+    for (let i = 0; i < 4; i++)
+      for (const d of [1, -1]) {
+        const { to } = Water.slideBar(b, i, d);
+        if (to && !seen.has(to.join())) seen.set(to.join(), to);
+      }
+  assert.equal(seen.size, 32);
+  for (let b of seen.values()) {
+    for (const [i, at] of Water.gatePath(b)) {
+      const { lo, hi } = Water.barRange(b, i);
+      assert.ok(at >= lo && at <= hi);
+      b = b.map((v, k) => (k === i ? at : v));
+    }
+    assert.ok(Water.gateOpen(b));
+  }
   for (let a = 0; a <= 6; a++)
     for (let b = 0; b <= 5; b++)
       for (let c = 0; c <= 4; c++) {
         let s = [a, b, c];
         for (const move of Water.waterPath(s)) {
-          if (move === '摇升水轮') s = Water.resetPots();
-          else if (move === '泄星壶') s = Water.drainStar(s);
+          if (move.startsWith('摇')) s = Water.resetPots();
+          else if (move.startsWith('放')) s = Water.drainStar(s);
           else {
             const [i, j] = move.split('接').map((k) => Water.POT_NAME.indexOf(k));
             s = Water.siphon(s, i, j);
@@ -140,21 +167,21 @@ check('水路提示覆盖 210 种合法水量，对时方案覆盖 1,728 种轮�
         }
         assert.ok(Water.potsSolved(s));
       }
+  // 对时：按住到「红的到针下」为止，扳一下就挂上或摘开
   for (let k = 0; k < 36; k++)
     for (let c = 0; c < 12; c++)
-      for (let shaft = 0; shaft <= 1; shaft++)
-        for (let weight = 0; weight <= 1; weight++) {
-          let s = [k, c, shaft, weight];
-          const { plan } = Water.syncPlan(s);
-          for (const step of plan) {
-            if (step === '挂上枢权') s = Water.toggleWeight(s);
-            else if (step === '挂回天梯') s = Water.toggleLadder(s);
-            else {
-              const together = step.startsWith('天梯挂着');
-              if (!!s[2] !== together) s = Water.toggleLadder(s);
-              for (let i = 0; i < Number(step.match(/\d+/)[0]); i++) s = Water.releaseOne(s);
-            }
+      for (let hung = 0; hung <= 1; hung++) {
+        let s = [k, c, hung];
+        for (const step of Water.syncPlan(s)) {
+          if (step.includes('按住')) {
+            const at = step.includes('红框的画') ? 1 : 0;
+            do s = Water.releaseOne(s);
+            while (s[at] !== 0);
+          } else {
+            assert.equal(s[2], step.includes('摘开') ? 1 : 0, step);
+            s = Water.toggleLadder(s);
           }
-          assert.ok(Water.syncSolved(s));
         }
+        assert.ok(Water.syncSolved(s), `${[k, c, hung]} → ${s}`);
+      }
 });

@@ -1,8 +1,8 @@
 import { CHAPTERS } from './chapters';
-import { L4_FLAG, L4_SAVE, DRUM_RIGHT, DOCK_GOAL } from './level4/logic';
+import { L4_FLAG, L4_SAVE, SOLVED } from './level4/logic';
 import { SAVE_KEY, SAVE_VERSION, State, saveStore } from './ctx';
-import { CLOCK_TARGET, isLevel, L2_FLAG, L2_SAVE, luoshuSolved } from './level2/logic';
-import { DATE_TARGET, GUA_TARGET, L3_FLAG, L3_SAVE, potsSolved, syncSolved, xiaoxiSolved } from './level3/logic';
+import { isLevel, L2_FLAG, L2_SAVE, luoshuSolved } from './level2/logic';
+import { BARS_DONE, gateOpen, L3_FLAG, L3_SAVE, POTS_DONE, potsSolved, SYNC_DONE, syncSolved } from './level3/logic';
 import { BI, BI_ANSWER, done as l5Done, L5_FLAG, L5_SAVE, MEN, MEN_ANSWER } from './level5/logic';
 import { L6_FLAG, L6_SAVE } from './level6/logic';
 import { L7_FLAG, L7_ITEM } from './level7/logic';
@@ -14,7 +14,7 @@ import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles
  * 不手搓关中的状态：每一关都从「上一关刚通关」的存档进，再走游戏自己的进关路径
  * （第一关清档从开场走，第二关 ctx.startL2()，第三关 ctx.startL3()）。
  * 通关存档按真玩到通关时会有的 flag 写全——各机关读档只看 flag 落到解开的样子，
- * 转轮、齿轮、龟甲、钥齿、三环、螺柱、九宫、两环这些值照各关 logic.ts 的目标补上，
+ * 转轮、齿轮、龟甲、钥齿、三环、螺柱、九宫这些值照各关 logic.ts 的目标补上，
  * 免得跳进来看到「门开了、机关还乱着」，或龛里还摆着早该拿走的东西。
  */
 
@@ -92,63 +92,40 @@ const L2_DONE: Save = {
     [L2_FLAG.luoshu]: true,
     [L2_FLAG.yuheng]: true,
     [L2_FLAG.page]: true,
-    [L2_FLAG.doukou]: true,
     [L2_FLAG.core]: true,
     [L2_FLAG.tube]: true,
-    [L2_FLAG.pole]: true,
-    [L2_SAVE.lv]: CLOCK_TARGET[0],
-    [L2_SAVE.chen]: CLOCK_TARGET[1],
-    [L2_FLAG.time]: true,
-    [L2_FLAG.found]: true,
-    [L2_SAVE.crank]: 0,
+    [L2_SAVE.rings]: [0, 0, 0],
+    [L2_FLAG.rings]: true,
     [L2_FLAG.finale]: true,
   },
   items: ['lens', 'page'],
 };
 
-// 第三关的解
-const POTS = [6, 4, 2];
-const SYNC = [0, 0, 1, 1] as const;
-const SEATS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-
-/** 第三关通关：小样走到平旦、晨光照上案面；手里是透光镜和钞本（卦牌都归了座） */
+/** 第三关通关：小样走到日出、晨光照上案面；手里只有透光镜 */
 const L3_DONE: Save = {
   flags: {
     ...L2_DONE.flags,
     [L3_FLAG.start]: true,
-    [L3_FLAG.book]: true,
-    [L3_FLAG.diary]: true,
-    [L3_FLAG.calendar]: true,
-    [L3_FLAG.poem]: true,
-    [L3_SAVE.gua]: [...GUA_TARGET],
-    [L3_FLAG.gua]: true,
-    [L3_FLAG.tiles]: true,
-    [L3_SAVE.pots]: [...POTS],
+    [L3_FLAG.note]: true,
+    [L3_SAVE.bars]: [...BARS_DONE],
+    [L3_FLAG.gate]: true,
+    [L3_SAVE.pots]: [...POTS_DONE],
     [L3_FLAG.pots]: true,
-    [L3_SAVE.sync]: [...SYNC],
+    [L3_SAVE.sync]: [...SYNC_DONE],
     [L3_FLAG.sync]: true,
-    [L3_SAVE.seats]: [...SEATS],
-    [L3_FLAG.xiaoxi]: true,
-    [L3_SAVE.date]: [...DATE_TARGET],
-    [L3_FLAG.date]: true,
     [L3_FLAG.finale]: true,
   },
-  items: ['lens', 'chaoben'],
+  items: ['lens'],
 };
 
-/** 试车记、离合、鼓车、铜辖、入台都完成，备用轮不能再留在原处。 */
+/** 木人修好、鼓车挂上、车自己走到窗下；剩下的齿轮和木楔都留在车棚里。 */
 const L4_DONE: Save = {
   flags: {
     ...L3_DONE.flags,
     ...Object.fromEntries(Object.values(L4_FLAG).map(k => [k, true])),
-    [L4_SAVE.cords]: 'ok',
-    [L4_SAVE.drumFit]: { ...DRUM_RIGHT },
-    [L4_SAVE.dock]: [...DOCK_GOAL, 0],
-    [L4_SAVE.yard]: [7, -4, 0, 0],
-    l4_road: { legs: [4, 4], arcs: 0 },
-    l4_took3: true, l4_took10: true, l4_told_paths: 1,
+    [L4_SAVE.state]: { ...SOLVED, gear: { ...SOLVED.gear } },
   },
-  items: ['lens', 'shiche'],
+  items: ['lens'],
 };
 
 /** 第五关通关：屏门开、合璧、读过师父那一条、收回透光镜。 */
@@ -170,17 +147,15 @@ const L5_DONE: Save = {
 };
 
 /**
- * 第六关通关：谱牍还回几上、特磬挂在架上、黄钟管立在案心；手里只有透光镜（第七关测试用）。
+ * 第六关通关：玉磬挂在架上、师父的铜管立在案心；手里只有透光镜（第七关测试用）。
  * 从第五关通关展开（2026-12-10 主 session 定）：真玩家一路玩过来，存档里有第五关，师父那两面镜子还留在镜台上；原来从第四关替身展开，第六到八关的测试都没走过这条路。
  */
 const L6_DONE: Save = {
   flags: {
     ...L5_DONE.flags,
     [L6_FLAG.start]: true,
-    [L6_FLAG.slip]: true,
-    [L6_FLAG.back]: true,
     [L6_FLAG.side]: true,
-    [L6_SAVE.sides]: 63,
+    [L6_SAVE.heard]: 4095,
     [L6_FLAG.shu]: true,
     [L6_FLAG.qingGot]: true,
     [L6_FLAG.qing]: true,
@@ -222,9 +197,9 @@ if (import.meta.env.DEV) {
     !trace(SHELL).done && '龟甲',
     !isLevel(SCREWS) && '螺柱',
     !luoshuSolved(LUOSHU) && '九宫',
-    !potsSolved(POTS) && '星壶',
-    !syncSolved(SYNC) && '对时',
-    !xiaoxiSolved(SEATS) && '卦牌',
+    !gateOpen(BARS_DONE) && '水闸',
+    !potsSolved(POTS_DONE) && '星壶',
+    !syncSolved(SYNC_DONE) && '对时',
     !l5Done(MEN, MEN_ANSWER) && '屏门',
     !l5Done(BI, BI_ANSWER) && '合璧',
   ].filter(Boolean);

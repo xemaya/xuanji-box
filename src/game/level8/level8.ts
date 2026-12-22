@@ -1,7 +1,6 @@
 import { goHome } from '../ctx';
-import { instrument } from '../../ui/instrument';
 import { buildComparison } from './compare8';
-import { mapHints, PLATE8, L8_ARM } from './logic';
+import { mapHints, PLATE8, armOf } from './logic';
 import { passage, closing } from '../passage';
 import * as THREE from 'three';
 import { ease, lerp, tween, wait } from '../../engine/tween';
@@ -53,7 +52,8 @@ import {
   ZUO_K,
 } from './logic';
 import { L5_DESK } from '../level5/logic';
-import { buildMoon8 } from './moon8';
+import { buildMoon8, MARK_AT } from './moon8';
+import { dressScreen } from './screen8';
 import { chartOfSky } from './starmap';
 import { useL8Tex } from './tex8';
 
@@ -63,8 +63,9 @@ import { useL8Tex } from './tex8';
  * 器物全是前几关的：铜人（第七关，ctx.l7.figure()）、小样（第三关，ctx.l3.run / chime）、匣子（第一关，ctx.l1.seal、ctx.l1Drawer）。
  * 这些把手都是别关「只加不改」挂上来的，只在 l8_start 立了以后用。
  *
- * 一夜（诚实条件 1）：放水以后小样从酉走到寅，15 秒一口气走完，夜里什么都扳不动；走完回拨到酉 2 秒。
+ * 一夜（诚实条件 1）：放水以后小样从酉走到寅，11 秒一口气走完，夜里什么都扳不动；走完回拨到酉 1.2 秒。
  * 只有第一夜镜头跟着月光走；之后不抢镜头。照匣只在走夜的子正判（诚实条件 2）。
+ * 月光要落的六处开局就印在屋里（moon8.ts 的 marks），一夜只是把它们点亮一遍；屏幕底下没有按钮，点水钟就放水（2026-12-22）。
  */
 
 export function hints8(ctx: Ctx): string[] {
@@ -84,8 +85,6 @@ const LINES: Record<string, string[]> = {
 
 /** 面向 f 时转座的角度（第七关的约定：局部 +Z 转到朝那边，ψ = 方位 + π） */
 const yawOf = (f: number) => ((f * 45 + 180) * Math.PI) / 180;
-/** 「南」字：铜人正南 1.8，正落在座前那只空朱漆盘的盘底（盘底高 0.06，游戏里射线量的） */
-const SOUTH_MARK = { y: 0.066, z: 1.8 };
 const v3 = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
 /** 镜子的镜面朝 +Z（items.ts 的 buildLens） */
 const Z = new THREE.Vector3(0, 0, 1);
@@ -124,14 +123,15 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
   // 书斋：开局第一眼。匣子占画宽四成（ART 二：远景 ≥1/3），背后是浑仪、小样和亮着烛的书架；第七关的漆屏挪出画面（美术评审 r1 第 5 条）。拉远到 36 看全屋
   // 书斋：匣子居中，左上条案上的小样，右边铜人那扇漆屏（铜人在屏后），三处一屏看全（G5 冷玩 r1：找不到铜人、找不到小样）。
   // 偏航给有限的 ±π：拖起来比无限环绕慢一半多（无限环绕一像素 0.0055 弧度，拖 200 像素转 63°，r1 说「一拖跳得太大」），退回来总是这一屏
-  rig.add({ id: 'an8', parent: null, target: V(4, 2, 2.5), yaw: -1.8, pitch: 0.3, dist: 21, yawRange: Math.PI, pitchMin: 0.25, pitchMax: 1.1, distMin: 14, distMax: 36, label: '书斋' });
+  rig.add({ id: 'an8', parent: null, target: V(8, 2, 4), yaw: -1.3, pitch: 0.34, dist: 26, yawRange: Math.PI, pitchMin: 0.25, pitchMax: 1.1, distMin: 14, distMax: 36, label: '书斋' });
   // 竖屏（G5 第 5 道）：画幅窄，照横屏那样摆，小样在左边沿外、漆屏只露半扇；退远到 34、目标往西挪，三处还在一屏里（匣子小一些）
+  // 2026-12-22（冷玩）：原来从正东看，师父的信被匣子挡住，玩家去点水钟旁那张纸。转到东南：匣、信、水钟、地上的窗影、漆屏一屏看全
   const an8Fit = () => {
     const v = rig.views.get('an8');
     if (!v) return;
     const portrait = window.innerWidth < window.innerHeight;
-    v.target.copy(portrait ? V(6, 2, 3) : V(4, 2, 2.5));
-    v.dist = portrait ? 34 : 21;
+    v.target.copy(portrait ? V(3.5, 2, 2) : V(8, 2, 4));
+    v.dist = portrait ? 34 : 26;
     v.distMax = portrait ? 44 : 36;
     rig.refit(v);
   };
@@ -176,7 +176,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
   };
   xia8Fit();
   window.addEventListener('resize', xia8Fit);
-  rig.add({ id: 'xy8', parent: 'an8', target: V(20.8, 2.2, -1.8), yaw: 0.45, pitch: 0.3, dist: 10.5, yawRange: 0.8, pitchMin: 0.05, pitchMax: 0.9, distMin: 6, distMax: 14, label: '小样' });
+  rig.add({ id: 'xy8', parent: 'an8', target: V(20.8, 2.2, -1.8), yaw: 0.45, pitch: 0.3, dist: 10.5, yawRange: 0.8, pitchMin: 0.05, pitchMax: 0.9, distMin: 6, distMax: 14, label: '水钟' });
   rig.add({ id: 'yi8', parent: 'an8', target: V(-19.5, 2.6, -2), yaw: -0.35, pitch: 0.3, dist: 11, yawRange: 0.8, pitchMin: 0.05, pitchMax: 1.0, distMin: 6, distMax: 14, label: '浑仪' });
   // 镜案：从北往南、低一点看能放镜子的两座：承日座是主角（画面右中），西窗下的镜台在左手边，子时月光从南面迎着镜头落下来。
   // 第五关的总览机位在这里不能用：第五关的窗光一灭，那个角度半个画面是黑的。
@@ -217,6 +217,14 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     m.rotation.y = Math.atan2(SCREEN.n.x, SCREEN.n.z);
     root.add(m);
     input.addZone(m, 'ren8', 'an8', () => started());
+  }
+  {
+    // 书斋地毯上那圈窗影：点了告诉人它是什么（别处的印子在器物的机位里，点了照旧走近）
+    const at = MARK_AT[MARK_AT.length - 1];
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(at.r, at.r, 0.1, 24), new THREE.MeshBasicMaterial({ visible: false }));
+    m.position.set(...at.at);
+    root.add(m);
+    input.add(m, { name: '地上的窗影', views: ['an8'], enabled: () => started() && !busy && !has(L8_FLAG.zhao), onClick: () => hud.say(SAY.mark, 4) });
   }
   zone('xia8', V(0, 1.6, 0.6), V(5.2, 3.6, 4.6));
   zone('xy8', V(20.8, 2.5, -1.8), V(6, 5.5, 5));
@@ -419,6 +427,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
       }
       sfx.pickup();
       hud.say('镜子拿回手里了。', 2.4);
+      if (s[3] !== armOf(s[0], s[1])) void armTo(armOf(s[0], s[1]));
       return;
     }
     if (s[0] !== 0) {
@@ -433,11 +442,12 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     setS(0, h);
     placeMirror();
     sfx.clunk(0.7);
-    // 托镜即平伸（G5 第二次评审）：心在的话，接过镜它自己把左臂平伸托住；之后照样能抬、能放
+    // 托镜即平伸（G5 第二次评审）：心在的话，接过镜它自己把左臂平伸托住；取走就垂下来，不用玩家扳（2026-12-22）
     const lift = name === '人' && s[1] === 1 && s[3] !== AIM.a;
-    hud.say(name === '人' ? (lift ? '镜子放进铜人的左手：它把左臂平伸出来，托住了。' : '镜子放进铜人的左手：它托住了。') : `镜子放到${HOLD_SAY[name]}。`, 4.5);
+    hud.say(name === '人' ? (lift ? '镜子放进铜人的左手：它把左臂平伸出来，托住了。' : '镜子放进铜人的左手：它托住了。') : `镜子放到${HOLD_SAY[name]}。${putSaid++ < 2 ? '点水钟，看月光走到这里会怎样。' : ''}`, 4.5);
     if (lift) void armTo(AIM.a);
   };
+  let putSaid = 0;
   /** 托的点区盖住整件托（G5 冷玩 r3：原来是镜子落点上一个小球，点偏了没有回应） */
   const holdHit = (h: string, view: string, geo: THREE.BufferGeometry, off: THREE.Vector3) => {
     const m = new THREE.Mesh(geo, hit());
@@ -485,20 +495,33 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
       return true;
     });
     if (!first || first.point.distanceTo(rig.current.target) > near) return prevBg?.();
+    // 拿着镜点铜人身上哪儿，都是交给它：右手和扇子腾不出来，别处一律放进左手（冷玩 2026-12-22：扇子、右手、左手挨个试了三下）
+    if (rig.current.id === 'ren8') {
+      let on = false;
+      let right = false;
+      for (let p: THREE.Object3D | null = first.object; p; p = p.parent) {
+        if (p === fig.arms.R.swing) right = true;
+        if (p === fig.root) on = true;
+      }
+      if (on && !right) return clickPalm();
+      if (right) return void (sfx.deny(), hud.say(SAY.rightHandFree, 3.5));
+    }
     sfx.deny();
     hud.say(SAY.noHold, 2.6);
   };
 
   // 左手（托镜）
+  function clickPalm() {
+    if (has(L8_FLAG.zhao)) return void takeBack();
+    clickHold(L8_HOLD.indexOf('人'));
+  }
   const palmHit = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 8), hit());
   handMount.add(palmHit);
   input.add(palmHit, {
+    name: '左手',
     views: ['ren8'],
     enabled: () => started() && !has(L8_FLAG.di),
-    onClick: () => {
-      if (has(L8_FLAG.zhao)) return void takeBack();
-      clickHold(L8_HOLD.indexOf('人'));
-    },
+    onClick: clickPalm,
   });
   // 右手：握着扇
   const rHit = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 8), hit());
@@ -509,7 +532,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     onClick: () => {
       if (lock()) return;
       sfx.deny();
-      hud.say(SAY.rightHand, 2.6);
+      hud.say(s[0] === 0 && inv.has('lens') ? SAY.rightHandFree : SAY.rightHand, 3);
     },
   });
 
@@ -533,110 +556,159 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     if (L8_HOLD[s[0]] === '人' && s[3] !== AIM.a) await armTo(AIM.a);
     busy = false;
   };
-  const heartOut = async () => {
+  /** 心安回去就不再取（2026-12-22：原来点胸口会把它又掏出来）。再点，玉眼和菱花棂里的光跳一下 */
+  const heartBeat = async () => {
     busy = true;
-    sfx.slide(0.8, 0.7);
-    await tween(0.8, (k) => fig.setDoors(k), ease.inOut);
-    await tween(0.5, (k) => setHeart(1 - k), ease.inOut);
-    setS(1, 0);
-    state.flags[L8_FLAG.xin] = false;
-    state.save();
-    inv.add(L7_ITEM.xin, true);
-    sfx.pickup();
-    hud.say('木心取出来了。它不动了。', 3);
+    sfx.pluck(196, 0.12, 0);
+    await tween(0.7, (k) => {
+      const b = 1 + 1.6 * Math.sin(Math.PI * k);
+      fig.heartGlow.emissiveIntensity = 0.9 * b;
+      fig.heartLight.intensity = 0.55 * b;
+      fig.eyes.forEach((e) => ((e.material as THREE.MeshStandardMaterial).emissiveIntensity = EYE_ON * b));
+    });
+    setHeart(1);
     busy = false;
   };
   input.add(chestHit, {
+    name: '胸口',
     views: ['ren8'],
     enabled: () => started() && !has(L8_FLAG.zhao),
     onClick: () => {
       if (lock()) return;
-      // 取心不看手上拿着什么（拿着镜也取得出：镜在本关的房间里点不到「空处」放下，不能让它挡住胸口）
-      if (s[1]) void heartOut();
+      // 拿着镜点胸口，也是要把镜交给它
+      if (s[1] && s[0] === 0 && inv.has('lens') && lensInHand()) return clickPalm();
+      if (s[1]) void heartBeat();
       // 木心也先拿在手上再安（没拿着：inv.use 说「先在右侧选中要用的物件。」）
       else if (inv.has(L7_ITEM.xin) && (!PICK_FIRST.xin || inv.use(L7_ITEM.xin, true))) void heartIn();
     },
   });
 
-  // 转座：点哪边，就往哪边推一格
-  const seatHit = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 1.1, 24), hit());
-  seatHit.position.set(0, 0.45, 0);
+  // 转座：按住左右拖，跟着手转，过一格响一下；点一下转一格，点哪边往哪边（2026-12-22，原来拖一次只转一格）
+  const seatHit = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 1.5, 24), hit());
+  seatHit.position.set(0, 0.55, 0);
   fig.root.add(seatHit);
+  const OCT = Math.PI / 4;
+  /** 拖多少像素转一格：约等于座沿在屏幕上走过的路，窄屏上短一些 */
+  const seatPx = () => Math.min(96, Math.max(56, innerWidth * 0.15));
   let seatSide = 1;
-  /**
-   * side = 1：转座朝镜头的那一边（近边）往屏幕右边走。固定一个转向，不按正面算
-   * （G5 冷玩 r3：r2 按「正面往哪转」算，转到正面朝屏幕右边那一格以后再点就往回转，在西、西北之间来回跳）
-   */
-  const turnSide = (side: number) => {
-    const cam = stage.camera;
-    const right = V(1, 0, 0).applyQuaternion(cam.quaternion);
-    const toCam = cam.position.clone().sub(F).setY(0).normalize();
-    // 绕 +Y 转正角时近边的速度（ω × r）
-    const vel = V(toCam.z, 0, -toCam.x);
-    const dYaw = yawOf((s[2] + 1) % 8) - yawOf(s[2]);
-    const plus = Math.sin(dYaw) > 0;
-    void turnFig((vel.dot(right) * side > 0) === plus ? 1 : -1);
+  let seatFrom: number | null = null;
+  /** 转过一次，左右箭头就不再显 */
+  let seatKnown = has(L8_FLAG.zhao);
+  const refuse = () => {
+    if (lock()) return true;
+    if (s[1]) return false;
+    sfx.deny();
+    hud.say(SAY.noHeart, 2.6);
+    return true;
   };
-  const turnFig = async (dir: number) => {
+  /** 转到 yaw 停住，吸到最近的一格 */
+  const seatStop = async (dur: number) => {
     busy = true;
-    const f0 = s[2];
-    const f1 = (f0 + dir + 8) % 8;
-    setS(2, f1);
     const y0 = fig.turn.rotation.y;
-    const y1 = y0 + (dir * Math.PI) / 4;
-    sfx.gear(0.8);
-    await tween(0.55, (k) => (fig.turn.rotation.y = lerp(y0, y1, k)), ease.inOut);
-    fig.turn.rotation.y = yawOf(f1);
-    sfx.tick();
-    // 现在朝哪（G5 冷玩 r1：画面里没有方位，分不出面西面南）。只报朝向，不报该朝哪
-    hud.say(`它面朝${L8_FACE[f1]}，${FACE_MARK[f1]}。`, 5);
+    const f = s[2];
+    const y1 = yawOf(f) + Math.round((y0 - yawOf(f)) / (Math.PI * 2)) * Math.PI * 2;
+    await tween(dur, (k) => (fig.turn.rotation.y = lerp(y0, y1, k)), ease.inOut);
+    fig.turn.rotation.y = yawOf(f);
+    sfx.clunk(0.5);
     busy = false;
+    if (!ready()) hud.say(`它面朝${L8_FACE[f]}，${FACE_MARK[f]}。`, 3.5);
+    else if (!night) hud.say(SAY.armed, 6);
   };
+  /** 托镜的手伸进那道银光里了：心在、镜在左手、朝对 */
+  const ready = () => ziPauses(s) && !!s[1] && l8InColumn(s[2], s[3]);
   input.add(seatHit, {
+    name: '转座',
     views: ['ren8'],
     enabled: () => started() && !has(L8_FLAG.zhao),
-    // 冷玩 2026-12-12 #6：两个方向本来都转得了（点座的哪半边往哪边推一格，也能横着拖），评测员一直点在同一边、当成只能单向。
-    // 鼠标停上去给左右箭头，看得出两边都推得动
     cursor: 'ew-resize',
     onClick: (d) => {
-      if (lock()) return;
-      if (!s[1]) {
-        sfx.deny();
-        hud.say(SAY.noHeart, 2.6);
-        return;
-      }
-      // 屏幕右半边点下去：铜人的正面往右转。点在座的正中一带（左右分不清）就照上一次的方向转（G5 冷玩 r2：「同一个地方点，方向会反过来」）
-      const right = V(1, 0, 0).applyQuaternion(stage.camera.quaternion);
-      const off = d.point.clone().sub(F).dot(right);
-      const side = off > 0.3 ? 1 : off < -0.3 ? -1 : seatSide;
-      seatSide = side;
-      turnSide(side);
+      if (refuse()) return;
+      // 点在座的正中一带（左右分不清）就照上一次的方向转（G5 冷玩 r2：「同一个地方点，方向会反过来」）
+      const off = d.point.clone().sub(F).dot(V(1, 0, 0).applyQuaternion(stage.camera.quaternion));
+      seatSide = off > 0.3 ? 1 : off < -0.3 ? -1 : seatSide;
+      seatKnown = true;
+      busy = true;
+      const y0 = fig.turn.rotation.y;
+      sfx.gear(0.8);
+      setS(2, (s[2] + seatSide + 8) % 8);
+      void tween(0.4, (k) => (fig.turn.rotation.y = y0 + seatSide * OCT * k), ease.inOut).then(() => seatStop(0.05));
     },
-    // 推转座：横着拖，往哪拖铜人的正面往哪转
+    onDragStart: () => {
+      seatFrom = refuse() ? null : fig.turn.rotation.y;
+      if (seatFrom === null) return;
+      // 拖着的时候不判照没照对：停稳了再说
+      busy = true;
+      sfx.gear(0.6);
+    },
+    // 近边往屏幕右边走 = 绕 +Y 转正角 = 面向加一格
+    onDrag: (d) => {
+      if (seatFrom === null) return;
+      const y = seatFrom + (d.totalDx / seatPx()) * OCT;
+      fig.turn.rotation.y = y;
+      const f = ((Math.round((y - yawOf(0)) / OCT) % 8) + 8) % 8;
+      if (f === s[2]) return;
+      setS(2, f);
+      sfx.tick();
+      sfx.gear(0.4);
+    },
     onDragEnd: (d) => {
-      if (d.cancelled || d.click || lock()) return;
-      if (!s[1]) {
-        sfx.deny();
-        hud.say(SAY.noHeart, 2.6);
-        return;
-      }
-      if (Math.abs(d.totalDx) < 16) return;
-      seatSide = d.totalDx > 0 ? 1 : -1;
-      turnSide(seatSide);
+      if (seatFrom === null) return;
+      seatFrom = null;
+      if (d.click) return void (busy = false);
+      seatKnown = true;
+      if (Math.abs(d.totalDx) > 4) seatSide = d.totalDx > 0 ? 1 : -1;
+      void seatStop(0.22);
     },
   });
+  // 座沿前头一道带左右箭头的弧，朝着镜头：看得出这座是左右转的
+  const seatCue = (() => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 128;
+    const g = c.getContext('2d')!;
+    g.strokeStyle = g.fillStyle = '#fff';
+    g.lineWidth = 9;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(70, 64);
+    g.lineTo(196, 64);
+    g.moveTo(316, 64);
+    g.lineTo(442, 64);
+    g.stroke();
+    for (const [x, d] of [[62, -1], [450, 1]]) {
+      g.beginPath();
+      g.moveTo(x, 34);
+      g.lineTo(x, 94);
+      g.lineTo(x + d * 44, 64);
+      g.closePath();
+      g.fill();
+    }
+    const arc = 1.7;
+    const m = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.62, 1.62, 0.62, 40, 1, true, -arc / 2, arc),
+      new THREE.MeshBasicMaterial({ map: canvasTex(c), color: 0xffd88a, transparent: true, opacity: 0, depthWrite: false, fog: false }),
+    );
+    m.position.y = 0.42;
+    m.renderOrder = 4;
+    m.userData.fx = true;
+    m.raycast = () => {};
+    fig.root.add(m);
+    return m;
+  })();
+  stage.onUpdate((dt, t) => {
+    const m = seatCue.material;
+    // 镜在它手里了才显：这时候才轮到转它
+    const on = started() && !seatKnown && !!s[1] && ziPauses(s) && rig.current.id === 'ren8' && (!night || ziPause);
+    m.opacity += ((on ? 0.55 + 0.2 * Math.sin(t * 2.4) : 0) - m.opacity) * Math.min(1, dt * 6);
+    seatCue.visible = m.opacity > 0.01;
+    if (seatCue.visible) seatCue.rotation.y = Math.atan2(stage.camera.position.x - F.x, stage.camera.position.z - F.z);
+  });
 
-  // 左臂：点一下抬一档（到顶就往下按），往上拖抬、往下拖按
-  const armHit = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.7, 12), hit());
+  // 左臂：点它和点左手一样（放镜、取镜、接镜）。平伸、垂下是它自己的事（2026-12-22：不再一档一档扳）
+  const armHit = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.7, 12), hit());
   armHit.position.set(0, -0.95, 0);
   fig.arms.L.swing.add(armHit);
-  let armDir = 1;
-  const moveArm = async (dir: number) => {
-    const a1 = s[3] + dir;
-    if (a1 < 0 || a1 > 2) return;
-    await armTo(a1);
-  };
-  /** 左臂摆到 a1 档（一档一档都走这里） */
+  /** 左臂摆到 a1 档 */
   async function armTo(a1: number) {
     busy = true;
     setS(3, a1);
@@ -648,30 +720,9 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     }, ease.inOut);
     sfx.click();
     busy = false;
+    if (ready() && !night) hud.say(SAY.armed, 6);
   }
-  input.add(armHit, {
-    views: ['ren8'],
-    enabled: () => started() && !has(L8_FLAG.zhao),
-    onDragEnd: (d) => {
-      if (d.cancelled || d.click || lock()) return;
-      if (!s[1]) {
-        sfx.deny();
-        hud.say(SAY.noHeart, 2.6);
-        return;
-      }
-      if (Math.abs(d.totalDy) > 12) void moveArm(d.totalDy < 0 ? 1 : -1);
-    },
-    onClick: () => {
-      if (lock()) return;
-      if (!s[1]) {
-        sfx.deny();
-        hud.say(SAY.noHeart, 2.6);
-        return;
-      }
-      if (s[3] + armDir > 2 || s[3] + armDir < 0) armDir = -armDir;
-      void moveArm(armDir);
-    },
-  });
+  input.add(armHit, { views: ['ren8'], enabled: () => started() && !has(L8_FLAG.di), onClick: clickPalm });
 
   // =====================================================================
   //  小样放水：走一夜
@@ -702,26 +753,40 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     nightT = pauseT + NIGHT.ziHold;
     if (firstNight) input.locked = true;
   };
-  /** 第一夜的镜头：一个时辰换一处 */
-  const yeCam = (i: number) => void rig.go(`ye8_${i}`, i === 0 ? 1.4 : 1.1);
   /**
-   * 第一夜每个时辰一句（G5 评审，主 session 定）：r2 看完第一夜只记下「播了一段过场，没有任何说明」。
-   * 只说时辰和光落在哪件东西上；子正不提铜人、手、托，也不说那里没有托。之后各夜不说
+   * 第一夜的镜头：浑仪、匣子、铜人、水钟四处停。亥时光在指南车上，镜头正好往铜人那边去；寅时光出西窗，镜头正好回来
+   * （2026-12-22：原来六处各停两秒，走完要十八秒）
    */
-  const YE_SAY = [
-    '酉。月刚出东窗，光落在浑仪的环上。',
-    '戌。光爬上书案，照着匣子。',
-    '亥。光移到东南角的指南车上。',
-    '子正。月到正南最高处，一道月光直直落下来。',
-    '丑。光落在西边小样的条案上。',
-    '寅。月偏西，光斜出西窗。',
-  ];
+  const yeCam = (i: number) => {
+    if (i === 3) return;
+    if (i === 5) return void rig.go(yeHome(), 1.3);
+    void rig.go(`ye8_${i === 2 ? 3 : i}`, i === 2 ? 1.5 : 1.0);
+  };
+  const yeHome = () => (backView === 'xy8' || backView === 'ren8' ? backView : 'an8');
+  /** 第一夜里点一下屏幕，走快些 */
+  let hurry = false;
+  stage.renderer.domElement.addEventListener('pointerdown', () => {
+    if (night && firstNight) hurry = true;
+  });
+  /**
+   * 第一夜的话（G5 评审，主 session 定：没有话就只是一段过场）。2026-12-22 从六句减到两句，不报时辰：
+   * 落点都画着，要看清的只有夜半那一道
+   */
+  const YE_SAY: Record<number, [string, number]> = {
+    0: ['月亮从东窗进来，先照着浑仪。', 2.6],
+    3: ['夜半，月亮升到最高。一道光直直落在铜人身旁。', 4.5],
+  };
   const startNight = () => {
     if (!started() || night || busy || has(L8_FLAG.zhao) || rig.busy || hud.noteOpen || inv.isExamining) return;
     if (ctx.lensOn) hud.onLens?.();
     inv.drop();
     night = true;
-    nightT = 0;
+    // 歇着的那片月光先收掉，再从东窗走起
+    nightT = -1;
+    void wait(0.3).then(() => {
+      if (night && nightT < 0) nightT = 0;
+    });
+    hurry = false;
     lastHour = -1;
     fakeSaid = false;
     ziPause = false;
@@ -735,10 +800,10 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     sfx.pluck(1318.5, 0.12, 0);
     sfx.slide(1.2, 0.6);
     // 第一夜一开始就是酉时那句，这句让给它
-    if (!firstNight) hud.say('水闸开了：小样一口气走完一夜。', 3);
+    if (!firstNight) hud.say('水闸开了，这一夜从头走起。', 2.6);
     if (firstNight) input.locked = true;
   };
-  /** 点小样：放水走一夜（子正停着的时候是接着走） */
+  /** 点小样（字幕里叫它水钟：第三关的信就这么叫）：放水走一夜（子正停着的时候是接着走） */
   function water() {
     if (ziPause) return resumeNight();
     if (lock()) return;
@@ -754,6 +819,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
   xyHit.position.set(22.7, 2.4, -2.4);
   root.add(xyHit);
   input.add(xyHit, {
+    name: '水钟',
     // 铜人机位背景里也看得见小样：在那儿点它也放水，人留在铜人这边看（G5 冷玩 r2：每试一种摆法都要退后、进小样、开闸、再回来）
     views: ['xy8', 'ren8'],
     fallback: true,
@@ -800,40 +866,24 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     return m;
   })();
   root.add(letterMesh);
-  // 座前空朱漆盘的盘底描一个金「南」字，朝游戏里的正南（G5 冷玩 r4 以后：画面里没有方位参照）。
-  // 主 session 说刻在转座铜盘上；可转座连铜盘是跟着铜人转的，字会跟着跑，所以放在转座正南、不动的那只盘里，字头朝北、从南边看是正的
-  const southMark = (() => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const g = c.getContext('2d')!;
-    g.font = `bold 100px ${FONT_KAI}`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillStyle = 'rgba(12,8,4,0.7)';
-    g.fillText('南', 66, 70);
-    g.fillStyle = '#e0bc68';
-    g.fillText('南', 64, 66);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), new THREE.MeshStandardMaterial({ map: canvasTex(c), transparent: true, metalness: 0.3, roughness: 0.45, depthWrite: false }));
-    m.rotation.set(-Math.PI / 2, 0, 0);
-    m.position.copy(F).add(V(0, SOUTH_MARK.y, SOUTH_MARK.z));
-    m.renderOrder = 2;
-    return m;
-  })();
-  root.add(southMark);
   let letterRead = false;
   // 入夜后把师信摆回铜镇尺下。
   stage.onUpdate(() => {
     letterMesh.visible = started();
-    southMark.visible = started();
   });
   input.add(letterMesh, {
+    name: '师父的信',
     views: ['an8', 'xia8'],
     enabled: () => started(),
     onClick: () => {
       if (busy) return;
+      const first = !letterRead;
       letterRead = true;
       sfx.paper();
-      void hud.showNote(letterNote);
+      // 本关要做成什么，读完信说一次（2026-12-22：原来只在提示里有）
+      void hud.showNote(letterNote).then(() => {
+        if (first && !night && !has(L8_FLAG.zhao)) hud.say(SAY.goal, 6);
+      });
     },
   });
 
@@ -845,7 +895,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     if (id !== 'an8' && id !== 'xia8') return;
     lensSaid = true;
     // r2 读成了「镜子没别的用处」：后半句只指今夜，不指地方
-    hud.say('镜下仍是那句「连星成斗」。南窗下，光曾穿过镜背，落在别处。', 5);
+    hud.say('镜下还是那几行旧字。今夜，镜子怕是要拿来送光的。', 5);
   });
   /** 这一夜里镜子映到哪（固定的托） */
   const fixedCast = () => {
@@ -854,7 +904,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     return castFixed(h, h === '座' ? ZUO_K : h === '镜台' ? JINGTAI_K : 0);
   };
   const endNight = async () => {
-    // 回拨到酉（2 秒），月光收掉
+    // 回拨到酉，月光收掉
     const n = get<number>(L8_SAVE.nights, 0) + 1;
     state.set(L8_SAVE.nights, n);
     sfx.slide(NIGHT.rewind, 0.5);
@@ -873,7 +923,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     night = false;
     nightT = -1;
     if (firstNight) {
-      await rig.go(backView === 'xy8' || backView === 'ren8' ? backView : 'an8', 1.4);
+      if (rig.current.id !== yeHome() || rig.busy) await rig.go(yeHome(), 0.8);
       input.locked = false;
       hud.say(SAY.firstNightDone, 6);
     }
@@ -892,16 +942,6 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
       });
     };
   };
-  const watch = instrument(ctx, 'watch8', () => started() && !busy && !has(L8_FLAG.zhao)
-    && !has(PLATE8.pending) && (!night || ziPause) && ['an8','ren8','xy8','jing8','yi8','xia8'].includes(rig.current.id));
-  const flow = watch.button('放水观月', water);
-  const map = watch.button('斋图', () => hud.onPlan?.());
-  watch.watch(() => {
-    map.hidden = ziPause;
-    const name = ziPause ? '继续走夜' : get<number>(L8_SAVE.nights, 0) ? '再放水' : '放水观月';
-    if (flow.textContent !== name) flow.textContent = name;
-    watch.show(ziPause ? '子正 · 水轮暂歇' : rig.current.id === 'ren8' && s[1] ? `${L8_FACE[s[2]]} · 左臂${L8_ARM[s[3]]}` : '仪象台');
-  });
   stage.onUpdate((dt) => {
     if (!night || nightT < 0) return;
     if (ziPause) {
@@ -919,7 +959,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
       } else if (!ziPauses(s) || (pauseSeen && !here && !rig.busy)) resumeNight();
       return;
     }
-    nightT += dt;
+    nightT += dt * (hurry ? 3 : 1);
     const n = nightAt(nightT, nightOpt);
     if (n.done) {
       nightT = -1;
@@ -936,8 +976,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
       sfx.bell(n.hour === ZI ? 523.25 : 659.25, 0.05, 0, 1.6);
       if (firstNight) {
         yeCam(n.hour);
-        // 一个时辰 2 秒（子时连停 5 秒），下一句会顶掉上一句
-        hud.say(YE_SAY[n.hour], n.hour === ZI ? 5.5 : 2.6);
+        if (YE_SAY[n.hour]) hud.say(...YE_SAY[n.hour]);
       }
     }
     // 月柱：子时那两秒加停的三秒，淡进淡出
@@ -979,7 +1018,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
   //  子正一幕（DESIGN「结局」1–4）
   // =====================================================================
   const handWorld = () => mirror.getWorldPosition(new THREE.Vector3());
-  const comparison = buildComparison(ctx, chart, root, () => void projectSky());
+  const comparison = buildComparison(ctx, root, () => void projectSky());
   const zhao = async (resume = false) => {
     busy = true;
     input.locked = true;
@@ -1021,7 +1060,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     state.set(L8_FLAG.zhao);
     moon.setPlate(1, 1, handWorld());
     await rig.go('pan8', 1.3);
-    hud.say('「月轮当空，圆如此镜。」日录里的那一夜，也是满月。', 5);
+    hud.say('师父短笺上写过：今夜满月当头。他封匣的那一夜，也是满月。', 5);
     await wait(4);
     // 仰视：铜人仰起头，把镜慢慢举高；光从匣上爬过书案、爬上藻顶和四壁
     void rig.go('zi8', 3.5);
@@ -1033,10 +1072,14 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
       moon.setPlate(1 - k, 1 - k, handWorld());
     }, ease.inOutSine);
     await tween(7, (k) => moon.setCeiling(Math.min(1, k * 2), 4 + 62 * k, handWorld()), ease.inOut);
-    hud.say('日光里看不清的细点，原来是他留在镜背上的星图。', 4);
-    await wait(5);
+    hud.say('日光里看不清的细点，原来是他留在镜背上的星图。', 4.5);
+    await wait(4.8);
+    hud.say('月亮过了南窗。星光一点点收拢，退回匣上。', 5);
     // 月过南窗：月柱斜开，星光一点点退回匣上，淡去
-    void tween(3, (k) => moon.setColumn(1 - k), ease.inOut);
+    void tween(3, (k) => {
+      moon.setColumn(1 - k);
+      moon.setMoon(0, 1 - k);
+    }, ease.inOut);
     await tween(4.5, (k) => moon.setCeiling(1 - k, 66 * (1 - k), handWorld()), ease.inOut);
     moon.setCeiling(0, 0);
     // 递镜：放下手，转向玩家，把镜递过来，开口
@@ -1107,7 +1150,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
       fig.arms.L.swing.rotation.x = lerp(x0, 0, k);
       show();
     }, ease.inOut);
-    hud.say('镜子收好了。起初藏镜的朱雀暗屉还开着。', 5);
+    hud.say('镜子收好了。匣子前面，当初藏它的那只暗屉还开着。', 5);
     busy = false;
   };
 
@@ -1127,20 +1170,21 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     await wait(0.3);
     await ctx.l1?.seal?.();
     sfx.bell(196, 0.1, 0, 3);
-    hud.say('四面铜门依次合拢。子正飞起的葭灰，落回了匣上。', 6);
+    hud.say('四面铜门依次合拢。夜半飞起来的灰，落回了匣上。', 6);
     await tween(6, (k) => moon.setAsh(1, k), ease.inOut);
     input.locked = false;
     busy = false;
     // 指一下最后那一步（G5 冷玩 r2：封了匣不知道还差什么，乱点了 17 下）。点灯是操作步，直给
-    if (!has(L8_FLAG.finale)) hud.say('屋里只剩月光。案头那支烛还没点。', 5);
+    if (!has(L8_FLAG.finale)) hud.say('屋里只剩月光。点一支蜡烛吧。', 5);
   };
   input.add(drawerHit, {
+    name: '暗屉',
     views: ['xia8'],
     enabled: () => started() && has(L8_FLAG.di) && !has(L8_FLAG.feng),
     onClick: () => {
       if (busy) return;
       if (!inv.has('lens')) return;
-      if (!lensInHand()) return hud.say('朱雀暗屉里留着一道镜形的压痕。选中透光镜，放回原处。', 5);
+      if (!lensInHand()) return hud.say('暗屉里留着一道镜子压出来的圆痕。选中透光镜，放回原处。', 5);
       void feng();
     },
   });
@@ -1240,6 +1284,17 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     // 补光从烛那边、略靠镜头一侧打向匣子的东南角
     warm.position.set(CANDLE.x + 0.4, 2.6, CANDLE.z + 1.0);
   };
+  dressScreen(root);
+  let readyK = 0;
+  stage.onUpdate((dt) => {
+    if (!started()) return;
+    const zi = has(L8_FLAG.zhao) || has(PLATE8.pending);
+    readyK += ((ready() ? 1 : 0) - readyK) * Math.min(1, dt * 4);
+    moon.setMarks(zi ? 0 : 1, readyK < 0.01 ? 0 : readyK);
+    moon.rest(night ? null : rig.current.id, has(L8_FLAG.finale) ? 0.4 : 1);
+    // 夜半那道光落下来的时候，铜人跟着亮一点
+    handle.fill.intensity = 16 + 44 * lastCol;
+  });
   let trayDimmed = false;
   let silverDimmed = false;
   /** 漆屏的银片：第七关每一帧都按它的状态重设颜色（level7 的 silverLit），本关每一帧在它后面再压一遍 */
@@ -1270,6 +1325,8 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     dressed.forEach((w, n) => {
       const wax = w.material as THREE.MeshStandardMaterial;
       wax.roughness = 0.82;
+      // 没点的蜡在月光里会爆成一截白（案上那两支离镜头近）
+      wax.color.multiplyScalar(0.55);
       const pool = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.006, 16), poolMat);
       pool.position.y = 0.398;
       const wick = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.009, 0.1, 6), wickMat);
@@ -1381,6 +1438,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
   };
   let deskCandles = false;
   input.add(candleHit, {
+    name: '案头的烛',
     views: ['xia8', 'an8'],
     enabled: () => started() && has(L8_FLAG.feng) && !has(L8_FLAG.finale),
     onClick: lightUp,
@@ -1448,10 +1506,11 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     }
     ctx.l6?.hz(0);
     const m = room.mood;
-    m.key = 0.42;
-    m.fill = 0.6;
-    m.hemi = 0.6;
-    m.env = 0.55;
+    // 2026-12-22 提亮一档：屋里的轮廓看得见，暗处还是暗的
+    m.key = 0.5;
+    m.fill = 0.9;
+    m.hemi = 0.95;
+    m.env = 0.8;
     m.moon = 1.5;
     m.candle = has(L8_FLAG.finale) ? 1 : 0;
     m.burn = 0;
@@ -1467,14 +1526,15 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     stage.grade.uniforms.uLensMask.value = 0;
     stage.renderer.toneMappingExposure = 1.05;
     handle.root.visible = true;
-    handle.fill.intensity = 0;
-    handle.rim.intensity = 0.5;
+    // 铜人脸上、胸前的一点暖光，背后一道冷边（第七关自己的两盏，不加灯）
+    handle.fill.intensity = 16;
+    handle.rim.intensity = 1.6;
     // 铜人那一角（美术评审 r1）：座前空朱漆盘的金沿夜里发白、像个选中框，本关换成压暗的旧金；漆屏夜里一整块黑，给一层很淡的月光
     if (!trayDimmed) {
       trayDimmed = true;
       const dull = (ctx.mats.gold as THREE.MeshStandardMaterial).clone();
-      dull.color.multiplyScalar(0.45);
-      dull.roughness = Math.max(0.55, dull.roughness);
+      dull.color.multiplyScalar(0.25);
+      dull.roughness = 0.8;
       handle.root.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh && m.material === ctx.mats.gold && m.parent && m.parent.children.length === 9 && Math.abs(m.parent.position.z - 1.38) < 0.01) m.material = dull;
@@ -1575,7 +1635,7 @@ export function buildLevel8(ctx: Ctx, room: Room): void {
     carry();
   }, () => {
     void wait(8).then(() => {
-      if (!letterRead && !night && !hud.noteOpen && !inv.isExamining && !get(L8_SAVE.nights, 0) && rig.current.id === 'an8') hud.say('拨开仪象台的水闸，看看月光会走到哪里。', 5);
+      if (!letterRead && !night && !hud.noteOpen && !inv.isExamining && !get(L8_SAVE.nights, 0) && rig.current.id === 'an8') hud.say('师父的信还压在案头。对面那座水钟也停着，点它就能放水。', 6);
     });
   });
 

@@ -1,17 +1,19 @@
 import * as THREE from 'three';
+import { joinSides } from './joinSides';
+import { forgeDone } from '../engine/forge';
+import { fromImage, gilt, oldBronze, zitan, type Surface } from './surfaces';
 import { jadeTextures, tubeJadeTextures } from './jade';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 export const FONT_SEAL = '"Libian SC","Weibei SC","Kaiti SC","STKaiti","KaiTi",serif';
 export const FONT_KAI = '"Kaiti SC","STKaiti","KaiTi","Songti SC",serif';
 
-export type TexName = 'wood' | 'bronze' | 'table' | 'room' | 'paper' | 'carving' | 'zhuque' | 'qinglong' | 'baihu' | 'xuanwu';
+export type TexName = 'wood' | 'bronze' | 'table' | 'paper' | 'carving' | 'zhuque' | 'qinglong' | 'baihu' | 'xuanwu';
 
 const FALLBACK: Record<TexName, string> = {
   wood: '#4a1f14',
   bronze: '#7d6238',
   table: '#1c120c',
-  room: '#0a0806',
   paper: '#d9c7a0',
   carving: '#43190f',
   zhuque: '#6b5632',
@@ -73,7 +75,7 @@ export async function loadTextures(onProgress?: (k: number) => void): Promise<Re
             onProgress?.(++done / names.length);
             resolve();
           };
-          loader.load(`./tex/${n}.webp`, fin, undefined, () => fin(flat(FALLBACK[n])));
+          loader.load(`./tex/${n}.webp`, (t) => fin(n === 'bronze' ? joinSides(t) : t), undefined, () => fin(flat(FALLBACK[n])));
         }),
     ),
   );
@@ -82,6 +84,8 @@ export async function loadTextures(onProgress?: (k: number) => void): Promise<Re
 
 export interface Mats {
   tex: Record<TexName, THREE.Texture>;
+  /** 案面的凹凸和光泽（颜色仍用 tex.table） */
+  table: Surface | null;
   wood: THREE.MeshPhysicalMaterial;
   woodDark: THREE.MeshPhysicalMaterial;
   carved: THREE.MeshPhysicalMaterial;
@@ -104,42 +108,44 @@ export function makeMats(tex: Record<TexName, THREE.Texture>): Mats {
     c.needsUpdate = true;
     return c;
   };
-  const woodMap = tile(tex.wood, 1, 1);
-  const bronzeMap = tile(tex.bronze, 1, 1);
   const carvingMap = tile(tex.carving, 1, 1);
 
-  const wood = new THREE.MeshPhysicalMaterial({
-    map: woodMap,
+  /** 挂上一套表面；显卡烘不出来就用原来的一张颜色图 */
+  const dress = <M extends THREE.MeshStandardMaterial>(m: M, s: Surface | null, old: THREE.Texture | null, relief = 1): M => {
+    m.map = s?.map ?? (old && tile(old, 1, 1));
+    if (s) {
+      m.normalMap = s.normalMap;
+      m.normalScale.setScalar(relief);
+      m.roughnessMap = s.orm;
+      if (m.metalness > 0) m.metalnessMap = s.orm;
+    }
+    worn(m);
+    return m;
+  };
+  const rosewood = zitan();
+  const wood = dress(new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(1.15, 1.0, 0.95),
-    roughness: 0.46,
+    roughness: 0.62,
     metalness: 0,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.28,
-  });
-  const woodDark = wood.clone();
-  woodDark.color = new THREE.Color(0.55, 0.46, 0.44);
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.34,
+  }), rosewood, tex.wood);
+  const woodDark = dress(wood.clone(), rosewood, tex.wood);
+  woodDark.color = new THREE.Color(0.62, 0.54, 0.52);
   const carved = new THREE.MeshPhysicalMaterial({
     map: carvingMap,
     bumpMap: carvingMap,
     bumpScale: 2.2,
-    color: new THREE.Color(0.95, 0.85, 0.82),
+    color: new THREE.Color(0.6, 0.47, 0.43),
     roughness: 0.5,
     clearcoat: 0.4,
     clearcoatRoughness: 0.35,
   });
-  const bronze = new THREE.MeshStandardMaterial({
-    map: bronzeMap,
-    color: new THREE.Color(1.5, 1.28, 0.95),
-    metalness: 1,
-    roughness: 0.36,
-  });
-  const bronzeDark = new THREE.MeshStandardMaterial({
-    map: bronzeMap,
-    color: new THREE.Color(0.62, 0.52, 0.4),
-    metalness: 1,
-    roughness: 0.52,
-  });
-  const gold = new THREE.MeshStandardMaterial({ color: 0xe6b860, metalness: 1, roughness: 0.24 });
+  const bronzeTint = new THREE.Color(1.5, 1.28, 0.95);
+  const cast = oldBronze(bronzeTint);
+  const bronze = dress(new THREE.MeshStandardMaterial({ color: bronzeTint, metalness: 1, roughness: 0.52 }), cast, tex.bronze);
+  const bronzeDark = dress(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.5, 0.42, 0.32), metalness: 1, roughness: 0.74 }), cast, tex.bronze);
+  const gold = dress(new THREE.MeshStandardMaterial({ color: 0xe6b05a, metalness: 1, roughness: 0.4 }), gilt(), null, 0.6);
   const iron = new THREE.MeshStandardMaterial({ color: 0x15120f, metalness: 0.8, roughness: 0.6 });
   const felt = new THREE.MeshStandardMaterial({ color: 0x4b0d12, roughness: 1, metalness: 0 });
   const jt = jadeTextures();
@@ -176,7 +182,16 @@ export function makeMats(tex: Record<TexName, THREE.Texture>): Mats {
     flatShading: true,
   });
   const paper = new THREE.MeshStandardMaterial({ map: tex.paper, color: 0xffffff, roughness: 0.95, side: THREE.DoubleSide });
-  return { tex, wood, woodDark, carved, bronze, bronzeDark, gold, iron, felt, jade, jadeTube, paper };
+  const img = tex.table.image as TexImageSource | undefined;
+  const table = img && (img as HTMLImageElement).width > 8 ? fromImage(img) : null;
+  forgeDone();
+  for (const [m, period] of [[wood, 2.6], [woodDark, 2.6], [bronze, 1.7], [bronzeDark, 1.7], [gold, 1.1], [carved, 1.5]] as const) {
+    SCALE.set(m, period);
+    // 各关克隆出去的也认得：贴图没换掉的，照同样的尺寸走纹
+    m.userData.grain = period;
+    if (m.map) GRAINED.add(m.map);
+  }
+  return { tex, table, wood, woodDark, carved, bronze, bronzeDark, gold, iron, felt, jade, jadeTube, paper };
 }
 
 // ---------- 几何小工具 ----------
@@ -191,8 +206,104 @@ export function shadowed<T extends THREE.Object3D>(o: T, cast = true, receive = 
   return o;
 }
 
+/** 哪几种材质按实际尺寸贴图：值是一张图盖多大一块 */
+const SCALE = new Map<THREE.Material, number>();
+const GRAINED = new Set<THREE.Texture>();
+let cut = 0;
+
+/**
+ * 按实际尺寸铺贴图：木纹顺着料子的长边走，长枨不再拉成条、小件不再糊成一团；每件料从图上不同的地方下刀。
+ * aWear 标出棱边：棱上磨得发亮，是用旧了的样子。
+ */
+function sawn(g: THREE.BufferGeometry, w: number, h: number, d: number, period: number): void {
+  const size = [w, h, d];
+  const long = size.indexOf(Math.max(w, h, d));
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const nor = g.attributes.normal as THREE.BufferAttribute;
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  const wear = new Float32Array(pos.count);
+  const du = (cut * 0.618) % 1;
+  const dv = (cut * 0.381) % 1;
+  cut++;
+  const n = new THREE.Vector3();
+  const at = (v: number, k: number) => (k === 0 ? pos.getX(v) : k === 1 ? pos.getY(v) : pos.getZ(v));
+  const step = g.index ? 1 : 3;
+  for (let i = 0; i < pos.count; i += step) {
+    n.set(0, 0, 0);
+    for (let j = 0; j < step; j++) n.add(new THREE.Vector3(nor.getX(i + j), nor.getY(i + j), nor.getZ(i + j)));
+    const a = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)];
+    const axis = a.indexOf(Math.max(...a));
+    const rest = [0, 1, 2].filter((k) => k !== axis);
+    const along = rest.includes(long) ? long : size[rest[0]] >= size[rest[1]] ? rest[0] : rest[1];
+    const across = rest[0] === along ? rest[1] : rest[0];
+    for (let j = 0; j < step; j++) {
+      const v = i + j;
+      uv.setXY(v, at(v, along) / period + du, at(v, across) / period + dv + axis * 0.29);
+      const m = Math.max(Math.abs(nor.getX(v)), Math.abs(nor.getY(v)), Math.abs(nor.getZ(v)));
+      wear[v] = Math.min(1, (1 - m) / 0.2);
+    }
+  }
+  g.setAttribute('aWear', new THREE.BufferAttribute(wear, 1));
+  g.userData.sawn = true;
+}
+
+/** 棱边磨损：木头露出浅一点的底色，铜磨得更亮。没有 aWear 的几何读到 0，不受影响 */
+function worn(m: THREE.MeshStandardMaterial): void {
+  const metal = m.metalness > 0;
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aWear;\nvarying float vWear;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWear = aWear;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vWear;')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+  float rubbed = clamp(vWear, 0.0, 1.0);
+#ifdef USE_ROUGHNESSMAP
+  rubbed *= smoothstep(0.95, 0.45, texelRoughness.g);
+#endif
+  ${metal ? 'diffuseColor.rgb *= 1.0 + 0.55 * rubbed; roughnessFactor *= 1.0 - 0.35 * rubbed;' : 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 2.6 + vec3(0.02, 0.008, 0.004), 0.7 * rubbed);'}`,
+      );
+  };
+  m.customProgramCacheKey = () => (metal ? 'worn-metal' : 'worn-wood');
+}
+
+/**
+ * 各关有些木件、铜件没经过 box()，直接拿圆角方块搭的：纹路按整张图拉到每个面上，长料的木纹就糊成一片。
+ * 换关时扫一遍，照实际尺寸重新走纹。换了自己贴图的、整件缩放过的不动。
+ */
+export function fitGrain(root: THREE.Object3D): void {
+  const size = new THREE.Vector3();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    const g = mesh.geometry;
+    const m = mesh.material as THREE.MeshStandardMaterial;
+    if (!mesh.isMesh || Array.isArray(m) || !m.userData.grain || !m.map || !GRAINED.has(m.map)) return;
+    if (g.userData.sawn || !/^(Rounded)?BoxGeometry$/.test(g.type) && !(g instanceof THREE.BoxGeometry)) return;
+    if (Math.abs(o.scale.x - 1) + Math.abs(o.scale.y - 1) + Math.abs(o.scale.z - 1) > 0.02) return;
+    g.computeBoundingBox();
+    g.boundingBox!.getSize(size);
+    sawn(g, size.x, size.y, size.z, m.userData.grain);
+  });
+}
+
+/** 日光直照下的紫檀底色：烛光里的那一份偏红，太阳一照发粉 */
+export const SUNLIT = new THREE.Color(0.4, 0.36, 0.3);
+
+/** 照一份共用材质另配一份：磨亮的边角跟着过去（three 的 clone 不带着色器改动） */
+export function variant<T extends THREE.Material>(mat: T, o: THREE.MeshPhysicalMaterialParameters): T {
+  const m = mat.clone();
+  m.setValues(o);
+  m.onBeforeCompile = mat.onBeforeCompile;
+  m.customProgramCacheKey = mat.customProgramCacheKey;
+  return m;
+}
+
 export function box(w: number, h: number, d: number, mat: THREE.Material, r = 0): THREE.Mesh {
   const g = r > 0 ? new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2, h / 2, d / 2)) : new THREE.BoxGeometry(w, h, d);
+  const period = SCALE.get(mat);
+  if (period) sawn(g, w, h, d, period);
   return shadowed(new THREE.Mesh(g, mat));
 }
 
@@ -211,6 +322,8 @@ function twoSided(mat: THREE.Material): THREE.Material {
   if (!d) {
     d = mat.clone();
     d.side = THREE.DoubleSide;
+    d.onBeforeCompile = mat.onBeforeCompile;
+    d.customProgramCacheKey = mat.customProgramCacheKey;
     doubled.set(mat, d);
   }
   return d;
@@ -405,7 +518,50 @@ export function twistGlyph(): THREE.CanvasTexture {
 /** 看不见、但点得着的材质：给小机关套一圈大一号的手感区 */
 export const hitMat = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
 
-/** 鎏金錾刻：透明底上的金色字/纹，浮在表面之上一丝 */
+/**
+ * 錾出来的字：笔画外沿一圈凿口（暗、不反光），笔画里填金，沿边往下斜，迎光的一侧亮、背光的一侧暗。
+ * ppu 是一个单位多少像素，凿口的宽窄按实际尺寸来，大字小字一样深。
+ */
+function engrave(m: THREE.MeshStandardMaterial, ppu: number): void {
+  const rim = { value: 0.009 * ppu };
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uRim = rim;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nuniform float uRim;\nfloat inkAt(vec2 p, float lod) { return textureLod(map, p, lod).a; }')
+      .replace('#include <map_fragment>', `
+  vec2 px = uRim / vec2(textureSize(map, 0));
+  float body = texture2D(map, vMapUv).a;
+  float wide = body;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.7853982;
+    wide = max(wide, texture2D(map, vMapUv + vec2(cos(a), sin(a)) * px).a);
+  }
+  // 没有字的地方到此为止，后面的光照不必算
+  if (wide < 0.004) discard;
+  diffuseColor.rgb = mix(vec3(0.012, 0.006, 0.004), diffuseColor.rgb, body);
+  diffuseColor.a *= max(body, wide * 0.82);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(0.95, roughnessFactor, body);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor *= 0.72 * body;')
+      .replace('#include <normal_fragment_maps>', `
+  {
+    float lod = max(0.0, log2(uRim * 0.7));
+    // 凿口在屏幕上有几个像素宽：太细就不做斜面，免得小字只剩一圈亮边
+    vec2 texel = fwidth(vMapUv) * vec2(textureSize(map, 0));
+    float seen = smoothstep(0.8, 3.0, uRim / max(texel.x, texel.y));
+    float h0 = inkAt(vMapUv, lod);
+    float hx = inkAt(vMapUv + dFdx(vMapUv), lod) - h0, hy = inkAt(vMapUv + dFdy(vMapUv), lod) - h0;
+    vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+    vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+    float det = dot(sx, r1);
+    // 字比面低：高度取负
+    vec3 slope = sign(det) * (-hx * r1 - hy * r2) * 0.011 * seen;
+    normal = normalize(abs(det) * normal - slope);
+  }`);
+  };
+  m.customProgramCacheKey = () => 'engraved';
+}
+
+/** 鎏金錾刻：透明底上的金色字/纹 */
 export function inlay(c: HTMLCanvasElement, w: number, h: number, color = 0xe9be68): THREE.Mesh {
   const m = new THREE.MeshStandardMaterial({
     map: canvasTex(c),
@@ -418,6 +574,7 @@ export function inlay(c: HTMLCanvasElement, w: number, h: number, color = 0xe9be
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  engrave(m, c.height / h);
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
   mesh.position.z = 0.003;
   mesh.renderOrder = 2;

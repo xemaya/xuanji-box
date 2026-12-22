@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { joinSides } from './joinSides';
 
 /** 只缓存各关实际请求过的贴图。缺图时沿用器物的底材。 */
+/** 会绕着圆件贴一圈、而图的左右两边对不上的几张：载入时接边 */
+const ROUND = new Set(['l4_bronze', 'l4_oldlac', 'l4_wheel', 'l6_bell', 'l7_bronze', 'l8_zhutai']);
 const loader = new THREE.TextureLoader();
 const cache = new Map<string, Promise<THREE.Texture | null>>();
 
@@ -10,7 +13,8 @@ export function loadChapterTexture(name: string): Promise<THREE.Texture | null> 
     p = new Promise((resolve) =>
       loader.load(
         `./tex/${name}.webp`,
-        (t) => {
+        (raw) => {
+          const t = ROUND.has(name) ? joinSides(raw) : raw;
           t.colorSpace = THREE.SRGBColorSpace;
           t.anisotropy = 8;
           resolve(t);

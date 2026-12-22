@@ -145,40 +145,21 @@ export interface Sky {
   update(dt: number, t: number, bufferHeight: number): void;
   /** 真天极（天球自身坐标系里的单位向量）——整片天绕它转。第二关：北辰离它 2.5°（DESIGN H5），第一关终章 theta=0 看不出差别 */
   pole: THREE.Vector3;
-  /** 北辰（纽星）的方向：离真天极 2.5°，不在极上 */
-  beichen: THREE.Vector3;
-  /** 镜下才有的暗星（天球自身坐标系）：第二关量星时，挡「沿着去极百一度那一圈扫」（H7） */
-  faint: THREE.Vector3[];
-  /** 窥管里星点的缩放：视角越窄，星官的星画得越小（第二关窥管视野约 6°） */
-  setSightScale(k: number): void;
-  /** 角宿一、大角的方向（同上） */
-  spica: THREE.Vector3;
-  arcturus: THREE.Vector3;
   /** 绕极轴把整片天转过 theta。0 = 第一关终章的那片天。调用后不再自行漂移 */
   setTheta(theta: number): void;
-  /**
-   * 窥管模式：星全亮、带上地平线以下的星。第二关的诚实条件（DESIGN H1–H3、H7）：
-   * 窥管里不画星名、连线、斗口延长线、引路弧；北辰、角宿和周围的星一样亮；镜下（lens 0..1）只多出一批暗星。
-   * guestHere：客星在不在这片天里（定过时才在）；它在镜下和别的暗星画法一样。flare：终章开头客星耀发
-   */
-  /**
-   * pulse：客星在镜下的明暗呼吸（1 = 不呼吸）。第二关寻星靠它把客星从暗星里认出来——
-   * 只改明暗，不改位置、不改大小、不发光（2026-12-20 用户定）。
-   */
-  setSight(on: boolean, lens?: number, guestHere?: boolean, flare?: number, pulse?: number): void;
   /** 客星的方向（天球自身坐标系） */
   guest: THREE.Vector3;
-  /** 客星在平常（非窥管）视角下的亮度，终章用 */
+  /** 客星的亮度，第二关终章用 */
   setGuest(k: number): void;
   /** 把天球的球心挪到世界里的某一点（第二关：挪到浑仪的球心） */
   setCentre(p: THREE.Vector3): void;
   /** 平常视角也画上地平线以下的那一半星（整片天要转起来的时候用） */
   setFull(on: boolean): void;
-  /** 所有星官（天球自身坐标系里的单位向量），给寻星盘画小图用 */
+  /** 所有星官（天球自身坐标系里的单位向量），给第八关的星图用 */
   figures: { name: string | null; stars: THREE.Vector3[]; links: number[][]; color: number }[];
 }
 
-/** 窥管视角只渲染这一层 */
+/** 平时不画的那半边天放在这一层 */
 export const SKY_LAYER = 1;
 
 export function buildSky(): Sky {
@@ -236,11 +217,11 @@ export function buildSky(): Sky {
   sgeo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
   sgeo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
   const starMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uOpacity: { value: 0 }, uPx: { value: 500 }, uBoost: { value: 1 } },
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 0 }, uPx: { value: 500 } },
     vertexShader: /* glsl */ `
       attribute float aSize;
       attribute float aPhase;
-      uniform float uTime, uPx, uBoost;
+      uniform float uTime, uPx;
       varying vec3 vC;
       void main() {
         // 各闪各的：频率和相位都取自 aPhase
@@ -248,7 +229,7 @@ export function buildSky(): Sky {
         vC = color * tw;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = max(1.5, aSize * uBoost * uPx / -mv.z);
+        gl_PointSize = max(1.5, aSize * uPx / -mv.z);
       }
     `,
     fragmentShader: /* glsl */ `
@@ -268,7 +249,7 @@ export function buildSky(): Sky {
   const stars = new THREE.Points(sgeo, starMat);
   stars.frustumCulled = false;
   group.add(stars);
-  // 地平线以下的另一半天：平时不画（书案浮在虚空里才好看），只进窥管那一层
+  // 地平线以下的另一半天：平时不画（书案浮在虚空里才好看），整片天要转起来时才画
   const LN = 2400;
   const lpos = new Float32Array(LN * 3);
   const lcol = new Float32Array(LN * 3);
@@ -300,7 +281,7 @@ export function buildSky(): Sky {
   group.add(lower);
 
   const dot = softDot();
-  const parts: { line: THREE.LineBasicMaterial; pts: THREE.PointsMaterial; tag: THREE.SpriteMaterial | null; base: number; size: number; sightSize: number; col: THREE.Color; sightCol: THREE.Color }[] = [];
+  const parts: { line: THREE.LineBasicMaterial; pts: THREE.PointsMaterial; tag: THREE.SpriteMaterial | null; base: number; size: number; col: THREE.Color;}[] = [];
   const figures: Sky['figures'] = [];
   const CC = new THREE.Vector3(0, 0.5, 0);
   const addFigure = (name: string | null, world: THREE.Vector3[], links: number[][], size = 0.6, color = 0xa9d4ff, base = 0.5) => {
@@ -324,11 +305,7 @@ export function buildSky(): Sky {
       group.add(s);
       tag = s.material;
     }
-    // 窥管里拉平（H3）：除了北斗（勺子要一眼认得出）都画成一般亮星；大角、心宿留着真实的颜色，北辰、角宿的暖黄冷蓝去掉
-    const flat = name === '北辰' || name === '角';
-    const sightSize = name === '北斗' ? size : Math.min(size, 0.58);
-    const sightCol = flat ? new THREE.Color(0xa9d4ff).lerp(new THREE.Color(0xffffff), 0.5).multiplyScalar(2.4) : c.clone();
-    parts.push({ line, pts, tag, base, size, sightSize, col: c.clone(), sightCol });
+    parts.push({ line, pts, tag, base, size, col: c.clone() });
     figures.push({ name, stars: world.map((p) => p.clone().sub(CC).normalize()), links, color });
   };
 
@@ -347,13 +324,13 @@ export function buildSky(): Sky {
   addFigure('北斗', dipV, [[0, 1, 2, 3, 0], [3, 4, 5, 6]], 0.95, 0x9fd8ff, 0.8);
   const polaris = dipV[0].clone().add(dipV[0].clone().sub(dipV[1]).multiplyScalar(4.2));
   addFigure('北辰', [polaris], [], 1.5, 0xffe7b0, 0);
-  // 真天极：离北辰 2.5°（第二关 DESIGN H5，logic.ts 的 BEICHEN_OFFSET）。整片天绕它转，不绕北辰
+  // 真天极：离北辰 2.5°。整片天绕它转，不绕北辰
   const beichenDir = polaris.clone().sub(new THREE.Vector3(0, 0.5, 0)).normalize();
   const truePole = (() => {
     const ax = new THREE.Vector3().crossVectors(beichenDir, new THREE.Vector3(0, 1, 0)).normalize();
     return beichenDir.clone().applyAxisAngle(ax, 2.5 * D2R);
   })();
-  // 背景星里离极 6° 以内的压暗：窥管内孔里只有北辰一颗亮星（H4）
+  // 背景星里离极 6° 以内的压暗：那一片只有北辰一颗亮星
   for (let i = 0; i < SN; i++) {
     v.set(pos[i * 3], pos[i * 3 + 1] - 0.5, pos[i * 3 + 2]).normalize();
     if (v.angleTo(truePole) < 6 * D2R) {
@@ -406,8 +383,8 @@ export function buildSky(): Sky {
     named.set(a.name, world);
     addFigure(a.name, world, a.links, a.size ?? 0.55, a.color ?? 0xa9d4ff);
   }
-  // ---- 客星：角宿之南，诸图不载。只在镜中可见 ----
-  // 入角三度、去极百一度（logic.ts 的 GUEST）。「入」朝东：从角往亢的方向
+  // ---- 客星：角宿之南，诸图不载。第二关终章里玉衡指着它 ----
+  // 入角三度、去极百一度。「入」朝东：从角往亢的方向
   const jiaoDir = named.get('角')![0].clone().sub(CCv).normalize();
   const kangDir = named.get('亢')![0].clone().sub(CCv).normalize();
   const east = Math.sign(new THREE.Vector3().crossVectors(truePole, jiaoDir).dot(kangDir.clone().sub(jiaoDir))) || 1;
@@ -419,124 +396,11 @@ export function buildSky(): Sky {
   guestStar.scale.setScalar(1.25);
   group.add(guestStar);
 
-  // ---- 镜下暗星（H7）：去极百一度一圈上 ≥ 30 颗，别处再撒一些；客星在镜下和它们一个画法 ----
-  const faintDirs: THREE.Vector3[] = [];
-  {
-    let seed = 7;
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const far = (d: THREE.Vector3) => d.angleTo(guestDirL) > 1.6 * D2R && faintDirs.every((q) => q.angleTo(d) > 0.9 * D2R);
-    let tries = 0;
-    while (faintDirs.length < 72 && tries++ < 4000) {
-      const d = toPolar(polarRot(jiaoDir, rnd() * Math.PI * 2), (99.6 + rnd() * 3) * GU);
-      if (far(d)) faintDirs.push(d);
-    }
-    tries = 0;
-    while (faintDirs.length < 140 && tries++ < 4000) {
-      const u = rnd() * 2 - 1;
-      const a = rnd() * Math.PI * 2;
-      const d = new THREE.Vector3(Math.cos(a) * Math.sqrt(1 - u * u), u, Math.sin(a) * Math.sqrt(1 - u * u));
-      if (d.angleTo(truePole) > 8 * D2R && far(d)) faintDirs.push(d);
-    }
-  }
-  const faintMat = new THREE.PointsMaterial({ size: 0.32, color: new THREE.Color(0.75, 0.9, 1.15).multiplyScalar(1.6), map: dot, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
-  const faintPts = new THREE.Points(new THREE.BufferGeometry().setFromPoints(faintDirs.map((d) => d.clone().multiplyScalar(R).add(CCv))), faintMat);
-  group.add(faintPts);
-  const guestFaintMat = faintMat.clone();
-  const guestFaint = new THREE.Points(new THREE.BufferGeometry().setFromPoints([guestPos.clone()]), guestFaintMat);
-  group.add(guestFaint);
-
-  // ---- 引路的弧：斗柄 → 大角 → 角宿。镜中才有 ----
-  const arcPts: THREE.Vector3[] = [];
-  {
-    const cc = new THREE.Vector3(0, 0.5, 0);
-    const way = [dipV[4], dipV[5], dipV[6], named.get('大角')![0], named.get('角')![0]].map((p) => p.clone().sub(cc).normalize());
-    const curve = new THREE.CatmullRomCurve3(way, false, 'centripetal');
-    // 只画柄梢之后的那一段
-    for (let i = 0; i <= 80; i++) arcPts.push(curve.getPoint(0.5 + (i / 80) * 0.5).normalize().multiplyScalar(R).add(cc));
-  }
-  const arcMat = new THREE.LineDashedMaterial({ color: 0xffd9a0, transparent: true, opacity: 0, dashSize: 0.34, gapSize: 0.5, fog: false });
-  const arc = new THREE.Line(new THREE.BufferGeometry().setFromPoints(arcPts), arcMat);
-  arc.computeLineDistances();
-  group.add(arc);
-
   group.traverse((o) => o.layers.enable(SKY_LAYER));
   lower.layers.set(SKY_LAYER);
 
-  // ---- 地平：一圈远山的剪影，只在窥管里看得见；它不跟着天转 ----
-  const ground = new THREE.Group();
-  {
-    const SEG = 180;
-    const RG = R * 0.96;
-    const top: number[] = [];
-    for (let i = 0; i <= SEG; i++) {
-      const a = (i / SEG) * Math.PI * 2;
-      top.push(0.022 + 0.016 * Math.sin(a * 3 + 1.3) + 0.011 * Math.sin(a * 7 + 0.4) + 0.006 * Math.sin(a * 17 + 2.1) + 0.004 * Math.sin(a * 31));
-    }
-    top[SEG] = top[0];
-    const v: number[] = [];
-    const cgl: number[] = [];
-    const idx: number[] = [];
-    for (let i = 0; i <= SEG; i++) {
-      const a = (i / SEG) * Math.PI * 2;
-      const x = Math.cos(a) * RG;
-      const z = Math.sin(a) * RG;
-      v.push(x, top[i] * RG, z, x, -RG, z);
-      // 山脊上一线微光，往下很快沉进黑里
-      cgl.push(0.012, 0.018, 0.028, 0.0, 0.0, 0.0);
-      if (i < SEG) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-    }
-    const gg = new THREE.BufferGeometry();
-    gg.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-    gg.setAttribute('color', new THREE.Float32BufferAttribute(cgl, 3));
-    gg.setIndex(idx);
-    const gm = new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }));
-    gm.frustumCulled = false;
-    gm.layers.set(SKY_LAYER);
-    gm.renderOrder = -1;
-    ground.add(gm);
-    // 山脊之上一带极淡的天光：没有它，黑山贴着黑天，看不出哪儿是地平
-    const hv: number[] = [];
-    const hc: number[] = [];
-    const hi: number[] = [];
-    for (let i = 0; i <= SEG; i++) {
-      const a = (i / SEG) * Math.PI * 2;
-      const x = Math.cos(a) * RG * 0.995;
-      const z = Math.sin(a) * RG * 0.995;
-      hv.push(x, (top[i] - 0.004) * RG, z, x, (top[i] + 0.13) * RG, z);
-      hc.push(0.05, 0.08, 0.13, 0, 0, 0);
-      if (i < SEG) hi.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-    }
-    const hg = new THREE.BufferGeometry();
-    hg.setAttribute('position', new THREE.Float32BufferAttribute(hv, 3));
-    hg.setAttribute('color', new THREE.Float32BufferAttribute(hc, 3));
-    hg.setIndex(hi);
-    const hm = new THREE.Mesh(hg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    hm.frustumCulled = false;
-    hm.layers.set(SKY_LAYER);
-    ground.add(hm);
-  }
-  // 山脊上一圈方位字：窥管里转来转去，得知道自己朝着哪边
-  // 「北」跟着北辰的方位走；方位角增大的一边是东
-  const northAz = Math.atan2(-polaris.x, -polaris.z) / D2R;
-  const compass: THREE.SpriteMaterial[] = [];
-  ['北', '东北', '东', '东南', '南', '西南', '西', '西北'].forEach((t, i) => {
-    const sp = label(t, '#e9c98a');
-    sp.position.copy(dir(northAz + i * 45, 5.2).sub(CC).multiplyScalar(0.94));
-    sp.scale.multiplyScalar(i % 2 ? 0.7 : 1);
-    sp.layers.set(SKY_LAYER);
-    ground.add(sp);
-    compass.push(sp.material);
-  });
-  ground.visible = false;
-
   let night = 0;
-  let sight = false;
-  let lens = 0;
-  let guestHere = false;
-  let guestFlare = 0;
   let guestNight = 0;
-  let guestPulse = 1;
-  let sightK = 1;
   let drift = true;
   const C0 = new THREE.Vector3(0, 0.5, 0);
   const origin = C0.clone();
@@ -544,39 +408,23 @@ export function buildSky(): Sky {
   const place = () => {
     // 让球心（局部的 C0）落在 origin 上，转动绕着球心而不是绕着组的原点
     group.position.copy(origin).sub(C0.clone().applyQuaternion(group.quaternion));
-    ground.position.copy(origin);
   };
   const apply = () => {
-    group.visible = sight || night > 0.01;
-    starMat.uniforms.uOpacity.value = sight ? 1 : night;
-    // 窥管里：背景星收一点，星官的星放大——不举镜也认得出北斗的勺子
-    starMat.uniforms.uBoost.value = sight ? 1.3 : 1;
+    group.visible = night > 0.01;
+    starMat.uniforms.uOpacity.value = night;
     parts.forEach((p, i) => {
       // 星官一个接一个亮起来
-      const o = sight ? 1 : Math.min(1, Math.max(0, (night - 0.5 - i * 0.009) * 6));
+      const o = Math.min(1, Math.max(0, (night - 0.5 - i * 0.009) * 6));
       p.pts.opacity = o;
-      // 窥管里：大小、颜色拉平（H3），不画连线、不写名字（H1、H2）
-      p.pts.size = sight ? p.sightSize * 1.45 * sightK : p.size;
-      p.pts.color.copy(sight ? p.sightCol : p.col);
-      p.line.opacity = sight ? 0 : o * p.base;
-      if (p.tag) p.tag.opacity = sight ? 0 : o * 0.5;
+      p.line.opacity = o * p.base;
+      if (p.tag) p.tag.opacity = o * 0.5;
     });
-    for (const m of compass) m.opacity = 0;
-    pointerMat.opacity = sight ? 0 : Math.min(1, Math.max(0, (night - 0.7) * 5)) * 0.55;
-    arcMat.opacity = 0;
-    // 镜下暗星：只在窥管里、举镜才有；客星和它们一个画法，只在定过时的那片天里（H7）
-    faintMat.opacity = sight ? lens : 0;
-    faintMat.size = 0.32 * sightK;
-    guestFaintMat.opacity = sight && guestHere ? lens * guestPulse : 0;
-    // 客星比镜下暗星大一号：2026-12-20 用户定「慢慢明暗」，要一眼能在暗星里认出来
-    guestFaintMat.size = faintMat.size * 1.8;
-    guestMat.opacity = sight ? guestFlare : guestNight * night;
-    // 仪里的天是整个天球，不画地平遮挡（H9）；山脊和方位字都不要了
-    ground.visible = false;
+    pointerMat.opacity = Math.min(1, Math.max(0, (night - 0.7) * 5)) * 0.55;
+    guestMat.opacity = guestNight * night;
   };
 
   const holder = new THREE.Group();
-  holder.add(group, ground);
+  holder.add(group);
   return {
     group: holder,
     set(k: number) {
@@ -584,12 +432,6 @@ export function buildSky(): Sky {
       apply();
     },
     pole: poleDir.clone(),
-    beichen: beichenDir.clone(),
-    faint: faintDirs.map((d) => d.clone()),
-    setSightScale(k: number) {
-      sightK = k;
-      apply();
-    },
     guest: guestPos.clone().sub(C0).normalize(),
     setGuest(k: number) {
       guestNight = k;
@@ -605,20 +447,10 @@ export function buildSky(): Sky {
       else lower.layers.set(SKY_LAYER);
     },
     figures,
-    spica: named.get('角')![0].clone().sub(new THREE.Vector3(0, 0.5, 0)).normalize(),
-    arcturus: named.get('大角')![0].clone().sub(new THREE.Vector3(0, 0.5, 0)).normalize(),
     setTheta(theta: number) {
       drift = false;
       group.quaternion.setFromAxisAngle(poleDir, theta);
       place();
-    },
-    setSight(on: boolean, l = 0, here = false, fl = 0, pulse = 1) {
-      sight = on;
-      lens = l;
-      guestHere = here;
-      guestFlare = fl;
-      guestPulse = pulse;
-      apply();
     },
     update(dt: number, t: number, bufferHeight: number) {
       if (!group.visible) return;

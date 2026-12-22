@@ -6,7 +6,7 @@ import { loadChapterTexture as load } from '../chapterTextures';
  * 照第七关 tex7.ts：不进 mats.ts 的全局预载；第五关开关之前镜案不显示，贴图晚到一两秒看不出来。
  * 加载失败就不换——材质保留原来的通用贴图，游戏照样能玩。
  */
-export type L5Tex = 'l5_bi' | 'l5_an' | 'l5_ping' | 'l5_zhaoming' | 'l5_zuo';
+export type L5Tex = 'l5_bi' | 'l5_ping' | 'l5_zhaoming' | 'l5_zuo';
 
 /**
  * 一件东西单独调环境反射的强弱（照 tex6.ts 的 envScale：three 里材质没挂 envMap 时只认场景的强度）。

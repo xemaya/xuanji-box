@@ -3,7 +3,7 @@ import type { Ctx } from '../ctx';
 import { buildLens } from '../items';
 import { chartOfSky, starmapCanvas } from '../level8/starmap';
 import type { Sky } from '../sky';
-import { box, canvasTex, disc, hitMat, lathe, shadowed } from '../mats';
+import { box, canvasTex, disc, hitMat, lathe, shadowed, SUNLIT, variant } from '../mats';
 import { backdrop, brushes, deskProps, screenLeaves, screenOrnaments } from './decor5';
 import { BAND, carveCanvas, flowerCanvas, K, specksCanvas } from './flower5';
 import { DX, DY, L5_DESK, SCREEN, SEATS, SUN_SEAT, type Pic, type Trace } from './logic';
@@ -196,8 +196,8 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
   // =====================================================================
   //  镜案：紫檀，案面 12.7 × 9.75，四足、牙板、冰盘沿；案面高 0
   // =====================================================================
-  const zitan = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.5, 0.3, 0.27), roughness: 0.46, clearcoat: 0.5, clearcoatRoughness: 0.35 });
-  useL5Tex(zitan, 'l5_an', { repeat: [1.6, 1] });
+  // 紫檀用全作共用的那一份：原来自己的案面贴图太红，日光一照像漆
+  const zitan = variant(mats.woodDark, { color: SUNLIT, clearcoat: 0.3, clearcoatRoughness: 0.45 });
   const noteMats = {
     paper: (() => {
       const m = (mats.paper as THREE.MeshStandardMaterial).clone();
@@ -208,8 +208,7 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
     wood: new THREE.MeshLambertMaterial({ color: 0x2a1c14 }),
     cord: new THREE.MeshLambertMaterial({ color: 0x7a1a10 }),
   };
-  const zitanEdge = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.46, 0.27, 0.24), roughness: 0.5, clearcoat: 0.4, clearcoatRoughness: 0.4, side: THREE.DoubleSide });
-  useL5Tex(zitanEdge, 'l5_an', { repeat: [0.35, 1.2] });
+  const zitanEdge = variant(mats.woodDark, { color: SUNLIT, clearcoat: 0.25, clearcoatRoughness: 0.5, side: THREE.DoubleSide });
   const W = EDGE.w - EDGE.e;
   const D = EDGE.s - EDGE.n;
   const CZ = (EDGE.s + EDGE.n) / 2;
@@ -736,7 +735,7 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
       turn.add(yoke);
       for (const sx of [-1, 1]) {
         const tip = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), oldBronze);
-        tip.position.set(sx * YOKE_R * Math.cos(Math.PI * 0.08), BH + YOKE_R * Math.sin(Math.PI * 0.08), 0);
+        tip.position.set(sx * YOKE_R * Math.cos(Math.PI * 0.08), BH - YOKE_R * Math.sin(Math.PI * 0.08), 0); // 叉口朝上，两头在圆心下面（原来写成上面，两颗钮悬空）
         turn.add(tip);
       }
       baseR = 0.92;

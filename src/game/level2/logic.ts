@@ -1,9 +1,8 @@
 /**
  * 第二关《玉衡》各机关的纯逻辑：不碰 three、不碰 DOM（照 src/game/puzzles/logic.ts）。
  * tools/solver/mechs.mjs 从这里 import——求解器算的就是玩家玩的那一份。
- * 设计、诚实条件（H1–H15）见 docs/levels/L2/DESIGN.md。
- *
- * level2.ts 从 G3 起用这里的存档键、flag、读档、提示和洛书、定时的逻辑；正极、量星的逻辑 G4 接上。
+ * 设计见 docs/levels/L2/DESIGN.md。
+ * 当前版本：DESIGN「2026-12-22 月光穿环」。
  */
 
 // =====================================================================
@@ -67,143 +66,88 @@ export function luoshuSolved(s: readonly number[]): boolean {
 }
 
 // =====================================================================
-//  定时两环（方案 G）：外环十二律（月），内环十二辰（时）
+//  月光穿环（2026-12-22）：三道同心环各缺一口；只有外环推得动，拨齿顶着挡条才带得动里面那道
+//  角度一律用「格」记，不取模（转过几圈照实累计）；0 格 = 缺口正对月光。
 // =====================================================================
 
-/**
- * 外环十二律。第一关匣顶中环刻的是简称「黄 大 太 夹 姑 仲 蕤 林 夷 南 无 应」（src/game/puzzles/top.ts 的 GLYPHS），
- * 定时环上刻同一套字（H15），这里给全称，读数、提示用。下标 0 = 黄钟，是十一月（冬至所在）的律。
- */
-export const LV = ['黄钟', '大吕', '太簇', '夹钟', '姑洗', '仲吕', '蕤宾', '林钟', '夷则', '南吕', '无射', '应钟'];
-export const LV_SHORT = LV.map((n) => n[0]);
+/** 一圈几格（一格 15°），松手落在格上 */
+export const RING_N = 24;
+/** 外、中之间和中、内之间：拨齿从挡条这一头走到那一头的空程（格）。挡条占掉一圈里剩下的弧 */
+export const RING_FREE: readonly [number, number] = [8, 8];
+/** 里面那道比外面那道最少差几格（差到这儿，拨齿就顶住挡条的一头） */
+export const RING_LO: readonly [number, number] = [-3, -3];
+/** 三道环 [外, 中, 内] 的转角（格） */
+export type Rings = readonly [number, number, number];
+export const RING_START: Rings = [4, 7, 10];
 
-/** 内环十二辰。不刻「夜半」等时名（H15） */
-export const CHEN = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
-
-/** 开局 [外环, 内环]：林钟·巳——都不停在黄钟、子（H15） */
-export const CLOCK_START: readonly [number, number] = [7, 5];
-
-/** 目标：黄钟·子 = 冬至·夜半。交接契约：第二关结束时两环停在这里，第三关依赖它 */
-export const CLOCK_TARGET: readonly [number, number] = [0, 0];
-
-/** 推合两环（提交）：只有对了才推得拢（H6） */
-export function clockCloses(lv: number, chen: number): boolean {
-  return lv === CLOCK_TARGET[0] && chen === CLOCK_TARGET[1];
+/** 拨齿离自己那道环的缺口几格；半宽半格。挡条的两头由空程推出来（画模型用，和 turnRings 是同一套数） */
+export const FINGER_AT = -2;
+export const FINGER_HALF = 0.5;
+/** 第 k 段挡条在它那道环上从第几格到第几格（k = 0 在中环，1 在内环） */
+export function stopArc(k: 0 | 1): [number, number] {
+  const a = FINGER_AT + FINGER_HALF - RING_LO[k];
+  return [a, a + RING_N - RING_FREE[k] - 2 * FINGER_HALF];
 }
 
-/** 读数牌只显示现值（H6），不显示目标 */
-export function clockReading(lv: number, chen: number): string {
-  return `${LV[lv]} · ${CHEN[chen]}`;
+const inPlay = (d: number, k: 0 | 1) => d >= RING_LO[k] && d <= RING_LO[k] + RING_FREE[k];
+/** 三道环的相对位置在空程之内（存档校验用） */
+export function ringsValid(s: readonly number[]): boolean {
+  return s.length === 3 && s.every(Number.isInteger) && inPlay(s[1] - s[0], 0) && inPlay(s[2] - s[1], 1);
 }
 
-// =====================================================================
-//  正极（方案 A）：天平时不动；摇柄一格转一个半时辰（45°，十二时辰一辰 30°）；三点定圆心
-//  坐标：窥板上的切平面，单位是度，原点是真天极。
-// =====================================================================
-
-export type Pt = readonly [number, number];
-
-/** 摇柄一格转的角度（一个半时辰 = 45°），转的时候遮光一下，不画连续星迹（H4） */
-export const CRANK_STEP = Math.PI / 4;
-
-/** 玉衡内孔视野的半径（度）：视野约 6°（H4） */
-export const VIEW_RADIUS = 3;
-
-/** 北辰离真天极的距离（度）：大于目测误差、小于「一格出视野」，三点分得开（H5；为可玩性定的尺度，见 DESIGN R5） */
-export const BEICHEN_OFFSET = 2.5;
-
-/**
- * 「定极」认对的容差：准星离北辰这么多度以内（度）。
- * 第二次改（用户定，2026-12-09）：旧版「摇三格留印、求三点圆心」用户和冷玩都卡死——改成认出北辰、对准、定极。
- * 认北辰（斗口延长）是这一步留下的思考；对准之后极轴自己偏到真天极（北辰不在极上，伏笔留在字幕里）。
- */
-export const BEICHEN_TOL = 1;
-
-/** 天绕 centre 转 ang（弧度） */
-export function rotateAbout(p: Pt, centre: Pt, ang: number): [number, number] {
-  const dx = p[0] - centre[0];
-  const dy = p[1] - centre[1];
-  const c = Math.cos(ang);
-  const s = Math.sin(ang);
-  return [centre[0] + dx * c - dy * s, centre[1] + dx * s + dy * c];
+/** 外环推 d 格：顶着了，里面的就跟着走 */
+export function turnRings(s: Rings, d: number): Rings {
+  const t: [number, number, number] = [s[0] + d, s[1], s[2]];
+  for (const k of [0, 1] as const) {
+    const gap = t[k + 1] - t[k];
+    if (gap < RING_LO[k]) t[k + 1] = t[k] + RING_LO[k];
+    else if (gap > RING_LO[k] + RING_FREE[k]) t[k + 1] = t[k] + RING_LO[k] + RING_FREE[k];
+  }
+  return t;
 }
 
-/** 摇 k 格之后，一颗星在窥板上的位置（天绕真天极转） */
-export function afterCrank(star: Pt, k: number): [number, number] {
-  return rotateAbout(star, [0, 0], k * CRANK_STEP);
+const facing = (a: number) => ((a % RING_N) + RING_N) % RING_N === 0;
+/** 月光连着穿过了几道环（从外往里数）；3 = 照进玉衡 */
+export function lightThrough(s: Rings): 0 | 1 | 2 | 3 {
+  if (!facing(s[0])) return 0;
+  if (!facing(s[1])) return 1;
+  return facing(s[2]) ? 3 : 2;
 }
-
-/** 这颗星在不在准星为 aim 的内孔视野里 */
-export function inView(star: Pt, aim: Pt): boolean {
-  return Math.hypot(star[0] - aim[0], star[1] - aim[1]) <= VIEW_RADIUS;
+/** 各环的缺口正不正对月光 */
+export function ringsFacing(s: Rings): [boolean, boolean, boolean] {
+  return [facing(s[0]), facing(s[1]), facing(s[2])];
 }
-
-/** 按「定极」：offBeichen 是准星离北辰的角距（度） */
-export function poleSet(offBeichen: number): boolean {
-  return offBeichen <= BEICHEN_TOL;
-}
-
-// =====================================================================
-//  量星：以角为始，入宿度、去极度
-// =====================================================================
-
-/** 合符给的度数：入角三度、去极百一度（客星离角宿距星 ≥ 7°，H9） */
-export const GUEST = { ru: 3, quji: 101 } as const;
-
-/** 刻度轮拧到的度数认对的容差（度） */
-export const MEASURE_TOL = 0.5;
-
-/**
- * 按「记」：
- * - 'guest'：「始」针在角宿距星上，量到合符的度数——客星；
- * - 'empty'：量到的地方没有星——「此处无星。从哪里起量的？」（H8；始针不在角上，十有八九落在这里）；
- * - 'charted'：准星里是一颗图上有的星——「此星图上有」（H7）。
- * 准星里有没有星由场景判断（starAtAim），这里只管度数和起点。
- */
-export function measureResult(originIsJiao: boolean, ru: number, quji: number, starAtAim: boolean): 'guest' | 'empty' | 'charted' {
-  if (originIsJiao && Math.abs(ru - GUEST.ru) <= MEASURE_TOL && Math.abs(quji - GUEST.quji) <= MEASURE_TOL) return 'guest';
-  return starAtAim ? 'charted' : 'empty';
+/** 离缺口正对月光还差几格，取近的一边（−11…12） */
+export function ringOff(a: number): number {
+  const m = ((a % RING_N) + RING_N) % RING_N;
+  return m > RING_N / 2 ? m - RING_N : m;
 }
 
 // =====================================================================
 //  存档：flag 与存值的名字
 // =====================================================================
 
-/**
- * 第二关的 flag。旧版就有的名字照旧用（旧存档、第三关进关都认这些）；新步骤的 flag 是新加的。
- * spec.mjs 里的 flag 名：l2.tried → tried，l2.drawer → drawer，l2.found → found。
- */
+/** 第二关的 flag。旧版就有的名字照旧用：旧存档、第三关进关都认这些 */
 export const L2_FLAG = {
   start: 'l2_start',
   tried: 'l2_tried', // 想装璇玑被挡过（知道要先校平）
   ewer: 'got_ewer',
   water: 'l2_water',
   level: 'l2_level',
-  luoshu: 'l2_luoshu', // 新：洛书排对，屉开（旧版是校平后屉自己开）
+  luoshu: 'l2_luoshu', // 九宫排对，屉开
   yuheng: 'got_yuheng',
   page: 'got_page',
-  doukou: 'l2_doukou', // 新：镜照过璇玑，看见斗口
   core: 'l2_core',
-  tube: 'l2_tube',
-  pole: 'l2_pole',
-  time: 'l2_time',
-  found: 'l2_found', // 新：量到客星，按了「记」
+  tube: 'l2_tube', // 玉衡入位，三道环能转了
+  rings: 'l2_rings', // 三口对齐，月光照进玉衡
   finale: 'l2_finale',
 } as const;
 
-/**
- * 存值的键。定时两环、九宫盘用新键：旧版的 l2_date 是 24 格节气环，和十二律环对不上，不复用，免得旧存档读进来错位。
- */
+/** 存值的键 */
 export const L2_SAVE = {
   screws: 'l2_screws', // number[4]
   tiles: 'l2_tiles', // number[9]
-  lv: 'l2_lv', // 外环格
-  chen: 'l2_chen', // 内环格
-  aim: 'l2_aim', // 准星（窥管朝向，场景自己的坐标）
-  seq: 'l2_seq', // 认星认到第几颗：0 大角、1 角宿、2 客星（2026-12-20 简化后才有）
-  marks: 'l2_marks', // 旧版玉片上的印子（已不用，旧存档里可能还有）
-  dials: 'l2_dials', // [始针所在星的 id, 入宿度, 去极度]
-  crank: 'l2_crank', // 转仪摇过几格（0..7）
+  rings: 'l2_rings_at', // Rings
 } as const;
 
 type Has = (flag: string) => boolean;
@@ -218,8 +162,7 @@ export interface L2Scene {
   drawerOpen: boolean;
   coreIn: boolean;
   tubeIn: boolean;
-  poleSet: boolean; // 极轴已定：摇柄转天绕准星
-  ringsClosed: boolean; // 两环已推合，停在黄钟·子
+  ringsOpen: boolean; // 三口已对齐，环锁住
   finale: boolean;
 }
 
@@ -232,8 +175,7 @@ export function sceneFromFlags(has: Has): L2Scene {
     drawerOpen: has(L2_FLAG.luoshu) || has(L2_FLAG.yuheng) || has(L2_FLAG.page),
     coreIn: has(L2_FLAG.core),
     tubeIn: has(L2_FLAG.tube),
-    poleSet: has(L2_FLAG.pole),
-    ringsClosed: has(L2_FLAG.time),
+    ringsOpen: has(L2_FLAG.rings) || has(L2_FLAG.finale),
     finale: has(L2_FLAG.finale),
   };
 }
@@ -247,13 +189,12 @@ export const SCREW_NAME = ['子', '酉', '午', '卯'];
 
 /**
  * 眼下该提示哪一处、三档各说什么。场景只负责把它显示出来（level2.ts 的 hints2 在 G3 改成调这里）。
- * 两件事并行时（校平和洛书、正极和定时），先提示还没做的那件里靠前的；都做了才往后走。
+ * 两件事并行时（校平和洛书），先提示还没做的那件里靠前的；都做了才往后走。
  * screws 传进来时，校平的第三档会照眼下的高低说具体拧哪根。
- * 措辞是 G2 的骨架，G3 冷玩之后再改；第三档给到答案为止，前两档只指方向（METHOD：提示只降摩擦）。
+ * 第三档给到答案为止，前两档只指方向（METHOD：提示只降摩擦）。
  */
-/** poleMarks：玉片上离天极 5° 以内的印子有几个（跟上北辰了没有） */
-export function hintsL2(has: Has, screws?: readonly number[], view = ''): string[] {
-  if (has(L2_FLAG.finale) || has(L2_FLAG.found)) return [];
+export function hintsL2(has: Has, screws?: readonly number[], view = '', rings: Rings = RING_START): string[] {
+  if (has(L2_FLAG.finale) || has(L2_FLAG.rings)) return [];
 
   const atBoard = view === 'armilBoard' && !has(L2_FLAG.luoshu) && !has(L2_FLAG.yuheng) && !has(L2_FLAG.page);
   const atDrawer = view === 'armilDrawer' && (!has(L2_FLAG.page) || !has(L2_FLAG.yuheng));
@@ -306,27 +247,18 @@ export function hintsL2(has: Has, screws?: readonly number[], view = ''): string
   }
 
   if (!has(L2_FLAG.core)) return ['选中璇玑，点浑仪正中空着的那一重。'];
-  if (!has(L2_FLAG.tube)) return ['玉衡是一支窥管，该从璇玑环心的玉璧里穿过去。选中它，点浑仪正中的璇玑。'];
+  if (!has(L2_FLAG.tube)) return ['玉衡是一支中空的玉管，该从璇玑环心的玉璧里穿过去。选中它，点浑仪正中的璇玑。'];
 
-  // 正极：认出北辰，对准，定极（第二次改，用户定：不再求圆心）
-  // 2026-12-20：再改简——星盘上点北辰即成，没有「定极」按钮，也不摇柄留印
-  if (!has(L2_FLAG.pole) && !(view === 'armilTime' && !has(L2_FLAG.time)))
-    return [
-      '残页说「先正其极：北辰何在，问诸璇玑」。凑近浑仪正中，举镜照一照璇玑。',
-      '镜下璇玑上是北斗，斗口两星那道亮线朝着璧心。举镜进窥管，展开星盘——盘上会出现「北辰」两个字。',
-      '在星盘上点「北辰」。它在北斗斗口延长出去的地方，孤零零的一颗；点它就定下了极，不用再按别的。',
-    ];
-
-  if (!has(L2_FLAG.time))
-    return [
-      `外环那十二个字，在匣顶见过。玉衡上刻着「昏，斗杓在子，律中黄钟；是夜夜半」。`,
-      '斗杓在子，是十一月，那个月律中黄钟；夜半就是子时。',
-      '外环拨到「黄」（黄钟），内环拨到「子」，点金针框把两环推合；推合后会凑到相接处的刻缝，举镜看。',
-    ];
-
+  // 月光穿环：第一档讲怎么动，第二档讲先后，第三档照眼下的样子说这一笔往哪转、转到哪儿停
+  const [, mid, inner] = ringsFacing(rings);
+  const next = !inner
+    ? '先管最里面那道：抓住外环一直往一个方向转，等它带着中环、中环再带着内环，把内环的缺口送到月光那一线上，停。'
+    : !mid
+      ? '最里面那道已经到位了。现在反着转外环，绕过去从另一头顶住中环，把中环的缺口送到月光那一线上，停。转过头碰动了内环，就得从头再来。'
+      : '里面两道都到位了。再反过来转外环：在它碰到中环之前，把自己的缺口送到月光那一线上。';
   return [
-    '残页说「杓携龙角」：顺柄认大角，过之则角宿。两环推合后，刻缝里那两列字就是认星的次序。',
-    '举镜，展开星盘：先点「大角」（橙红的那一颗），再点「角宿」（接着的一对白星）。点错不罚，只会说不是这一颗。',
-    '认过角宿，把窥管往南拖一点。镜下暗星里有一颗在慢慢明暗——把它拖到准星正中，轻点一下。',
+    '三道环各缺一口。月光要连过三个缺口，才照得进正中的玉衡。只有外环推得动：它伸进来的红齿顶住中环上那段金条的一头，中环才跟着走；中环带内环也是这样。',
+    '先对好外环没用：接着去带里面的，外环又走开了。倒过来，从最里面那道开始，最后才轮到外环。每对好一道，就换个方向转。',
+    next,
   ];
 }

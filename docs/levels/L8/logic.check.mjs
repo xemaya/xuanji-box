@@ -2,9 +2,9 @@
 // 必查：答案唯一、开局不是答案、第三档提示真能解、诚实条件（几何）成立、读档不坏。编号对 DESIGN.md「诚实条件」。
 import { analyze } from '../../../tools/solver/mech.mjs';
 import { MECHS } from '../../../tools/solver/mechs.mjs';
+import { readFileSync } from 'node:fs';
 const L = await import('../../../src/game/level8/logic.ts');
 const C = await import('../../../src/game/ctx.ts');
-const L2 = await import('../../../src/game/level2/logic.ts');
 const L5 = await import('../../../src/game/level5/logic.ts');
 const ok = (c, m) => {
   console.log((c ? '✓ ' : '✗ ') + m);
@@ -18,7 +18,9 @@ const pn = (f, a) => L.L8_FACE[f] + L.L8_ARM[a];
 
 // ---- 抄来的常量对得上源头
 ok(Math.abs(L.BOX_TOP[1] - (C.YTOP + C.LID)) < 0.005, `匣顶高 ${L.BOX_TOP[1]} = ctx 的 YTOP + LID`);
-ok(L.GUEST8.ru === L2.GUEST.ru && L.GUEST8.quji === L2.GUEST.quji, '客星照第二关 GUEST：入角三度、去极百一度');
+// 客星画在 sky.ts 里（第二关终章玉衡指的那颗）；第八关的星图按同一个位置
+const drawn = readFileSync(new URL('../../../src/game/sky.ts', import.meta.url), 'utf8').match(/east \* (\d+) \* GU\), (\d+) \* GU/);
+ok(L.GUEST8.ru === +drawn[1] && L.GUEST8.quji === +drawn[2], '客星和天上画的是同一处：入角三度、去极百一度');
 ok(JSON.stringify(L.L5_SEATS) === JSON.stringify(L5.SEATS), '第五关镜座格点照 level5/logic.ts 的 SEATS');
 ok(L5.SUN_SEAT === 0 && JSON.stringify(L5.SUN_FACES) === '[0,1,3]', '承日座是 0 号座，三档北、东、西');
 {
@@ -43,16 +45,20 @@ ok(a.goals === 1 && a.shortest === 3, `答案唯一：目标态 ${a.goals} 个�
 ok(a.minMoves === 4 && L.l8Path(L.L8_ZHAO_START).join(' ') === '放人 左转 左转 夜' && L.l8Path(L.L8_START).join(' ') === '放人 安心 左转 左转 夜',
   `最少 ${a.minMoves} 下：${L.l8Path(L.L8_ZHAO_START).join(' ')}（游戏开局连安心：${L.l8Path(L.L8_START).join(' ')}）`);
 {
-  // 托镜即平伸（G5 第二次评审，设计评审 ⑥ 甲）：心在时镜放进左手、或镜在左手时安心，左臂自己平伸；之后照样能抬、能放
+  // 左臂不归玩家扳（2026-12-22）：心在、镜在左手里就平伸，别的时候垂着；走法里没有抬、放、取心
   const go = (st, mv) => L.l8Moves(st).find(([l]) => l === mv)?.[1];
   const p1 = go([0, 1, 6, 0, 0], '放人');
-  const p2 = go([6, 0, 6, 2, 0], '安心');
+  const p2 = go([6, 0, 6, 0, 0], '安心');
   const p3 = go([0, 0, 6, 0, 0], '放人');
-  ok(p1?.join() === '6,1,6,1,0' && p2?.join() === '6,1,6,1,0' && p3?.join() === '6,0,6,0,0' && !!go(p1, '抬') && !!go(p1, '放'),
-    '托镜即平伸：心在时放进左手、镜在左手时安心，左臂都到平；心不在时放进去不动；平了以后照样能抬、能放');
+  const p4 = go([6, 1, 6, 1, 0], '取镜');
+  ok(p1?.join() === '6,1,6,1,0' && p2?.join() === '6,1,6,1,0' && p3?.join() === '6,0,6,0,0' && p4?.join() === '0,1,6,0,0',
+    '托镜即平伸：心在时放进左手、镜在左手时安心，左臂自己平伸；心不在不动；取走镜就垂下');
+  const names = new Set();
+  for (let mm = 0; mm < L.L8_HOLD.length; mm++) for (let x = 0; x < 2; x++) for (let f = 0; f < 8; f++) for (const [l] of L.l8Moves([mm, x, f, L.armOf(mm, x), 0])) names.add(l);
+  ok(!['抬', '放', '取心'].some((n) => names.has(n)), `走法只剩 ${names.size} 种：放镜、取镜、安心、左转、右转、放水`);
 }
-ok(a.dead === 0, '没有死局：心、镜随时取得回（诚实条件 5）');
-ok(a.fiddle <= 0.01, `乱拨精算 ${(a.fiddle * 100).toFixed(1)}% ≤ 1%（轻关：思考步 0，这一条只核机关不至于一拨就中）`);
+ok(a.dead === 0, '没有死局：镜随时取得回（诚实条件 5）');
+ok(a.fiddle <= 0.03, `乱拨精算 ${(a.fiddle * 100).toFixed(1)}% ≤ 3%（轻关：思考步 0，这一条只核机关不至于一拨就中；左臂不用扳以后从 0.5% 到这里）`);
 ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === '西', '开局不是答案：心在玩家手里，铜人照第七关结局朝西');
 
 // ---- 月路（DESIGN「月路」那张表）
@@ -72,11 +78,11 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
 // ---- 一夜（诚实条件 1）
 {
   const n = (t) => L.nightAt(t);
-  ok(L.NIGHT_SEC === 15 && L.NIGHT_TOTAL === 17, `一夜 ${L.NIGHT_SEC} 秒，连回拨 ${L.NIGHT_TOTAL} 秒（「转动要短」）`);
-  ok(n(0).hour === 0 && n(L.NIGHT_SEC - 0.01).hour === 5 && n(L.NIGHT_SEC).done, '从酉走到寅，走完才算完');
+  ok(Math.abs(L.NIGHT_SEC - 11) < 1e-9 && L.NIGHT_TOTAL < 12.5, `一夜 ${L.NIGHT_SEC.toFixed(1)} 秒，连回拨 ${L.NIGHT_TOTAL.toFixed(1)} 秒（「转动要短」；2026-12-22 从 17 秒收到 12 秒）`);
+  ok(n(0).hour === 0 && n(L.NIGHT_SEC - 0.01).hour === 5 && n(L.NIGHT_SEC + 1e-6).done, '从酉走到寅，走完才算完');
   const hold = [];
   for (let t = 0; t < L.NIGHT_SEC; t += 0.05) if (n(t).hold) hold.push(t);
-  ok(Math.abs(hold.length * 0.05 - 3) < 0.11 && hold.every((t) => n(t).H === 0 && n(t).hour === L.ZI), `子正停 ${(hold.length * 0.05).toFixed(1)} 秒，停的时候正在子时`);
+  ok(Math.abs(hold.length * 0.05 - L.NIGHT.ziHold) < 0.11 && hold.every((t) => n(t).H === 0 && n(t).hour === L.ZI), `子正停 ${(hold.length * 0.05).toFixed(1)} 秒，停的时候正在子时`);
   let mono = true;
   for (let t = 0.05; t < L.NIGHT_SEC; t += 0.05) if (n(t).H < n(t - 0.05).H) mono = false;
   ok(mono, '时角只往前走，不回头（夜里扳不动、拨不回）');
@@ -94,9 +100,9 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
   for (let t = 0; t < e0; t += 0.05) if (f0(t).hold) h0.push(t);
   let m0 = true;
   for (let t = 0.05; t < e4; t += 0.05) if (f4(t).H < f4(t - 0.05).H) m0 = false;
-  ok(Math.abs(e0 - 7.6) < 0.02 && Math.abs(h0.length * 0.05 - 3) < 0.11 && h0.every((t) => f0(t).hour === L.ZI) && f0(1).hour === 0 && f0(3).hour === 2,
-    `没摆对的一夜 ${e0.toFixed(1)} 秒（连回拨 ${(e0 + L.NIGHT.rewind).toFixed(1)} 秒）：酉戌亥一个时辰 ${L.NIGHT.fastHour} 秒，子正照旧停 3 秒`);
-  ok(m0 && Math.abs(e4 - 10.6) < 0.02 && f4(e4 - 0.05).hour === 4 && L.L8_LIT['台'] === '丑' && Object.entries(L.L8_LIT).every(([h, hr]) => h === '台' || L.HOURS.indexOf(hr) <= L.ZI),
+  ok(Math.abs(e0 - 5.7) < 0.02 && Math.abs(h0.length * 0.05 - L.NIGHT.ziHold) < 0.11 && h0.every((t) => f0(t).hour === L.ZI) && f0(0.5).hour === 0 && f0(2).hour === 2,
+    `没摆对的一夜 ${e0.toFixed(1)} 秒（连回拨 ${(e0 + L.NIGHT.rewind).toFixed(1)} 秒）：酉戌亥一个时辰 ${L.NIGHT.fastHour} 秒，子正照旧停 ${L.NIGHT.ziHold} 秒`);
+  ok(m0 && Math.abs(e4 - 7.8) < 0.02 && f4(e4 - 0.05).hour === 4 && L.L8_LIT['台'] === '丑' && Object.entries(L.L8_LIT).every(([h, hr]) => h === '台' || L.HOURS.indexOf(hr) <= L.ZI),
     `镜在小样顶台上走到丑末（${e4.toFixed(1)} 秒）；别的托都在子时以前亮，子正以后不用干等`);
 }
 
@@ -109,19 +115,19 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
     return (Math.acos((dx * fw[0] + dz * fw[2]) / Math.hypot(dx, dz)) * 180) / Math.PI;
   };
   const north = ang(0, L.XY_TOP);
-  ok(L.FACE_MARK.length === 8 && L.FACE_MARK.every((m) => !/[左右]/.test(m)) && L.FACE_MARK[0].includes('小样') && north < 10 && L.FACE_MARK[4].includes('南窗') && L.FACE_MARK[6].includes('西窗'),
-    `八个朝向各带一样参照物、不说左右：面北${L.FACE_MARK[0]}（小样离正北 ${north.toFixed(0)}°）、面南${L.FACE_MARK[4]}、面西${L.FACE_MARK[6]}`);
+  ok(L.FACE_MARK.length === 8 && L.FACE_MARK.every((m) => !/[左右]/.test(m)) && L.FACE_MARK[0].includes('水钟') && north < 10 && L.FACE_MARK[4].includes('南窗') && L.FACE_MARK[6].includes('西窗'),
+    `八个朝向各带一样参照物、不说左右：面北${L.FACE_MARK[0]}（水钟离正北 ${north.toFixed(0)}°）、面南${L.FACE_MARK[4]}、面西${L.FACE_MARK[6]}`);
 }
 
 // ---- 子正停住（G5 冷玩 r3 以后，退路甲）
 {
   const all = [];
-  for (let m = 0; m < L.L8_HOLD.length; m++) for (let x = 0; x < 2; x++) for (let f = 0; f < 8; f++) for (let a = 0; a < 3; a++) all.push([m, x, f, a, 0]);
+  for (let m = 0; m < L.L8_HOLD.length; m++) for (let x = 0; x < 2; x++) for (let f = 0; f < 8; f++) all.push([m, x, f, L.armOf(m, x), 0]);
   const pause = all.filter((st) => L.ziPauses(st));
   ok(pause.length > 0 && pause.every((st) => L.L8_HOLD[st[0]] === '人') && all.filter((st) => L.L8_HOLD[st[0]] === '人').every((st) => L.ziPauses(st)),
     '子正只在镜在铜人手里时停住；镜在固定的托上照旧走完（假落点那几夜不变）');
-  // 停着的时候只许扳铜人（转座、左臂、安心），不许放水：从每一种停住的摆法都扳得到「手在柱里」
-  const POSE = new Set(['左转', '右转', '抬', '放', '安心']);
+  // 停着的时候只许扳铜人（转座、安心），不许放水：从每一种停住的摆法都扳得到「手在柱里」
+  const POSE = new Set(['左转', '右转', '安心']);
   const reach = (st0) => {
     const seen = new Set([st0.join()]);
     const q = [st0];
@@ -184,7 +190,7 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
 // ---- 第三档提示：从哪种摆法跟着走都照得对
 {
   const all = [];
-  for (let mm = 0; mm < L.L8_HOLD.length; mm++) for (let x = 0; x < 2; x++) for (const [f, a] of POSES) all.push([mm, x, f, a, 0]);
+  for (let mm = 0; mm < L.L8_HOLD.length; mm++) for (let x = 0; x < 2; x++) for (let f = 0; f < 8; f++) all.push([mm, x, f, L.armOf(mm, x), 0]);
   let bad = 0;
   let worst = 0;
   for (const s0 of all) {
@@ -203,15 +209,15 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
   ok(bad === 0, `第三档从 ${all.length} 种摆法跟着走全部照对（最多 ${worst} 手）`);
   const [h0, g0] = store({});
   const H0 = L.hintsL8(h0, g0);
-  ok(H0.length === 3 && H0[0] === '镜子放在匣上，照得到它自己吗？得有人在别处替它举着。' && H0[1].startsWith('放水让小样走到子正') && H0[1].includes('谁伸得出手') && H0[1].includes('心还在你手里') && H0[2] === '把镜子放进铜人的左手。',
-    '开局三档：匣照不了自己、得有人替它举着（和第二档「谁伸得出手？」接成一串，G5 冷玩 r3 以后）、下一手');
+  ok(H0.length === 3 && H0[0] === '镜子放在匣上，照得到它自己吗？得有人在别处替它举着。' && H0[1].includes('最亮的那道银光') && H0[1].includes('谁的手伸得到') && H0[1].includes('心还在你手里') && H0[2] === '把镜子放进铜人的左手。',
+    '开局三档：匣照不了自己、得有人替它举着（和第二档「谁的手伸得到？」接成一串，G5 冷玩 r3 以后）、下一手');
   const [h1, g1] = store({ l8_xin: true, l8_pose: [1, 6, 0] });
   const H1 = L.hintsL8(h1, g1);
   ok(!H1[1].includes('心还在') && H1[2].startsWith('把镜子从匣顶'), '心安回去以后第二档不再提心；镜在匣上时第三档先叫取下来');
   const [h2, g2] = store({ l8_xin: true, l8_pose: [6, 5, 1] });
   const [h2b, g2b] = store({ l8_xin: true, l8_pose: [6, 1, 1] });
-  ok(L.hintsL8(h2, g2)[2] === '推转座，让铜人面朝南。' && L.hintsL8(h2b, g2b)[2] === '推转座，让铜人面朝南。',
-    '转座那一手第三档报终点「面朝南」（G5 冷玩 r3：只说下一格读成了终点；不说左右，这个世界的东西是镜像的）');
+  ok([L.hintsL8(h2, g2)[2], L.hintsL8(h2b, g2b)[2]].every((t) => t.includes('转座') && t.includes('手伸进那道银光里') && !/[东南西北]/.test(t)),
+    '转座那一手第三档报终点，说看得见的东西（手伸进银光里），不说方位（2026-12-22）');
   const [h3, g3] = store({ l8_zhao: true });
   ok(L.hintsL8(h3, g3).length === 1, '照过匣以后提示只剩收尾那一下');
   // 冷玩 2026-12-12 #5：第一档照镜子眼下在哪说（镜在小样顶台上时读到「镜子放在匣上」，和眼下对不上）
@@ -223,6 +229,15 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
   const inHand = first([L.L8_HOLD.indexOf('人'), 6, 1]);
   ok(!inHand.includes('得有人') && inHand.includes('月光') && !/[左右]|南|转|臂|子正/.test(inHand) && [H0[0], ...fixed, inHand].every((t) => !/铜人|左手/.test(t)),
     `镜已在铜人手里时第一档不再说「得有人举着」，只说还差月光落到镜上；哪一种第一档都不点铜人、不说朝向：「${inHand}」`);
+}
+
+// ---- 白话（2026-12-22）：给人看的话里不出现要懂的词
+{
+  const texts = [...Object.values(L.SAY), ...Object.values(L.HOLD_SAY), ...L.FACE_MARK, ...L.mapHints];
+  for (let mm = 0; mm < L.L8_HOLD.length; mm++) for (let x = 0; x < 2; x++) texts.push(...L.hintsL8(...store({ l8_xin: !!x, l8_pose: [mm, 6, 0] })));
+  for (const o of [{ l8_zhao: 1 }, { l8_di: 1 }, { l8_feng: 1 }]) texts.push(...L.hintsL8(...store(o)));
+  const bad = texts.filter((t) => /子正|时辰|[酉戌亥丑寅]|去极|入角|角宿|客星|仪象台|小样|黄钟|朱雀|藻井/.test(t));
+  ok(bad.length === 0, `${texts.length} 句字幕、提示都是白话：没有时辰、星宿、律名${bad.length ? '；还有：' + bad.join(' / ') : ''}`);
 }
 
 // ---- 假落点的那句话（冷玩 2026-12-12 #2）：说得出差在哪一样（光没回到匣上），不说该交给谁
@@ -239,7 +254,8 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
   const r = (o) => L.restoreL8(...store(o));
   ok(r({}).join() === L.L8_START.join(), '空档 = 开局');
   ok(r({ l8_pose: [9, 1, 1] }).join() === L.L8_START.join() && r({ l8_pose: 'x' }).join() === L.L8_START.join(), '坏档回开局');
-  ok(r({ l8_xin: true, l8_pose: [6, 3, 2] }).join() === '6,1,3,2,0', '存档照原样回来（镜在左手、心在、面东南、臂举）');
+  ok(r({ l8_xin: true, l8_pose: [6, 3, 2] }).join() === '6,1,3,1,0' && r({ l8_xin: true, l8_pose: [0, 3, 2] }).join() === '0,1,3,0,0' && r({ l8_pose: [6, 3, 1] }).join() === '6,0,3,0,0',
+    '旧存档照样读：托、面向原样；左臂照镜和心重摆（旧档停在「举」也回到平伸或垂下）');
   ok(r({ l8_zhao: true }).join() === `6,1,${L.AIM.f},${L.AIM.a},1`, '照过匣：镜在铜人手里，姿势停在照对的那一下');
   ok(L.savePose([6, 1, 3, 2, 0]).join() === '6,3,2', '存的是 [托, 面向, 左臂]');
 }
@@ -276,11 +292,6 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
     ],
     guest,
   });
-  const visible = L.mapPoints(ch);
-  const hits = [];
-  for (let turn = 0; turn < L.PLATE8.divisions; turn++)
-    for (const star of visible) if (L.measureMap(turn, star) === 'guest') hits.push([turn, star]);
-  ok(visible.includes(ch.jiao) && hits.length === 1 && hits[0][0] === 0 && hits[0][1] === ch.guest, '青龙方向的角宿和客星都可选，十二档里只有图合、星对才留下客星印');
   const rj = Math.hypot(ch.jiao.x, ch.jiao.z);
   ok(rj > 1.3 && rj < 1.36 && ch.jiao.x < -1.29 && Math.abs(ch.jiao.z) < 1e-6, `角宿距星（去极九十一度）在天盘分度圈上、正对 −X（青龙面）：r = ${rj.toFixed(3)}`);
   const rg = Math.hypot(ch.guest.x, ch.guest.z);
@@ -291,4 +302,28 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
   const kAng = (Math.atan2(k.z, -k.x) * 180) / Math.PI;
   ok(Math.abs(Math.abs(ang) - (3 * 180) / 182.625) < 0.01 && Math.sign(ang) === Math.sign(kAng), `客星离角宿那根分界线 ${Math.abs(ang).toFixed(2)}°（三古度），和亢在同一边`);
   ok(!ch.stars.some((s) => s.name === '远') && ch.links.length === 1, `去极过 ${L.CHART_MAX_QUJI} 度的星不画，连线跟着星走`);
+}
+
+// ---- 辨星（2026-12-22 重做）：七个金孔、七颗星，只有一个角度对得上；多出来的那颗离哪个孔都远
+{
+  const src = readFileSync(new URL('../../../src/game/puzzles/top.ts', import.meta.url), 'utf8');
+  const block = src.slice(src.indexOf('export const DIPPER:'), src.indexOf('export const DIPPER_LINES'));
+  const dipper = [...block.matchAll(/p: \[(-?[\d.]+), (-?[\d.]+)\]/g)].map((x) => [+x[1], +x[2]]);
+  const { seven, guest } = L.mapStars(dipper);
+  ok(dipper.length === 7 && seven.length === 7, '七颗照匣顶刻的那副北斗（puzzles/top.ts 的 DIPPER）');
+  const rot = ([x, y], t) => [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)];
+  // 转到 deg 度时，几个孔里有星（孔半径 0.08）
+  const caught = (deg) => seven.filter((p) => seven.some((q) => {
+    const h = rot(q, (deg * Math.PI) / 180);
+    return Math.hypot(h[0] - p[0], h[1] - p[1]) < 0.08;
+  })).length;
+  let most = 0;
+  for (let d = 15; d <= 345; d++) most = Math.max(most, caught(d));
+  ok(caught(0) === 7 && most <= 3, `只有一个角度七颗都进孔：偏开 15° 以上，最多碰巧进 ${most} 颗`);
+  const gap = Math.min(...seven.map((p) => Math.hypot(p[0] - guest[0], p[1] - guest[1])));
+  ok(gap > 0.4 && Math.hypot(...guest) < 1.4, `多出来的那颗离最近的孔 ${gap.toFixed(2)}（孔半径 0.08），在盘面里`);
+  ok(L.mapAngle(4) === 4 && L.mapAngle(11) === -1 && L.mapAngle(0) === 0 && L.mapAngle('x') === L.PLATE8.initial && !L.mapHit(L.PLATE8.initial),
+    '旧存档的十二格整数照样读：11 格就是差一格，0 是已经对上；开局不是答案');
+  ok(L.mapHit(0.3) && !L.mapHit(0.31) && L.mapNear(0) === 1 && L.mapNear(4) === 0 && L.mapNear(1) > L.mapNear(2), '差九度以内吸住；越近越亮');
+  ok(L.mapHints.length === 3, '辨星三档提示：看形状、怎么拖、点多出来的那颗');
 }

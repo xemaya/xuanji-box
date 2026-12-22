@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { box, canvasTex, FONT_SEAL, hitMat, type Mats } from '../mats';
-import { BELL_FRONT, LU1, type Src } from './logic';
+import { STAR, tubeAng, type Src } from './logic';
 import { envScale, l6Image, toneLacquer, useL6Tex } from './tex6';
 
 /**
  * 钟磬架：黑漆朱绘的簨，两根青铜伏兽虡；挂六口甬钟（师父的编钟小样）和架端一只挂磬的空钩。
  * 甬钟：合瓦形（横截面是杏仁形）、于口上弧、钲部三十六枚、上有甬，甬上一道旋、旋上一个斡，钩子勾着斡挂起来。
- * 正鼓错金一个律名；侧鼓铸一只小鸟纹（西周中期以后双音甬钟标第二音敲击点的做法）。
+ * 正鼓错金一朵涡纹；侧鼓铸一只小鸟纹（西周中期以后双音甬钟标第二音敲击点的做法）。整套钟上没有字。
  *
  * 坐标：架的本地原点在两虡之间的地面中点，+Z 朝外（朝书案、朝镜头），+X 往右（西）。
  */
@@ -385,27 +385,44 @@ function birdRelief(g: CanvasRenderingContext2D, cx: number, cy: number, s: numb
 }
 
 /**
- * 正鼓的错金律名：金嵌进铜里，字口一圈暗的嵌槽，金面微微鼓起（斜阳下笔画边上有亮有暗）。
- * 金自己带一点光（只走笔画），在阴影里也认得出是金。
+ * 正鼓的错金涡纹：一颗圆心、五道顺着转的弧、外面一圈细边（青铜器上常见的圆涡纹），标出正面敲击的地方。
+ * 金嵌进铜里，纹口一圈暗的嵌槽，金面微微鼓起（斜阳下笔画边上有亮有暗）；自己带一点光（只走笔画），在阴影里也认得出是金。
  */
-function cuojinGlyph(ch: string, size: number): THREE.Mesh {
+function cuojinWhorl(size: number): THREE.Mesh {
   const N = 512;
+  const paint = (g: CanvasRenderingContext2D, style: string, grow: number) => {
+    g.save();
+    g.translate(N / 2, N / 2);
+    g.strokeStyle = g.fillStyle = style;
+    g.lineCap = 'round';
+    g.lineWidth = 13 + grow;
+    g.beginPath();
+    g.arc(0, 0, N * 0.4, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.arc(0, 0, N * 0.085 + grow / 2, 0, Math.PI * 2);
+    g.fill();
+    for (let k = 0; k < 5; k++) {
+      g.rotate((Math.PI * 2) / 5);
+      // 一道涡：头粗尾细，从外圈往圆心卷
+      for (let i = 0; i < 26; i++) {
+        const t = i / 25;
+        const a = 1.5 * t;
+        const r = N * (0.335 - 0.17 * t);
+        g.beginPath();
+        g.arc(Math.cos(a) * r, Math.sin(a) * r, N * (0.036 - 0.024 * t) + grow / 2, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    g.restore();
+  };
   const draw = (stroke: boolean) => {
     const c = document.createElement('canvas');
     c.width = c.height = N;
     const g = c.getContext('2d')!;
-    g.font = `600 ${Math.round(N * 0.82)}px ${FONT_SEAL}`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    if (stroke) {
-      g.lineJoin = 'round';
-      g.strokeStyle = 'rgba(34,20,8,0.9)';
-      g.lineWidth = 18;
-      g.strokeText(ch, N / 2, N / 2 + 8);
-    }
-    // 金，不要近白（G5 美术第四轮：律名是钟上最亮的东西，像发光标签）
-    g.fillStyle = stroke ? '#c99a4e' : '#fff';
-    g.fillText(ch, N / 2, N / 2 + 8);
+    if (stroke) paint(g, 'rgb(34,20,8)', 12);
+    // 金，不要近白（G5 美术第四轮：是钟上最亮的东西，像发光标签）
+    paint(g, stroke ? '#c99a4e' : '#fff', 0);
     return c;
   };
   const color = canvasTex(draw(true));
@@ -510,7 +527,7 @@ function birdLine(g: CanvasRenderingContext2D, cx: number, cy: number, s: number
 }
 
 /**
- * 侧鼓的错金小鸟：和正鼓律名同一种错金（金面、暗嵌槽、一点自发光），鸟头朝外。
+ * 侧鼓的错金小鸟：和正鼓涡纹同一种错金（金面、暗嵌槽、一点自发光），鸟头朝外。
  * 原来只是铸在钟面凹凸里的浮雕，冷玩代理在 800×600 下从头到尾没看见那只鸟（G5 第 7 道）：看不见的要改，想不到的留着。
  */
 function cuojinBird(size: number, flip: number): THREE.Mesh {
@@ -833,7 +850,7 @@ export interface BellMats {
   mei: THREE.MeshStandardMaterial;
 }
 
-function buildBell(mats: Mats, bm: BellMats, h: number, lu: number): Bell {
+function buildBell(mats: Mats, bm: BellMats, h: number): Bell {
   const pivot = new THREE.Group();
   const bell = new THREE.Group();
   pivot.add(bell);
@@ -897,9 +914,9 @@ function buildBell(mats: Mats, bm: BellMats, h: number, lu: number): Bell {
       }
   mei.castShadow = true;
   B.add(mei);
-  // 正鼓错金律名
+  // 正鼓错金涡纹
   const zheng = onBell(h, 0.8, Math.PI / 2, 0.004);
-  const glyph = cuojinGlyph(LU1[lu], h * 0.26);
+  const glyph = cuojinWhorl(h * 0.24);
   glyph.position.copy(zheng.p);
   glyph.lookAt(zheng.p.clone().add(zheng.n));
   B.add(glyph);
@@ -1281,7 +1298,7 @@ function qinFromEdge(c: HTMLCanvasElement, shape: THREE.Shape, toPx: (p: THREE.V
 /**
  * 特磬：《考工记·磬氏》「倨句一矩有半，其博为一，股为二，鼓为三。参分其股博，去一以为鼓博；参分其鼓博，以其一为之厚」。
  * 顶边是两道直边在倨句处相交（135°），股短而宽、鼓长而窄，底边一道往上拱的弧，四边倒圆。
- * 倨孔两面对钻，孔口一圈喇叭口。股上阴刻「宫生徵……」：字刻在正面那一层的凹凸里，不是贴上去的一张字。
+ * 倨孔两面对钻，孔口一圈喇叭口。股上错金刻一颗十二个尖的星，缺最后一笔：刻在正面那一层里，不是贴上去的。
  * 原点在倨孔，股朝左下、鼓朝右下。
  */
 export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhysicalMaterial } {
@@ -1368,43 +1385,44 @@ export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhys
   geo.addGroup(caps.start + half, half, 1);
   geo.addGroup(caps.start + caps.count, pos.count - caps.count, 0);
 
-  // ---- 贴图：玉面 + 刻字。字沿股排，字头朝股的顶边
+  // ---- 贴图：玉面 + 刻的星（圆案上那颗的小样：十二个点，十一笔，缺最后一笔）
   const base = qingCanvas();
   const N = 1024;
   const toPx = (p: THREE.Vector2) => new THREE.Vector2(((p.x - bb.min.x) / side) * N, (1 - (p.y - bb.min.y) / side) * N);
-  const up = nGu.clone().negate();
-  const dir = new THREE.Vector2(up.y, -up.x);
-  // 竖排四行，每行三字，不加标点；行与股的顶边垂直、字头朝顶边，从倨句那头往股端读
-  const em = (gu.w * 0.2 * N) / side;
-  const cols = ['宫生徵', '徵生商', '商生羽', '羽生角'];
-  const writeText = (g: CanvasRenderingContext2D, style: string, off = 0) => {
-    // 隶变：笔画有提按、有波磔，刻出来像刀口；报隶太圆胖，刻在玉上像黑体（G5 美术第一轮）
-    g.font = `${Math.round(em)}px "Libian SC",${FONT_LI}`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillStyle = style;
-    cols.forEach((col, ci) => {
-      // 第 ci 行的中线：沿股从倨句往外排
-      const along = gu.len * (0.34 + ci * 0.17);
-      [...col].forEach((ch, k) => {
-        const at = O.clone().addScaledVector(dGu, along).addScaledVector(nGu, gu.w * (0.24 + k * 0.24));
-        const pp = toPx(at);
-        g.save();
-        g.translate(pp.x + off, pp.y + off);
-        g.rotate(-Math.atan2(dir.y, dir.x));
-        g.fillText(ch, 0, 0);
-        g.restore();
-      });
-    });
+  // 星心在股的正中；星的上方朝挂起来以后的正上方，和从镜头看圆案同一个朝向（最高那根管在上，往左数）
+  const at = toPx(O.clone().addScaledVector(dGu, gu.len * 0.56).addScaledVector(nGu, gu.w * 0.5));
+  const R = (gu.w * 0.4 * N) / side;
+  const pt = (i: number) => [at.x - Math.sin(tubeAng(i)) * R, at.y - Math.cos(tubeAng(i)) * R] as const;
+  const star = (g: CanvasRenderingContext2D, style: string, w: number, off = 0) => {
+    g.save();
+    g.translate(off, off);
+    g.strokeStyle = g.fillStyle = style;
+    g.lineWidth = w;
+    g.lineCap = 'round';
+    for (let k = 1; k < 12; k++) {
+      const [x0, y0] = pt(STAR[k - 1]);
+      const [x1, y1] = pt(STAR[k]);
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x1, y1);
+      g.stroke();
+    }
+    for (let i = 0; i < 12; i++) {
+      const [x, y] = pt(i);
+      g.beginPath();
+      g.arc(x, y, w * 1.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
   };
   const face = document.createElement('canvas');
   face.width = face.height = N;
   const fg = face.getContext('2d')!;
   fg.drawImage(base, 0, 0, N, N);
-  // 阴刻：字口里积着褐色的泥沁，比玉面暗；不画亮边（画了亮边就读成凸起贴上去的——G5 美术第一轮）
+  // 刻槽里填着金：先一道暗的槽口，再落金
   const incise = (g: CanvasRenderingContext2D) => {
-    writeText(g, 'rgba(8,10,6,0.6)', 0.8);
-    writeText(g, 'rgba(36,26,14,0.92)');
+    star(g, 'rgba(8,10,6,0.75)', 9, 0.6);
+    star(g, '#e2b768', 4.5);
   };
   incise(fg);
   const bump = document.createElement('canvas');
@@ -1413,7 +1431,7 @@ export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhys
   bg.fillStyle = '#fff';
   bg.fillRect(0, 0, N, N);
   bg.filter = 'blur(1px)';
-  writeText(bg, '#000');
+  star(bg, '#000', 7);
 
   const mk = (map: THREE.Texture) => {
     const m = mats.jade.clone();
@@ -1440,7 +1458,7 @@ export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhys
   front.bumpMap.colorSpace = THREE.NoColorSpace;
   // 凹凸只留一点（太深了斜光下一边亮一边暗，读成凸字）
   front.bumpScale = 0.6;
-  // AI 贴图到了：套回深青色阶换玉面，正面照样刻字（凹凸不变）
+  // AI 贴图到了：套回深青色阶换玉面，正面照样刻星（凹凸不变）
   void l6Image('l6_qing').then((img) => {
     if (!img) return;
     const tone = qingTone(img, N);
@@ -1681,7 +1699,7 @@ export function buildRack(ctx: Ctx): Rack {
   const bells: Bell[] = [];
   BELL_X.forEach((x, i) => {
     mkHook(x);
-    const b = buildBell(mats, bellMats[i], HB[i], BELL_FRONT[i]);
+    const b = buildBell(mats, bellMats[i], HB[i]);
     const mine = new Set<THREE.Material>(Object.values(bellMats[i]));
     b.pivot.traverse((o) => {
       if ((o as THREE.Mesh).isMesh && mine.has((o as THREE.Mesh).material as THREE.Material)) envScale(o as THREE.Mesh, BELL_ENV);

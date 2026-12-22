@@ -20,32 +20,40 @@ t('洛书：任何一次交换都不会让开局的亮线变多（复核说的�
   const base = L.litLines(L.LUOSHU_START).length;
   for (let i = 0; i < 9; i++) for (let j = i + 1; j < 9; j++) assert.ok(L.litLines(L.swapTiles(L.LUOSHU_START, i, j)).length <= base);
 });
-t('定时：只有黄钟·子推得拢；开局不在黄钟也不在子', () => {
-  assert.ok(L.clockCloses(0, 0));
-  assert.equal(L.clockCloses(0, 5), false);
-  assert.notEqual(L.CLOCK_START[0], 0); assert.notEqual(L.CLOCK_START[1], 0);
-  assert.equal(L.clockReading(0, 0), '黄钟 · 子');
-  assert.deepEqual(L.LV_SHORT, ['黄','大','太','夹','姑','仲','蕤','林','夷','南','无','应']);
+t('三环：开局摆法合法、光一道也没穿过；动外环之前里面不动', () => {
+  assert.ok(L.ringsValid(L.RING_START));
+  assert.equal(L.lightThrough(L.RING_START), 0);
+  assert.deepEqual(L.turnRings(L.RING_START, 1).slice(1), L.RING_START.slice(1));
 });
-t('正极：北辰摇一格还在视野里，离极 > 4° 的星一格就出视野（H4）', () => {
-  const bc = [L.BEICHEN_OFFSET, 0];
-  assert.ok(L.inView(L.afterCrank(bc, 1), bc));
-  assert.equal(L.inView(L.afterCrank([4, 0], 1), [4, 0]), false);
-  // 临界：一格弦长 2·d·sin(22.5°) 等于视野半径
-  const crit = L.VIEW_RADIUS / (2 * Math.sin(L.CRANK_STEP / 2));
-  assert.ok(crit > 3.8 && crit < 4.0, `临界 ${crit}`);
+t('三环：设计里的三笔解得开（顺 14、逆 13、顺 3），先往另一边也行', () => {
+  const play = (ds) => ds.reduce((s, d) => L.turnRings(s, d), L.RING_START);
+  assert.deepEqual(play([-14, 13, -3]).map(L.ringOff), [0, 0, 0]);
+  assert.equal(L.lightThrough(play([26, -11, 5])), 3);
 });
-t('正极：准星离北辰 BEICHEN_TOL 以内按定极就对（第二次改，用户定）', () => {
-  assert.ok(L.poleSet(0));
-  assert.ok(L.poleSet(L.BEICHEN_TOL));
-  assert.equal(L.poleSet(L.BEICHEN_TOL + 0.1), false);
-  // 北辰旁边最近的亮星也要分得开：真天极离北辰 2.5°，对准真天极的空处不算
-  assert.equal(L.poleSet(L.BEICHEN_OFFSET), false);
+t('三环：先对外环、再往里带，外环的缺口就走开了（顺手的做法走不通）', () => {
+  let s = L.turnRings(L.RING_START, -L.RING_START[0]);
+  assert.equal(L.lightThrough(s), 1);
+  for (const d of [1, -1]) { let t = s; do t = L.turnRings(t, d); while (L.ringOff(t[1])); assert.notEqual(L.ringOff(t[0]), 0); }
 });
-t('量星：始针在角上、度数对才是客星；否则按准星里有没有星回话', () => {
-  assert.equal(L.measureResult(true, 3, 101, true), 'guest');
-  assert.equal(L.measureResult(false, 3, 101, false), 'empty');
-  assert.equal(L.measureResult(true, 3, 91, true), 'charted');
+t('三环：没有坏档——任何停法三笔以内都解得开，两笔以内解不开开局', () => {
+  const key = (s) => [((s[0] % 24) + 24) % 24, s[1] - s[0], s[2] - s[1]].join();
+  const strokes = (s) => { const o = []; for (const g of [1, -1]) { let t = s; for (let i = 0; i < 48; i++) { t = L.turnRings(t, g); o.push(t); } } return o; };
+  const reach = (s, n) => { let edge = [s]; const seen = new Set([key(s)]); if (L.lightThrough(s) === 3) return 0; for (let k = 1; k <= n; k++) { const next = []; for (const e of edge) for (const t of strokes(e)) { if (L.lightThrough(t) === 3) return k; if (!seen.has(key(t))) { seen.add(key(t)); next.push(t); } } edge = next; } return 99; };
+  assert.equal(reach(L.RING_START, 3), 3);
+  let worst = 0;
+  for (let o = 0; o < 24; o += 5) for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) { const m = o + L.RING_LO[0] + a; worst = Math.max(worst, reach([o, m, m + L.RING_LO[1] + b], 4)); }
+  assert.ok(worst <= 3, `最多 ${worst} 笔`);
+});
+t('三环：红齿不会碰到挡条里头（齿的位置和空程是同一套数）', () => {
+  for (const k of [0, 1]) {
+    const [a, b] = L.stopArc(k);
+    const lo = L.FINGER_AT - (L.RING_LO[k] + L.RING_FREE[k]) - L.FINGER_HALF, hi = L.FINGER_AT - L.RING_LO[k] + L.FINGER_HALF;
+    assert.equal(hi, a); assert.equal(lo + 24, b);
+    assert.ok(a > 0.6 && b < 23.4, '挡条不能盖住缺口');
+  }
+});
+t('三环：存坏了的摆法不认', () => {
+  for (const bad of [[0, 9, 9], [0, 0], [0, 0, 0.5], [0, -4, -4]]) assert.equal(L.ringsValid(bad), false);
 });
 t('读档：旧存档取过玉衡就当屉已开', () => {
   const has = (f) => ['got_yuheng', 'l2_level', 'l2_water'].includes(f);
@@ -58,9 +66,12 @@ t('提示：每一处三档，顺序对', () => {
   assert.match(run(['l2_water'], L.SCREW_START)[2], /刻着「子」的那一头高了 3 格/);
   assert.match(run(['l2_water', 'l2_level'])[0], /纵横十五/);
   const F = ['l2_water','l2_level','l2_luoshu','got_yuheng','got_page','l2_core','l2_tube'];
-  assert.match(run(F)[0], /先正其极/);
-  assert.match(run([...F, 'l2_pole'])[2], /黄钟/);
-  assert.match(run([...F, 'l2_pole', 'l2_time'])[2], /明暗/);
-  assert.deepEqual(run(['l2_found']), []);
+  const at = (rings) => L.hintsL2((f) => F.includes(f), undefined, '', rings);
+  assert.match(at(L.RING_START)[1], /倒过来/);
+  assert.match(at(L.RING_START)[2], /先管最里面/);
+  assert.match(at([-10, -5, 0])[2], /反着转外环/);
+  assert.match(at([3, 0, 0])[2], /再反过来/);
+  assert.deepEqual(run(['l2_rings']), []);
+  assert.deepEqual(run(['l2_finale']), []);
 });
 console.log(`${n} 组全过`);

@@ -107,7 +107,6 @@ JOBS = {
     'wood': lambda: plain('wood', (1024, 1024)),
     'bronze': lambda: plain('bronze', (1024, 1024)),
     'table': lambda: plain('table', (2048, 2048), 84),
-    'room': lambda: plain('room', (2048, 1024), 82),
     'carving': lambda: plain('carving', (1024, 1024)),
     # 第二关（G3）：水趺云水纹、龙鳞、九宫盘天盘、铜牌、环带、玉
     'l2_shuifu': lambda: bronzed('l2_shuifu', (1024, 1024), gain=1.6),
@@ -116,10 +115,9 @@ JOBS = {
     'l2_plaque': lambda: plain('l2_plaque', (512, 512)),
     'l2_band': lambda: seamless_h('l2_band', (1024, 256), gain=2.0),
     'l2_jade': lambda: plain('l2_jade', (1024, 1024)),
-    # 第三关（G3）：木阁楹柱、枢轮水斗、庖羲砚屏、卦轮雷纹带
+    # 第三关（G3）：木阁楹柱、枢轮水斗、闸架雷纹带
     'l3_pillar': lambda: plain('l3_pillar', (1024, 1024)),
     'l3_bucket': lambda: plain('l3_bucket', (1024, 1024)),
-    'l3_inkscreen': lambda: plain('l3_inkscreen', (1024, 1024)),
     'l3_drum': lambda: bronzed('l3_drum', (1024, 1024), gain=1.7),
     # 第四关（G3）：赤质旧漆、车厢云纹板、车场石板、轮毂
     'l4_lacquer': lambda: cropped('l4_lacquer', (1024, 1024)),
@@ -147,7 +145,6 @@ JOBS = {
     'l7_robe': lambda: bronzed('l7_robe', (512, 1216), gain=1.1),
     # 第五关（G3）：照壁的青白玉璧、紫檀镜案、黑漆围屏（断纹）、昭明镜背（铭带空着，字程序画）、窗下铜座的夔龙纹箍
     'l5_bi': lambda: cropped('l5_bi', (1024, 1024), 0.06),
-    'l5_an': lambda: cropped('l5_an', (1024, 1024), 0.06),
     'l5_ping': lambda: plain('l5_ping', (1024, 1024)),
     'l5_zhaoming': lambda: medallion('l5_zhaoming', 1024),
     'l5_zuo': lambda: seamless_h('l5_zuo', (1024, 256)),
@@ -186,11 +183,9 @@ for name in named or JOBS:
 
 # 联络图，方便肉眼过一遍
 names = ['zhuque', 'qinglong', 'baihu', 'xuanwu', 'wood', 'bronze', 'table', 'paper', 'carving']
-sheet = Image.new('RGB', (5 * 400, 2 * 400 + 500), (20, 20, 20))
+sheet = Image.new('RGB', (5 * 400, 2 * 400), (20, 20, 20))
 for i, n in enumerate(names):
     im = Image.open(os.path.join(out, n + '.webp')).resize((400, 400))
     sheet.paste(im, ((i % 5) * 400, (i // 5) * 400))
-room = Image.open(os.path.join(out, 'room.webp')).resize((1000, 500))
-sheet.paste(room, (0, 800))
 sheet.save(sheet_path, quality=85)
 print('sheet', sheet_path)

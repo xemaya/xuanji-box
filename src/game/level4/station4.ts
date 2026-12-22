@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { box, canvasTex, shadowed } from '../mats';
-import type { Placed } from './logic';
+import { DISC, type Placed } from './logic';
 
 /**
  * 第四关自己的一处位置：书斋南边、窗下一张矮榻（WORLD「书斋里有什么」）。
  * 车场、台、两辆小车都在榻面上，车的比例：logic.ts 的一格 = CELL 个世界单位。
  *
  * **手性**：WORLD 的约定（-X 东、+Z 南）从上往下看是镜像的——北朝上时东在左。前三关只用到「哪一面」，不碍事；
- * 这一关要分左右（右轮、右折、仙人在辕右），镜像会让车的右轮在玩家眼里成了左轮。所以本关 logic 的东映到世界 +X、
- * 北仍是 -Z（从上往下看不镜像），窗和晨光放在这套方位的东南。见 LOG「决定」2026-12-09 手性一条。
+ * 这一关要分左右（左弯、右弯），镜像会把左右对调。所以本关 logic 的东映到世界 +X、
+ * 北仍是 -Z（从上往下看不镜像），窗和晨光在正南。见 LOG「决定」2026-12-09 手性一条。
  *
  * logic 坐标 x 向东、y 向北 → 世界 X = ORIGIN.x + x·CELL，Z = ORIGIN.z - y·CELL。
  * 车头角 ang（0 北、顺时针）→ 车根节点的 rotation.y = π - ang（本地 +Z 朝前）；车身模型按「+X 是右」建，在 car4 里镜像一次。
@@ -30,8 +30,8 @@ export function place(o: THREE.Object3D, p: Placed): void {
   o.rotation.y = yawOf(p.ang);
 }
 
-/** 车场在榻面上占的范围（logic）：车场 x -4–12、y -14–-1，台场 x 0–9、y 0–11 */
-const FIELD = { x0: -8, x1: 16, y0: -18, y1: 15 };
+/** 榻面的范围（场地坐标）：石座四周再留一圈，放两支烛 */
+const FIELD = { x0: -10.5, x1: 10.5, y0: -20, y1: 16 };
 /** 榻面比 TOP 低多少（石座 + 托板压在上面） */
 const DROP = PLINTH_H + 0.12 - 0.1;
 
@@ -81,28 +81,22 @@ export function buildCouch(ctx: Ctx): THREE.Group {
   return shadowed(g);
 }
 
-/** 窗棂的影子图（晨光的灯罩）：方格棂 */
+/** 晨光的灯罩：正中一道竖着的窗格光（落到地上是南北向的一长条），两边只留一点散光 */
 function latticeCookie(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = c.height = 512;
   const g = c.getContext('2d')!;
+  g.fillStyle = '#1d1a17';
+  g.fillRect(0, 0, 512, 512);
+  g.filter = 'blur(1.6px)';
   g.fillStyle = '#fff';
-  g.fillRect(0, 0, 256, 256);
-  g.fillStyle = '#000';
-  // 方格棂：只照一小片，几道粗棂就够（不铺满全场）
-  for (let i = 0; i <= 6; i++) {
-    g.fillRect(i * 42 - 4, 0, 8, 256);
-    g.fillRect(0, i * 42 - 4, 256, 8);
-  }
-  g.filter = 'blur(3px)';
-  g.drawImage(c, 0, 0);
+  for (let r = 0; r < 14; r++) for (let k = 0; k < 3; k++) g.fillRect(203 + k * 36, 6 + r * 36, 31, 31);
   g.filter = 'none';
-  // 光斑边缘柔开
-  const r = g.createRadialGradient(128, 128, 50, 128, 128, 128);
+  const r = g.createRadialGradient(256, 256, 215, 256, 256, 256);
   r.addColorStop(0, 'rgba(0,0,0,0)');
   r.addColorStop(1, 'rgba(0,0,0,1)');
   g.fillStyle = r;
-  g.fillRect(0, 0, 256, 256);
+  g.fillRect(0, 0, 512, 512);
   return canvasTex(c);
 }
 
@@ -127,9 +121,12 @@ function windowPaper(): THREE.CanvasTexture {
   return canvasTex(c);
 }
 
+/** 晨光多亮 */
+export const SUN_I = 24;
+
 export interface Station4 {
   couch: THREE.Group;
-  /** 晨光（窗棂透进来、低、东南） */
+  /** 晨光（窗棂透进来、低、正南） */
   sun: THREE.SpotLight;
   /** 冷一点的补光：清晨的天光 */
   sky: THREE.DirectionalLight;
@@ -140,9 +137,9 @@ export interface Station4 {
   aim(p: THREE.Vector3, r: number): void;
 }
 
-/** 窗在榻的东南方（这一关的方位：东是 +X），低 */
-const SUN_FROM = new THREE.Vector3(ORIGIN.x + 14, TOP + 12, ORIGIN.z + 9);
-const SUN_AT = toWorld(4, -2);
+/** 窗在正南，正对着石盘：木人的手指着它。低 */
+const SUN_AT = toWorld(DISC[0], DISC[1] - 1);
+const SUN_FROM = new THREE.Vector3(SUN_AT.x, TOP + 8.5, ORIGIN.z + 16.5);
 
 export function buildStation4(ctx: Ctx): Station4 {
   const { stage } = ctx;
@@ -150,7 +147,7 @@ export function buildStation4(ctx: Ctx): Station4 {
   const couch = buildCouch(ctx);
   scene.add(couch);
 
-  const sun = new THREE.SpotLight(0xffc896, 0, 0, 0.1, 0.6, 0);
+  const sun = new THREE.SpotLight(0xffc896, 0, 0, 0.1, 0.25, 0);
   sun.position.copy(SUN_FROM);
   sun.target.position.copy(SUN_AT);
   sun.map = latticeCookie();
@@ -166,10 +163,10 @@ export function buildStation4(ctx: Ctx): Station4 {
   sky.target.position.copy(SUN_AT);
   scene.add(sky, sky.target);
 
-  // 窗：一扇方格棂窗，纸面发白（在榻的东南、墙前）
+  // 窗：一扇方格棂窗，纸面发白（正南、墙前）
   const paneMat = new THREE.MeshBasicMaterial({ map: windowPaper(), color: new THREE.Color(0, 0, 0), toneMapped: false, fog: false });
   const windowPane = new THREE.Mesh(new THREE.PlaneGeometry(7, 10.5), paneMat);
-  const wp = SUN_FROM.clone().add(new THREE.Vector3(2.5, 0.5, 1.5));
+  const wp = SUN_FROM.clone().add(new THREE.Vector3(0, -1.5, 1.5));
   windowPane.position.copy(wp);
   windowPane.lookAt(SUN_AT.clone().setY(wp.y));
   scene.add(windowPane);
@@ -184,7 +181,7 @@ export function buildStation4(ctx: Ctx): Station4 {
       sun.angle = Math.atan(r / SUN_FROM.distanceTo(p));
     },
     setDawn(k: number) {
-      sun.intensity = 9 * k;
+      sun.intensity = SUN_I * k;
       sky.intensity = 0.06 * k;
       paneMat.color.setScalar(0.85 * k);
       sun.visible = sky.visible = k > 0.01;

@@ -1,169 +1,130 @@
-// 第六关纯逻辑自检（G2）。仓库没有测试框架，直接跑：node docs/levels/L6/logic.check.mjs
-// G1 关口评审条件 1：诚实条件 4、林钟两处都算、提示第三档真能解、读档可见性——这几项必须在这里。
+// 第六关纯逻辑自检（2026-12-22 重做版）。直接跑：node docs/levels/L6/logic.check.mjs
 const L = await import('../../../src/game/level6/logic.ts');
 const ok = (c, m) => {
   console.log((c ? '✓ ' : '✗ ') + m);
   if (!c) process.exitCode = 1;
 };
-const play = (lock, lus) => {
+const play = (t, lus) => {
   const evs = [];
   for (const lu of lus) {
-    const r = L.hear(lock, lu);
-    lock = r.lock;
+    const r = L.hear(t, lu);
+    t = r.tune;
     evs.push(r.ev);
   }
-  return { lock, evs };
+  return { t, evs };
 };
-const name = (arr) => arr.map((t) => L.LU1[t]).join('');
+const START = L.TUNE_START;
 
-// ---- 律数（三分损益）
-const near = (a, b) => Math.abs(a - b) < 1e-3;
-ok(near(L.LUSHU[0], 81) && near(L.LUSHU[7], 54) && near(L.LUSHU[2], 72) && near(L.LUSHU[9], 48) && near(L.LUSHU[4], 64), '黄81 林54 太72 南48 姑64');
-ok(near(L.LUSHU[11], 42.667) && near(L.LUSHU[6], 56.889) && near(L.LUSHU[1], 75.852) && near(L.LUSHU[5], 59.932), '应 蕤 大 仲 照《吕氏春秋》（蕤宾重上生）');
-ok(L.LUSHU.every((v, i) => i === 0 || v < L.LUSHU[i - 1]), '律数随音高单调变小（律越高管越短）');
-ok(L.XIANGSHENG.length === 12 && new Set(L.XIANGSHENG).size === 12 && L.XIANGSHENG[11] === 5, '隔八相生走遍十二律，至仲吕而极');
-// 「隔八」的两种误读都会绕回黄钟（提示第二档「最后停在仲吕了吗」能用来自检）
-const walk = (k) => { const s = [0]; for (let x = k % 12; x !== 0; x = (x + k) % 12) s.push(x); return s; };
-ok(walk(8).length === 3 && walk(9).length === 4 && walk(7).length === 12, '走八格、走九格三四步绕回黄钟；只有走七格（连本律数第八）走遍十二律');
+// ---- 管、钟
+ok(L.TUBE_H.every((v, i) => !i || Math.abs(L.TUBE_H[i - 1] - v - (L.TUBE_H[0] - L.TUBE_H[1])) < 1e-9), '十二根管一根比一根矮，每次矮同样一截');
+ok(L.TUBE_H[11] / L.TUBE_H[0] > 0.25 && L.TUBE_H[0] - L.TUBE_H[1] > 0.12, '最矮的也看得见，相邻两根比得出高低');
+const tones = L.SRCS.filter((s) => s !== 'qing').map(L.toneOf);
+ok(new Set(tones).size === 12, '六口钟十二处，一处一根管，不重不漏');
+ok(Array.from({ length: 12 }, (_, i) => i).every((i) => L.toneOf(L.srcOf(i)) === i), '点管子能反查到钟');
 
-// ---- 钟磬
-ok(name(L.BELL_FRONT) === '黄太姑蕤夷无', '正鼓六律');
-ok(name([0, 1, 2, 3, 4, 5].map(L.bellSide)) === '夹仲林南应大', '侧鼓六吕（末一口是清大吕）');
-ok(new Set(L.SRCS.filter((s) => s !== 'qing').map(L.toneOf)).size === 12, '六钟十二声，十二律全备');
-ok(L.toneOf('qing') === 7, '磬是林钟');
-
-// ---- 律数句
-ok(name(L.SHU_TARGET) === '姑林南林太黄', '律数句 = 姑 林 南 林 太 黄');
-ok(L.SHU_TARGET.every((t) => t >= 0), '谱上每个数都是一个律数');
-ok(!L.SHU_TARGET.includes(-1) && [7, 9].every((t) => !L.BELL_FRONT.includes(t)), '林、南不在任何一口钟的正鼓上（只在侧鼓）');
+// ---- 星
+ok(new Set(L.STAR).size === 12 && L.STAR[0] === 0, '同样的步幅走遍十二根，每根一次');
+ok(L.STROKES.length === 11 && L.STROKES.every(([a, b]) => (b - a + 12) % 12 === 7), '十一笔，每笔跨得一样多');
+ok((L.STAR[0] - L.STAR[11] + 12) % 12 === 7, '缺的正是回到第一根的那一笔');
+ok(L.PU.filter((l) => L.srcOf(l)[0] === 'c').length === 3 && L.REST.filter((l) => L.srcOf(l)[0] === 'c').length === 3, '每一句都有三声在小鸟上：只敲正面填不满');
 {
-  // 「数大钟大」：数按大小一一对上正鼓（81 72 64 54 48 → 第一到第五口），错
-  const bySize = { 81: 0, 72: 2, 64: 4, 54: 6, 48: 8 };
-  ok(name(L.SHU_NUMS.map((n) => bySize[n])) === '姑蕤夷蕤太黄' && L.SHU_NUMS.map((n) => bySize[n]).join() !== L.SHU_TARGET.join(), '「数大钟大」得 姑蕤夷蕤太黄，错');
-  // 「等步长」：五个数从大到小，在圈上每次走同样几格，k = 1…11 一个都不中
-  const desc = [81, 72, 64, 54, 48].map(L.luOfShu);
-  let hit = 0;
-  for (let k = 1; k < 12; k++) if ([0, 1, 2, 3, 4].every((j) => desc[j] === (j * k) % 12)) hit++;
-  ok(hit === 0, '「每次走同样几格」k = 1…11 一个都不中');
-}
-
-// ---- 五声句
-const ws = L.wushengLu(L.QING_LU);
-ok(ws.宫 === 7 && ws.徵 === 2 && ws.商 === 9 && ws.羽 === 4 && ws.角 === 11, '以林钟为宫：徵太 商南 羽姑 角应');
-ok(name(L.SHENG_TARGET) === '林太姑应南林', '五声句 = 林 太 姑 应 南 林');
-ok(name(L.SHENG_SCORE.map((n) => L.wushengLu(0)[n])) === '黄林南姑太黄', '以黄钟为宫是另一句（宫会跟着磬动）');
-
-// ---- 声锁：开局、整句判、诚实条件 4
-ok(L.LOCK_START.phase === 'shu' && L.LOCK_START.slots.length === 0, '开局：听律数句，槽空着');
-{
-  const r = play(L.LOCK_START, L.SHU_SOLUTION.map(L.toneOf));
-  ok(r.evs.join() === 'fill,fill,fill,fill,fill,right' && r.lock.phase === 'sheng' && r.lock.slots.length === 0, '提示第三档的律数句真能开盖（奏法 ' + L.SHU_SOLUTION.join(' ') + '）');
-}
-{
-  // 诚实条件 4：奏对五声、错第六声，和奏错五声、错第六声——每一步的事件一样，判完以后状态完全一样
-  const good5 = [...L.SHU_TARGET.slice(0, 5), 1]; // 第六声该是黄（0），奏成大吕（1）
-  const bad5 = [3, 3, 3, 3, 3, 1];
-  const a = play(L.LOCK_START, good5);
-  const b = play(L.LOCK_START, bad5);
-  ok(a.evs.join() === b.evs.join() && a.evs[5] === 'wrong', '对五错一和错五错一：每一声的回话一样，第六声都是「错」');
-  ok(JSON.stringify(a.lock) === JSON.stringify(b.lock), '判完以后状态完全一样');
-  // 判之前：除了槽里的律，状态里没有别的东西
-  let x = L.LOCK_START, y = L.LOCK_START;
-  let same = true;
-  for (let i = 0; i < 5; i++) {
-    x = L.hear(x, good5[i]).lock;
-    y = L.hear(y, bad5[i]).lock;
-    const strip = (l) => JSON.stringify({ ...l, slots: l.slots.length });
-    if (strip(x) !== strip(y) || Object.keys(x).join() !== 'phase,slots') same = false;
+  // 别的步幅画不出「每根碰一次」又接得上前半颗的星：乱想的规则骗不过去
+  const alt = [];
+  for (let k = 1; k < 12; k++) {
+    const s = Array.from({ length: 6 }, (_, i) => (L.PU[5] + (i + 1) * k) % 12);
+    if (k !== 7 && new Set([...L.PU, ...s]).size === 12) alt.push(k);
   }
-  ok(same, '判之前：两边只差槽里显示的律名，没有「对了几声」之类的状态');
-  // 对五声里任何一声错，结果都一样
-  const evs = new Set();
-  for (let i = 0; i < 6; i++) {
-    const s = [...L.SHU_TARGET];
-    s[i] = (s[i] + 1) % 12;
-    const r = play(L.LOCK_START, s);
-    evs.add(r.evs.join() + JSON.stringify(r.lock));
-  }
-  ok(evs.size === 1, '错在第几声，回话都一样（不说错在哪一声）');
-}
-{
-  // 整句唯一：随机一千句，只有目标那一句开
-  let opened = 0;
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-  for (let n = 0; n < 1000; n++) {
-    const s = Array.from({ length: 6 }, () => Math.floor(rnd() * 12));
-    if (play(L.LOCK_START, s).lock.phase !== 'shu') opened++;
-  }
-  ok(opened === 0, '乱敲一千句不开');
-  ok(play(L.LOCK_START, [...L.SHU_TARGET].reverse()).lock.phase === 'shu', '倒着奏不开');
-}
-{
-  // 吹散：清槽，不判，不换句
-  const half = play(L.LOCK_START, [4, 7, 9]).lock;
-  const b = L.blow(half);
-  ok(b.phase === 'shu' && b.slots.length === 0, '点铜盖吹散：槽空、不判');
-  ok(play(b, L.SHU_TARGET).lock.phase === 'sheng', '吹散以后从头奏，照样开');
-  // 先乱敲三声再奏整句：满六先判一次（错），再奏一句开——不用复位
-  const r = play(L.LOCK_START, [1, 1, 1, 1, 1, 1, ...L.SHU_TARGET]);
-  ok(r.lock.phase === 'sheng', '错一句以后接着奏对，照样开');
-}
-{
-  // 五声句：林钟敲在钟侧和磬上都算（金声玉振不进判定）
-  const s0 = { phase: 'sheng', slots: [] };
-  const variants = [
-    L.SHENG_SOLUTION,
-    ['qing', 'z1', 'z2', 'c4', 'c3', 'qing'],
-    ['c2', 'z1', 'z2', 'c4', 'c3', 'c2'],
-    ['qing', 'z1', 'z2', 'c4', 'c3', 'c2'],
-  ];
-  ok(variants.every((v) => play(s0, v.map(L.toneOf)).lock.phase === 'done'), '五声句：首尾两个林，钟侧、磬上任意搭配都算');
-  ok(play(s0, L.SHENG_SOLUTION.map(L.toneOf)).evs[5] === 'right', '提示第三档的五声句真能解');
-  ok(play(s0, L.SHU_TARGET).lock.phase === 'sheng', '第二句的时候再奏律数句不算');
-  ok(play(L.LOCK_START, L.SHENG_TARGET).lock.phase === 'shu', '第一句的时候奏五声句不算');
-  const done = play(s0, L.SHENG_TARGET).lock;
-  ok(play(done, [0, 0, 0, 0, 0, 0]).lock.phase === 'done', '结局以后不再判');
+  ok(alt.length === 0, '接下来六笔若换一种固定步幅，一定会撞上碰过的管：答案唯一');
 }
 
-// ---- 读档、提示
+// ---- 第一句：照槽找管
+{
+  const r = play(START, L.PU);
+  ok(r.evs.every((e) => e.kind === 'fit') && r.evs[5].full && r.t.phase === 'star', '六声依次对上，进第二句');
+  const w = L.hear(START, 5);
+  ok(w.ev.kind === 'short' && w.tune === START, '矮了：说矮，进度不动');
+  const m = play(START, [0, 7]).t;
+  ok(L.hear(m, 1).ev.kind === 'long' && L.hear(m, 1).tune === m, '高了：说高，进度不动');
+  ok(play(START, [10, 10, 10, 0, 3, 3, 7, 2, 9, 4, 0, 11]).t.phase === 'star', '中间敲错多少次都不罚');
+}
+
+// ---- 第二句：接星
+const S0 = { phase: 'star', got: 6, laid: [] };
+{
+  const r = play(S0, L.REST);
+  ok(r.t.phase === 'done' && r.evs[5].judge === 6, '六笔接对：星成');
+  ok(L.tailOf(S0) === 11, '第一笔从第一句最后那根管出发');
+  ok(L.hear(S0, 11).ev.kind === 'same', '原地再敲一下：没有笔，不算');
+  const bad = play(S0, [6, 1, 8, 5, 10, 3]);
+  ok(bad.evs.slice(0, 5).every((e) => e.judge === undefined) && bad.evs[5].judge === 3 && bad.t.laid.join() === '6,1,8', '六笔落完才看；错的那笔起散掉，前面对的留下');
+  ok(L.sweep(play(S0, [6, 4]).t).laid.join() === '6', '点铜盖：扫掉最后一笔');
+  ok(L.sweep(S0) === S0 && L.sweep(START) === START, '没有笔时扫不掉别的（第一句的灰线不动）');
+}
+{
+  // 乱试的上限：每次把「还没碰过的管」挨个放在下一笔上，看留下几笔
+  const rest = [...L.REST].sort((a, b) => a - b);
+  let t = S0;
+  let tries = 0;
+  while (t.phase !== 'done' && tries < 99) {
+    const k = t.laid.length;
+    const free = rest.filter((x) => !t.laid.includes(x));
+    let moved = false;
+    for (const x of free) {
+      if (t.phase === 'done' || t.laid.length > k) break;
+      const others = free.filter((y) => y !== x);
+      // 后面故意倒着填，免得碰巧
+      t = play(t, [x, ...others.reverse()].slice(0, 6 - k)).t;
+      tries++;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  ok(t.phase === 'done' && tries <= 21, `挨个乱试也走得完，最多 21 句（这样试用了 ${tries} 句），没有死局`);
+}
+
+// ---- 案面上的灰线
+ok(L.strokesOf(START).length === 0 && L.strokesOf(play(START, L.PU.slice(0, 3)).t).length === 2, '填对两道槽起，案面上有第一笔');
+ok(L.strokesOf(S0).length === 5 && L.strokesOf(play(S0, [6, 1]).t).length === 7, '第一句五笔，第二句接着画');
+ok(JSON.stringify(L.strokesOf(play(S0, L.REST).t)) === JSON.stringify(L.STROKES), '画完就是磬上刻的那颗');
+
+// ---- 读档
 const F = new Set();
 const has = (f) => F.has(f);
 const sc = () => L.sceneFromFlags(has);
-const steps = [
-  [L.L6_FLAG.start, (s) => s.slipOnTable && !s.lidOpen && !s.qingInWell && !s.qingHung && !s.qingInHand && !s.huangzhongUp && s.phase === 'shu' && s.listening, '开局：谱牍在几上、盖合着、看不见磬和黄钟管，锁在听律数句'],
-  [L.L6_FLAG.slip, (s) => !s.slipOnTable && !s.qingInWell, '拿了谱牍：几上空了，磬还看不见'],
-  [L.L6_FLAG.side, (s) => !s.qingInWell && s.phase === 'shu', '敲过侧鼓：不改场景'],
-  [L.L6_FLAG.shu, (s) => s.lidOpen && s.qingInWell && !s.listening && s.phase === 'sheng', '律数句对了：盖开、磬卧在案心，锁不听'],
-  [L.L6_FLAG.qingGot, (s) => !s.lidOpen && !s.qingInWell && s.qingInHand && !s.listening, '拿了磬：未挂好前试钟不占槽'],
-  [L.L6_FLAG.qing, (s) => s.qingHung && !s.qingInHand && s.listening, '挂好磬才开始记五声句'],
-  [L.L6_FLAG.back, (s) => s.qingHung && !s.huangzhongUp, '翻过谱牍：不改场景'],
-  [L.L6_FLAG.sheng, (s) => s.huangzhongUp && !s.listening && s.phase === 'done' && s.qingHung, '五声句对了：黄钟管立起，锁不听，磬还挂着'],
-  [L.L6_FLAG.finale, (s) => s.slipOnTable && s.huangzhongUp && !s.qingInHand, '结局后：谱牍放回几上，物品栏里没有磬'],
-];
-let last = '';
-for (const [f, test, msg] of steps) {
+for (const [f, test, msg] of [
+  [L.L6_FLAG.start, (s) => !s.drawer && !s.qingHung && !s.huangzhongUp && s.phase === 'pu' && s.listening, '开局：抽屉关着，听第一句'],
+  [L.L6_FLAG.shu, (s) => s.drawer && !s.listening && s.phase === 'star', '槽满：抽屉开着，敲钟先不记'],
+  [L.L6_FLAG.qingGot, (s) => !s.drawer && s.qingInHand && !s.listening, '拿了磬：还不记，随便试'],
+  [L.L6_FLAG.qing, (s) => s.qingHung && !s.qingInHand && s.listening, '挂上磬：开始接星'],
+  [L.L6_FLAG.sheng, (s) => s.huangzhongUp && s.qingHung && !s.listening && s.phase === 'done', '星成'],
+]) {
   F.add(f);
   ok(test(sc()), '读档 · ' + msg);
   const h = L.hintsL6(has);
-  if (f !== L.L6_FLAG.sheng && f !== L.L6_FLAG.finale && f !== L.L6_FLAG.side) {
-    ok(h.length > 0 && h.join() !== last, '提示随进度换：' + (h[0] ?? '').slice(0, 16));
-    last = h.join();
-  }
+  ok(f === L.L6_FLAG.sheng ? h.length === 0 : h.length > 1, '提示 · ' + (h[0] ?? '没有'));
 }
-ok(L.hintsL6(has).length === 0, '结局无提示');
 {
-  // 提示第三档就是那一套奏法（字面对得上）
+  const at = (...f) => L.sceneFromFlags((k) => f.includes(k));
+  const pu = at('l6_start');
+  const st = at('l6_start', 'l6_shu', 'l6_qing_got', 'l6_qing');
+  ok(L.resumeTune(pu, { phase: 'pu', got: 3, laid: [] }).got === 3, '填到一半接着填');
+  ok([null, {}, [], { phase: 'pu', got: 9 }, { phase: 'shu', slots: [4, 7] }, { phase: 'star', laid: [6] }].every((v) => L.resumeTune(pu, v).got === 0), '坏档、旧档：从第一道槽来');
+  ok(L.resumeTune(st, { phase: 'star', got: 6, laid: [6, 1, 9] }).laid.join() === '6,1,9', '星画到一半接着画');
+  ok([null, { phase: 'sheng', slots: [7] }, { phase: 'star', laid: [12] }, { phase: 'star', laid: [11] }, { phase: 'star', laid: [6, 1, 8, 3, 10, 5] }].every((v) => L.resumeTune(st, v).laid.length === 0), '坏档、旧档、满六笔的档：从第二句开头来');
+  // 旧版的档：拿过谱牍、翻过背面的标记还在，不影响
+  ok(at('l6_start', 'l6_slip', 'l6_back').phase === 'pu', '旧版的标记不碍事');
+  ok(at('l6_start', 'l6_shu', 'l6_qing_got', 'l6_sheng').qingHung, '旧档没挂磬就通关：磬算挂着');
+}
+
+// ---- 提示和白话
+{
   F.clear();
-  F.add(L.L6_FLAG.start).add(L.L6_FLAG.slip);
-  const h = L.hintsL6(has);
-  ok(h[2] === L.SHU_HINT3 && h[2].startsWith('姑 林 南 林 太 黄') && h[2].includes('刻「蕤」的钟侧面'), '律数句提示第三档：' + h[2]);
-  // 诚实条件 7：提示前两档只报律名，不报律数（八十一是案沿原文，可以）
-  const nums = ['七十二', '六十四', '五十四', '四十八', '72', '64', '54', '48'];
-  ok(h.slice(0, 2).every((t) => nums.every((n) => !t.includes(n))), '律数句提示前两档不报律数');
-  ok(!h[1].includes('小鸟') || !F.has(L.L6_FLAG.side), '没敲过侧鼓才提小鸟');
-  for (const f of [L.L6_FLAG.shu, L.L6_FLAG.qingGot, L.L6_FLAG.qing, L.L6_FLAG.back]) F.add(f);
-  const g = L.hintsL6(has);
-  ok(g[2] === L.SHENG_HINT3 && g[2].startsWith('林 太 姑 应 南 林') && g[2].endsWith('磬。'), '五声句提示第三档：' + g[2]);
-  ok(g.slice(0, 2).every((t) => !/林钟|太簇|姑洗|应钟|南吕/.test(t)), '五声句提示前两档不报各声是哪一律');
+  F.add(L.L6_FLAG.start);
+  const a = L.hintsL6(has);
+  for (const f of [L.L6_FLAG.shu, L.L6_FLAG.qingGot, L.L6_FLAG.qing]) F.add(f);
+  const b = L.hintsL6(has);
+  const all = [...a, ...b].join('');
+  ok(L.LU.every((n) => !all.includes(n)) && !/[宫商徵羽]|三分|隔八|相生/.test(all), '提示里没有律名、五声、口诀');
+  ok(a[2] === L.PU_HINT3 && a[2].includes('第一口正面、第三口小鸟、第二口正面、第四口小鸟、第三口正面、第五口小鸟'), a[2]);
+  ok(b[2] === L.STAR_HINT3 && b[2].includes('第四口正面、第六口小鸟、第五口正面、第一口小鸟、第六口正面、第二口小鸟'), b[2]);
 }

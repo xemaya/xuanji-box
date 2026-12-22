@@ -2,7 +2,7 @@
 
 在工程根目录运行 npm run test:play。需要 Python 3.10+、Playwright 和 Chrome。
 脚本用投影找屏幕坐标，发指针和键盘事件。时钟加速，不改存档、不调用解题函数或跳转机位。
-默认一镜到底，--reload 会在第四关入台中途和第八关辨星时刷新。每次运行的截图和存档都写到独立临时目录。
+默认一镜到底，--reload 会在第四关挂上鼓车以后和第八关辨星时刷新。每次运行的截图和存档都写到独立临时目录。
 """
 
 from pathlib import Path
@@ -345,58 +345,32 @@ def second(g):
     checkpoint(g, "tube")
 
 
-def stars(g):
-    if g.js("C.rig.current.id") == "armil":
-        g.click(572, 286, 2)
-        if g.js("C.rig.current.id") == "sight":
-            g.back()
-    view(g, "armilCore")
-    g.button('.scope-entry button:has-text("看刻字环")', 1.3)
-    view(g, "armilTime")
-    for i, r in enumerate([1.89, 1.62]):
-        g.click(*g.js("([i,r])=>project(apps()[i].localToWorld(new T.Vector3(0,.056,r)))", [i, r]), 1.5)
-    g.hit(2, 3)
-    g.flag("l2_time")
-    g.keys("Space", 1)
-    g.look("seam")
-    if g.js("C.rig.current.id") == "armilSeam":
-        g.back()
-    g.back()
-    g.keys("Space", 0.8)
-    g.look("return2")
-    view(g, "armilCore")
-    g.button('.scope-entry button:has-text("望入玉衡")', 2)
-
-    def sky(name):
-        g.button('.l2-bar button:has-text("星盘")', 0.3)
-        g.pg.wait_for_timeout(500)
-        x, y = g.js(
-            """name=>{
-           const b=document.querySelector('.finder').getBoundingClientRect(),d=Math.PI/180;
-           const P=new T.Vector3(23.7,22.42,-26.64).normalize(),N=P.clone().setY(0).normalize();
-           const axis=P.clone().cross(new T.Vector3(0,1,0)).normalize(),pole=P.clone().applyAxisAngle(axis,2.5*d)
-           const J=new T.Vector3(-Math.sin(66*d)*Math.cos(9*d),Math.sin(9*d),-Math.cos(66*d)*Math.cos(9*d))
-           const V=name=='pole'?P:J.applyAxisAngle(pole.clone().cross(J).normalize(),91*Math.PI/182.625-J.angleTo(pole))
-           const R=(Math.PI/2-Math.asin(V.y))/(Math.PI*2/3)*168/Math.hypot(V.x,V.z);
-           return [b.x+b.width*(.5+R*(-V.x*N.z+V.z*N.x)/400),b.y+b.height*(.5-R*(V.x*N.x+V.z*N.z)/400)]
-        }""",
-            name,
-        )
-        g.click(x, y, 2)
-
-    sky("pole")
-    g.button('.l2-bar button:has-text("定极")', 6)
-    g.flag("l2_pole")
-    sky("jiao")
-    g.button('.l2-bar button:has-text("定始")', 1)
-    g.look("measureStart")
-    for i, n in enumerate([3, 10]):
-        for j in range(n):
-            g.pg.locator(".l2-dial").nth(i).locator("button").nth(1).click()
-            g.tick(0.18)
-    g.keys("Space", 2)
-    g.look("guest")
-    g.button('.l2-bar button:has-text("记")', 40)
+def moon(g):
+    """月光穿环：按住外环绕着圈拖。先顺 14 格把内环送到，逆 13 格送中环，顺 3 格送外环"""
+    zone(g, "armilRings")
+    g.look("rings2")
+    cx, cy, r = g.js("""()=>{
+      const cam=C.stage.camera,c=C.rig.current.target,up=new T.Vector3(0,1.94,0).applyQuaternion(cam.quaternion).add(c);
+      const [x,y]=project(c.clone()),[,t]=project(up);return [x,y,y-t]
+    }""")
+    m = g.pg.mouse
+    a = -60
+    for n, cells in enumerate([-14, 13, -3]):
+        at = lambda d: (cx + r * math.cos(math.radians(d)), cy - r * math.sin(math.radians(d)))
+        m.move(*at(a))
+        m.down()
+        steps = abs(cells) * 3
+        for i in range(1, steps + 1):
+            m.move(*at(a + cells * 15 * i / steps))
+            g.tick(0.04)
+        m.up()
+        a += cells * 15
+        g.tick(1)
+        g.look("rings2-" + str(n + 1))
+        if n == 1:
+            checkpoint(g, "rings")
+    g.flag("l2_rings")
+    g.tick(40)
     g.flag("l2_finale")
     checkpoint(g, "02")
     leave(g, 3)
@@ -429,79 +403,64 @@ def zone(g, id):
 
 
 def third(g):
-    g.hit(0)
-    g.slot("chaoben")
-    g.button('.note-tab[data-i="1"]')
-    g.button('.note-tab[data-i="2"]')
-    g.keys("Space", 0.85)
-    g.flag("l3_diary")
+    def grip(name):
+        # 闸杆露在框外的那一头
+        return g.js("n=>project(apps().find(o=>o.userData.ia.name===n).children.at(-1).getWorldPosition(new T.Vector3()))", name)
+
+    def slide(name, dx, dy):
+        # 顺着杆拖过两档，多拖一点：到头自己停
+        x, y = grip(name)
+        g.drag(x, y, x + dx, y + dy, 0.8, steps=12)
+
+    def hold(name, done, most=30):
+        # 按住，看见到位了松手
+        x, y = g.js("n=>project(new T.Box3().setFromObject(apps().find(o=>o.userData.ia.name===n)).getCenter(new T.Vector3()))", name)
+        g.pg.mouse.move(x, y)
+        g.pg.mouse.down()
+        for _ in range(int(most / 0.1)):
+            g.tick(0.1)
+            if g.js(done):
+                break
+        g.pg.mouse.up()
+        g.tick(1.2)
+        assert g.js(done), g.js("C.state.get('l3_wheels')")
+
+    named(g, "短笺", 0.6)
+    g.look("note3")
     g.keys("Escape")
-    g.keys("Space", 0.8)
     zone(g, "xy")
-    zone(g, "water")
     zone(g, "gate")
     g.look("gate")
-    for i, n in enumerate([3, 2]):
-        for _ in range(n):
-            x, y = grab(g, i)
-            g.click(x, y - 14, 0.4)
-    g.hit(2, 8)
-    g.flag("l3_gua")
-    g.look("tank")
-    g.hit(0)
-    g.flag("got_guapai")
-    g.back()
-    view(g, "water")
-    g.hit(0, 1.8)
-    g.look("pots3")
-    for a, b in [(3, None), (0, 2), (0, 1), (3, None), (1, 2), (0, 1), (3, None), (1, 2)]:
-        g.hit(a, 3 if b is None else 0.25)
-        if b is not None:
-            g.hit(b, 4)
-    g.flag("l3_pots")
-    checkpoint(g, "pots")
-    g.back()
-    g.back()
-    zone(g, "esc")
-    g.hit(2)
-    g.hit(3)
-    for _ in range(3):
-        g.hit(0, 1.3)
-    g.look("esc3")
-    g.hit(3)
-    for _ in range(4):
-        g.hit(0, 1.3)
-    g.hit(3, 2)
-    g.flag("l3_sync")
-    g.back()
-    zone(g, "ge")
-    zone(g, "shipai")
+    d = g.js("innerHeight*0.24")
+    slide("下面那根横杆", d, 0)
+    slide("左边那根竖杆", 0, -d)
     for _ in range(2):
-        g.button('.date-adjust button:has-text("进十日")')
-    for i, n in enumerate([3, 4]):
-        for _ in range(n):
-            x, y = grab(g, i)
-            g.click(x, y + (-22 if i == 0 else 22), 0.45)
-    g.hit(2, 2)
-    g.look("date")
-    g.flag("l3_date")
-    checkpoint(g, "date")
-    g.back()
-    zone(g, "men")
-    g.slot("guapai")
-    g.hit(0, 3)
-    g.look("tiles")
-    for i in range(12):
-        g.hit(i + 1, 0.4)
-        g.hit(i + 13, 0.95)
-    checkpoint(g, "tiles")
-    g.look("alltiles")
-    g.hit(28, 8)
-    g.flag("l3_xiaoxi")
-    g.back()
-    g.back()
-    zone(g, "esc")
-    g.hit(4, 55)
+        g.click(*grip("上面那根横杆"))
+    g.click(*grip("下面那根横杆"))
+    g.look("gate-clear")
+    slide("金头的竖杆", 0, -d)
+    g.flag("l3_gate")
+    g.tick(8)
+    view(g, "pots")
+    g.look("pots3")
+    for pair in ["日月", "月星", "", "日月", "月星"]:
+        if not pair:
+            named(g, "星壶的龙头", 3)
+        for pot in pair:
+            named(g, pot + "壶", 3.2 if pot == pair[1] else 0.3)
+    g.flag("l3_water")
+    checkpoint(g, "pots")
+    g.tick(5)
+    view(g, "esc")
+    named(g, "管链子的斜杆", 1)
+    hold("金头扳手", "C.state.get('l3_wheels')[1]===0")
+    named(g, "管链子的斜杆", 1)
+    hold("金头扳手", "C.state.get('l3_wheels')[0]===0")
+    g.look("esc3")
+    named(g, "管链子的斜杆", 2)
+    g.flag("l3_match")
+    checkpoint(g, "match")
+    named(g, "系红穗的竹签", 40)
     g.flag("l3_finale")
     checkpoint(g, "03")
     leave(g, 4)
@@ -515,90 +474,57 @@ def named(g, name, t=1):
 
 
 def fourth(g):
-    named(g, "工具架")
-    g.flag("l4_took10")
-    named(g, "试车记")
-    g.keys("Escape", 1)
-    g.flag("l4_scroll")
-    named(g, "车厢后门", 2)
+    def at(name, k=0):
+        # 车会动，每次现找这个名字的第 k 个点区
+        ix = g.js("([n,k])=>apps().map((o,i)=>[o.userData.ia.name,i]).filter(a=>a[0]===n)[k]?.[1]??-1", [name, k])
+        assert ix >= 0, name
+        return g.js("i=>pts()[i]", ix)
+
+    def hold(name, sec):
+        x, y = at(name)
+        g.pg.mouse.move(x, y)
+        g.pg.mouse.down()
+        g.tick(sec)
+        g.pg.mouse.up()
+        g.tick(0.6)
+
+    named(g, "木楔", 1)
+    g.look("free4")
+    named(g, "车厢后门", 2.2)
     view(g, "cabin4")
-    g.look("cabin")
-    named(g, "备件槽")
-    g.flag("l4_took3")
-    g.hit(0, 2)
-    g.hit(3, 7)
-    g.flag("l4_hang")
-    g.back()
-    g.tick(1.4)
-    g.look("outside")
-    named(g, "鼓车", 1.8)
-    view(g, "gu4")
-    g.look("drum4")
-    g.slot("xuanfeng")
-    g.hit(0)
-    g.slot("shichi")
-    g.hit(1)
-    g.hit(2, 2)
-    g.flag("l4_gu")
-    g.back()
-    g.tick(1.2)
-    checkpoint(g, "repaired")
-    g.hit(11, 5)
-    g.flag("l4_chu")
-    g.keys("Space", 2)
-    g.look("rose")
-    for _ in range(6):
-        named(g, "木仙人", 0.28)
-    g.flag("l4_jiao")
-    g.slot("xia")
-    named(g, "木仙人", 4)
-    g.flag("l4_pin")
-    g.keys("Space", 2)
-    named(g, "鼓车", 4)
-    g.flag("l4_gua")
-    checkpoint(g, "hitched")
-    route(g)
-
-
-def route(g):
-    def pad():
-        if not g.pg.locator(".drive-pad").is_visible():
-            g.button('.drive-bar button:has-text("试走")')
-
-    def step(m, t=0.9):
-        pad()
-        if "折" in m:
-            g.button('.drive-pad button:has-text("垫' + m[0] + '轮")')
-        sel = '.drive-pad [data-move="' + m + '"]'
-        g.button(sel, 0.12)
-        g.button(sel, t if m in ["进", "退"] else max(4.3, t))
-
-    pad()
-    g.look("planning")
-    for m in ["进"] * 4 + ["左折"] + ["进"] * 4:
-        step(m, 1.6)
-    g.button('.drive-bar button:has-text("收起")')
-    g.look("gate4")
-    named(g, "车撑", 17)
-    g.flag("l4_lu")
-    view(g, "dock4")
-    checkpoint(g, "gate4")
-    pad()
-    step("进")
-    step("进")
-    checkpoint(g, "dockmid")
-    g.look("court")
+    g.look("cabin4")
+    # 中号轮从中间换到木人的轴上，换下来的小轮装回中间
+    named(g, "中间的轴", 1)
+    named(g, "木人的轴", 1)
+    named(g, "中间的轴", 1)
+    for dx in (170, -170):
+        x, y = at("车辕", 2)
+        g.drag(x, y, x + dx, y, 2.4, steps=16)
+    g.tick(4)
+    g.flag("l4_ren")
+    g.back(1.4)
+    checkpoint(g, "ren4")
+    named(g, "鼓车", 3.2)
+    g.flag("l4_tow")
     if "--reload" in sys.argv:
         g.pg.reload()
         g.pg.wait_for_function("window.__xj && !__xj.ctx.input.locked", timeout=90000)
         g.ready()
-    assert g.js("C.state.flags.l4_dock_at[1]") == 3
-    pad()
-    g.button('.drive-bar button:has-text("悔一步")')
-    assert g.js("C.state.flags.l4_dock_at[1]") == 2
-    for m in ["进"] * 3 + ["右折退", "左折", "退", "右弧退", "退", "退", "右弧"] + ["退"] * 5:
-        step(m, 1.65)
-    g.tick(55)
+        assert g.js("C.state.flags.l4_state.hitched")
+    # 没塞木楔先摇：锤落回去，不算
+    hold("摇柄", 1.2)
+    g.look("slip4")
+    assert not g.js("C.state.has('l4_top')")
+    g.slot("muxie")
+    x, y = at("鼓车的轮子", 1)
+    g.click(x, y, 1.2)
+    hold("摇柄", 4)
+    g.flag("l4_top")
+    checkpoint(g, "wound4")
+    named(g, "木楔", 1)
+    g.tick(8)
+    g.look("road4")
+    g.tick(45)
     g.flag("l4_finale")
     checkpoint(g, "04")
     leave(g, 5)
@@ -670,39 +596,43 @@ def fifth(g):
 
 
 def sixth(g):
-    g.hit(0)
-    g.slot("pudu", 0.4)
-    g.button('.note-tab[data-i="1"]')
-    g.keys("Escape")
-    top(g)
-    g.click(216, 351, 1.4)
-    view(g, "play6")
-    g.hit(5)
-    g.hit(10)
-    g.button('.tune button:has-text("撤一音")')
-    g.button('.tune button:has-text("吹灰")')
-    for index in [10, 11, 16]:
-        g.hit(index)
+    front = lambda i: "第%s口正面" % "一二三四五六"[i]
+    bird = lambda i: "第%s口小鸟" % "一二三四五六"[i]
+    zone(g, "play6")
+    # 先敲错两声：矮了、高了都不罚
+    named(g, front(3), 2.4)
+    named(g, front(0), 1.4)
+    named(g, front(0), 2.4)
+    for name in [bird(2), front(1), bird(3)]:
+        named(g, name, 1.6)
     g.look("six-half")
-    checkpoint(g, "phrase")
-    for index in [11, 5, 0]:
-        g.hit(index)
-    g.tick(9)
+    checkpoint(g, "tune")
+    assert g.js("C.state.get('l6_tune').got") == 4
+    named(g, front(2), 1.6)
+    named(g, bird(4), 6)
     g.flag("l6_shu")
-    g.look("qing6")
-    g.click(550, 345, 1.7)
+    g.look("drawer6")
+    named(g, "抽屉", 1.6)
     g.flag("l6_qing_got")
-    g.back()
-    view(g, "play6")
-    g.slot("qing")
-    g.hit(30, 1.3)
+    g.look("qing6")
+    g.keys("Escape", 0.6)
+    named(g, "空钩", 2)
     g.flag("l6_qing")
-    g.look("sheng6")
-    for i in [11, 5, 10, 21, 16, 30]:
-        g.hit(i, 0.9)
-    g.tick(75)
+    # 画错一笔，点铜盖扫掉；六笔里错在第三笔，前两笔留下
+    named(g, front(1), 1.2)
+    named(g, "铜盖", 1)
+    assert g.js("C.state.get('l6_tune').laid.length") == 0
+    for name in [front(3), bird(5), front(5), bird(0), front(4)]:
+        named(g, name, 1.2)
+    named(g, bird(1), 3.5)
+    assert g.js("C.state.get('l6_tune').laid.join()") == "6,1"
+    g.look("star6")
+    for name in [front(4), bird(0), front(5)]:
+        named(g, name, 1.2)
+    named(g, bird(1), 2)
     g.flag("l6_sheng")
-    g.look("bell-note")
+    g.tick(34)
+    g.look("tube-note")
     g.keys("Escape", 8)
     g.flag("l6_finale")
     checkpoint(g, "06")
@@ -753,25 +683,37 @@ def seventh(g):
 
 
 def eighth(g):
+    def at(name):
+        return g.js("n=>project(new T.Box3().setFromObject(apps().find(o=>o.userData.ia.name===n)).getCenter(new T.Vector3()))", name)
+
     g.look("twilight")
-    g.hit(0)
+    named(g, "师父的信")
     g.keys("Escape")
-    g.button('.watch8 button:has-text("放水观月")', 22)
-    view(g, "an8")
-    g.click(820, 338, 1.7)
-    view(g, "ren8")
+    g.tick(1)
+    g.look("goal8")
+    # 走一夜：水钟在书案那头，点它就放水
+    zone(g, "xy8")
+    named(g, "水钟", 16)
+    view(g, "xy8")
+    g.look("night8")
+    g.back()
+    zone(g, "ren8")
     g.slot("muxin")
-    g.hit(2, 2.6)
+    named(g, "胸口", 2.6)
     g.flag("l8_xin")
     g.slot("lens")
-    g.hit(0, 2)
+    named(g, "左手", 2)
+    assert g.js("__xj.ctx.state.get('l8_pose').join()") == "6,6,1"
     g.look("mirror8")
-    g.button('.watch8 button:has-text("再放水")', 10)
+    # 走到夜半它停住，当场转铜人：一手拖过两格，先拖反了再拖回来
+    named(g, "水钟", 9)
     g.look("noon8")
-    for n in range(2):
-        x, y = grab(g, 3)
-        g.drag(x, y, x - 90, y, 1.65)
-    g.tick(8)
+    x, y = at("转座")
+    g.drag(x, y, x + 100, y, 0.6)
+    assert g.js("__xj.ctx.state.get('l8_pose')[1]") == 7
+    g.look("wrong8")
+    g.drag(x, y, x - 290, y, 0.6)
+    g.tick(10)
     g.flag("l8_plate")
     g.look("chart-start")
     checkpoint(g, "stars")
@@ -782,53 +724,51 @@ def eighth(g):
             timeout=90000,
         )
         g.ready()
-        g.pg.locator('.comparison button:has-text("右转")').wait_for(state="visible")
         g.look("chart-reloaded")
     chart(g)
 
 
 def chart(g):
     view(g, "compare8")
-    g.button('.comparison button:has-text("留印")')
-    g.look("bad8")
-    assert not g.js('C.state.has("l8_zhao")')
-    for _ in range(4):
-        g.button('.comparison button:has-text("右转")', 0.45)
-    g.look("chart-match")
+    W, H = g.js("[innerWidth, innerHeight]")
+    turn = "()=>C.stage.scene.getObjectByName('辨星').children[0].rotation.z"
 
-    # 入角三度，去极百一度。先选一颗旧星作反例。
-    def star(num):
-        x, y = g.js(
-            """n=>{
-          const o=C.stage.scene.getObjectByName("辨星").children.find(m=>m.isInstancedMesh)
-          const m=new T.Matrix4()
-          const pts=Array.from({length:o.count},(_,i)=>{o.getMatrixAt(i,m);return new T.Vector3().setFromMatrixPosition(m)})
-          const list=pts.filter(v=>v.x<-1 && Math.abs(v.y)<.2).sort((a,b)=>a.x-b.x)
-          return project(o.localToWorld(list[n].clone()))
-        }""",
-            num,
-        )
-        g.click(x, y, 0.35)
+    def spin(deg):
+        # 按着铜盘绕盘心走一段弧
+        m, r = g.pg.mouse, min(W, H) * 0.3
+        n = max(2, round(abs(deg) / 6))
+        pt = lambda i: (W / 2 + r * math.cos(math.radians(20 + deg * i / n)), H / 2 - r * math.sin(math.radians(20 + deg * i / n)))
+        m.move(*pt(0))
+        m.down()
+        for i in range(1, n + 1):
+            m.move(*pt(i))
+        m.up()
+        g.tick(0.4)
 
-    star(1)
-    g.button('.comparison button:has-text("留印")')
-    g.look("old8")
-    star(0)
+    # 拖反了，图跟着手走，不算错
+    was = g.js(turn)
+    spin(30)
+    assert abs(g.js(turn) - was) > 0.4 and not g.js('C.state.has("l8_zhao")')
+    spin(-90)
+    g.look("chart-near")
+    spin(-80)
+    g.tick(5)
+    assert abs(g.js(turn)) < 1e-6
     g.look("chart-guest")
-    g.button('.comparison button:has-text("留印")', 48)
+    named(g, "多出来的星", 48)
     g.flag("l8_zhao")
     g.look("return8")
-    g.hit(0, 3)
+    named(g, "左手", 3)
     g.flag("l8_di")
     checkpoint(g, "returned")
     g.back()
     zone(g, "xia8")
     g.look("desk8")
     g.slot("lens")
-    g.hit(1, 11)
+    named(g, "暗屉", 11)
     g.flag("l8_feng")
     g.look("candle8")
-    g.hit(1, 15)
+    named(g, "案头的烛", 15)
     g.flag("l8_finale")
     checkpoint(g, "08")
     if g.pg.locator(".read-all").count():
@@ -847,7 +787,7 @@ def walk():
             first(g)
             leave(g, 2)
             second(g)
-            stars(g)
+            moon(g)
             third(g)
             fourth(g)
             fifth(g)

@@ -19,12 +19,15 @@ import {
 } from './logic';
 import { starmapCanvas } from './starmap';
 import { L5_DESK } from '../level5/logic';
+import { windowMoon } from '../study';
 import { latticeCookie, loadL8, useL8Tex, zaojingCanvas } from './tex8';
 
 /**
  * 第八关的光（DESIGN「月路」「结局」）：
  * - 月光：一盏带窗棂的冷聚光灯，一个时辰照一处（浑仪、书案、指南车、镜案、条案、西窗下的地），时辰交接时暗一下再挪；
  * - 月柱：子正从南面高处直落的一束，经过「面南、左臂平」那只左手，落在高座的空处，一圈窗棂花；
+ * - 落点的印子（2026-12-22）：一夜里月光要落的六处，开局就淡淡印着窗影；子正那一道是一根淡银的柱，最清楚。走到哪一处，那处亮一下；
+ * - 歇着的月光（2026-12-22）：不走夜的时候，同一盏月光停在眼前这件器物上，把它从暗里带出来（不加灯）；
  * - 假落点：镜子放在亮着的托上，那个时辰映出一片糊的星纹（大而淡，或太小）；
  * - 天盘：照对时星图铺在匣顶天盘上（翻过手性，见 logic.ts 的 onPlate），客星带一圈晕；
  * - 藻顶：本关自己加的一片顶；结局星点从匣上爬上藻顶、四壁（不翻手性：从下往上看）；
@@ -36,6 +39,10 @@ export interface Moon8 {
   setMoon(H: number, k: number): void;
   /** 月柱 0..1 */
   setColumn(k: number): void;
+  /** 落点的印子 0..1：ready 是「托镜的手伸进柱里了」，那根淡柱跟着亮一档 */
+  setMarks(k: number, ready: number): void;
+  /** 歇着的月光照哪个机位的东西（null = 收掉）；dim 压暗几成 */
+  rest(view: string | null, dim?: number): void;
   /** 假落点：映在哪、多亮（null = 不映） */
   setFake(l: Landing | null, k: number): void;
   /** 天盘上的星图 0..1；beam 从手里斜下来的那束光 0..1 */
@@ -215,6 +222,38 @@ const SPOT_AT: { at: V3; r: number }[] = [
   { at: L3_TABLE, r: 3.8 },
   { at: [32, -9, 3], r: 3.2 },
 ];
+/** 落点的印子：贴在哪个面上（世界高度）、画多大。比真的光斑小一圈，不伸出案沿、车台 */
+export const MARK_AT: readonly { at: V3; r: number }[] = [
+  { at: [ARMILLARY[0], 0.02, ARMILLARY[2]], r: 3.0 },
+  { at: [0, 0.02, 0.4], r: 4.2 },
+  { at: [-18.4, -1.58, 13.4], r: 2.1 },
+  { at: [0, 0.02, 23.3], r: 4.6 },
+  { at: [L3_TABLE[0], 0.02, L3_TABLE[2]], r: 3.2 },
+  { at: [32, -8.94, 3], r: 3.2 },
+];
+/** 印子平时多亮；走到那一处时再加多少 */
+const MARK_K = 0.11;
+const MARK_FLASH = 0.3;
+/** 那根淡柱平时是真月柱的几成；手伸进去以后几成 */
+const GHOST = 0.42;
+const GHOST_READY = 0.8;
+/**
+ * 歇着的月光：每个机位照哪儿、照多大、从哪边来（照第几个时辰的月）、几成亮。
+ * 铜人那一处从西南高处斜照：脸、胸口、托镜的手亮着，影子落在身后的漆屏上（和第七关斜阳的摆法一样）
+ */
+const DESK = { at: [0, 0, 0.4] as V3, r: 4.8, H: -60, k: 0.62 };
+const REST: Readonly<Record<string, { at: V3; r: number; H: number; k: number }>> = {
+  // 书斋机位朝西看，月从正东来就是顺光、匣子发平：往南偏一点、高一点
+  an8: { at: [0, 0, 0.4], r: 5.2, H: -26, k: 0.6 },
+  xia8: DESK,
+  fin8: DESK,
+  fin8k: DESK,
+  yi8: { at: [ARMILLARY[0], 0.4, ARMILLARY[2]], r: 3.4, H: -90, k: 0.8 },
+  // 照着水钟，让开案上那张短笺（白纸在月光里会爆成一块白）
+  xy8: { at: [22.8, 1.2, -2.6], r: 3.5, H: 30, k: 0.6 },
+  jing8: { at: [0, 0, 23.3], r: 6.5, H: 0, k: 0.62 },
+  ren8: { at: [24, 2.6, 18], r: 5.2, H: 38, k: 0.6 },
+};
 /** 月光聚光灯离落点多远（窗看不见，光照落点摆，方向照真天象） */
 const MOON_D = 60;
 
@@ -234,13 +273,33 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   moon.shadow.camera.near = 20;
   moon.shadow.camera.far = 120;
   root.add(moon, moon.target);
+  // ---------------------------------------------------------------- 落点的印子
+  // 平贴在案面、车台、地上的窗影，加色、不受光、不投影、不挡点击
+  const marks = MARK_AT.map(({ at, r }) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(r * 2, r * 2),
+      new THREE.MeshBasicMaterial({ map: cookie, color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, fog: false }),
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(at[0], at[1], at[2]);
+    m.renderOrder = 3;
+    m.visible = false;
+    m.raycast = () => {};
+    m.userData.fx = true;
+    root.add(m);
+    return m;
+  });
+  const flash = marks.map(() => 0);
+  let marksK = 0;
+  let ready = 0;
   void loadL8('l8_yuechuang').then((t) => {
     if (!t) return;
     moon.map = t;
+    for (const m of marks) m.material.map = t;
   });
 
   // 月光的光路：从窗那边斜进来的一道淡光（看得出光从哪来、落到哪）
-  const pathMat = new THREE.MeshBasicMaterial({ color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const pathMat = new THREE.MeshBasicMaterial({ color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
   const PATH_LEN = 26;
   const path = new THREE.Mesh(beamGeo(1, 1, PATH_LEN), pathMat);
   path.visible = false;
@@ -265,7 +324,8 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   const shaftTex = shaftTexture();
   pathMat.map = shaftTex;
   const colLen = colTop.distanceTo(colLand);
-  const colMat = new THREE.MeshBasicMaterial({ map: shaftTex, color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  // 淡柱开局就在：透明的双面材质要一遍画完，否则 three 每帧改它的版本号，阴影缓存就每帧重画（docs/levels/L3/LOG.md）
+  const colMat = new THREE.MeshBasicMaterial({ map: shaftTex, color: MOON_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
   // G4（美术评审 r1 不挡第 7 条：太细、边太硬，像一根灯管）：芯放粗、四片交叉（从哪个方向看都是一团，不是一张板），
   // 外面再套一圈更宽更淡的晕，看得出是一柱有体积的光
   const colMesh = new THREE.Mesh(beamGeo(COLUMN.r * 1.6, COLUMN.r * 1.75, colLen, 4), colMat);
@@ -365,6 +425,7 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   const plateC = v3(BOX_TOP);
 
   // ---------------------------------------------------------------- 藻顶
+  const CEIL_DIM = 0.2;
   const ceilMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.55, 0.5, 0.46), roughness: 0.92, metalness: 0 });
   {
     const t = new THREE.CanvasTexture(zaojingCanvas());
@@ -374,7 +435,8 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
     ceilMat.map = t;
   }
   useL8Tex(ceilMat, 'l8_zaojing', { repeat: [4, 4], bump: 0.6 });
-  const ceiling = new THREE.Mesh(new THREE.CircleGeometry(ROOM.wallR + 0.5, 72), ceilMat);
+  // 屋子是方的（study.ts），藻顶也铺成方的，四角不漏
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(93, 93), ceilMat);
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.y = ROOM.ceil;
   ceiling.receiveShadow = true;
@@ -384,7 +446,7 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   root.add(room8);
   // 藻顶平时也要隐约看得见（屋子一直在）：一层很弱的暖色自发光，用同一张贴图，彩画的格子和团花在暗里留个影
   ceilMat.emissive.setRGB(0.32, 0.24, 0.17);
-  ceilMat.emissiveIntensity = 0.08;
+  ceilMat.emissiveIntensity = CEIL_DIM;
   void loadL8('l8_zaojing').then((t0) => {
     if (!t0) return;
     const t = t0.clone();
@@ -480,9 +542,12 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
         q.copy(down);
       } else {
         const a = Math.atan2(z, x);
-        const R = ROOM.wallR - 0.3;
-        p.set(Math.cos(a) * R, ROOM.ceil - (r - CEIL_R) * 1.15, Math.sin(a) * R);
-        q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a)));
+        const c = Math.cos(a), n = Math.sin(a);
+        const flat = Math.max(Math.abs(c), Math.abs(n));
+        // 方屋子的墙面，书架往里凸 4.9：贴着架子前沿
+        const R = 39.9 / flat;
+        p.set(c * R, ROOM.ceil - (r - CEIL_R) * 1.15, n * R);
+        q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), Math.abs(c) === flat ? new THREE.Vector3(-Math.sign(c), 0, 0) : new THREE.Vector3(0, 0, -Math.sign(n)));
       }
       // 亮暗不一：按下标散一点（不是真星等，免得一片一样大的珠子）
       const mag = 0.75 + 0.5 * ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1;
@@ -569,70 +634,53 @@ export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart,
   // ---------------------------------------------------------------- 接口
   const tmp = new THREE.Vector3();
   // ---------------------------------------------------------------- 窗里的月
-  // 四壁全景（room.ts 的 walls：半径 46、高 36、中心 y 2、转 2.2、贴图横向四幅镜像）里每幅窗都画着同一轮月，高低一样，
-  // 和「月一个时辰挪一处」打架（主 session G4 条件 1）。本关把画上的月压掉（level8 的 begin 调 room.moonDisc(false)），
-  // 另叠一层：从同一张全景图取窗棂（亮的窗格受光、暗的窗棂不动），在该看得见的窗里画一轮月。
-  // 四幅窗正对北、东、南、西（东窗 φ ≈ −92°，西窗 ≈ 88°；φ 照 x = sin φ、z = cos φ 量）；窗口高约 y 1.3–15.5，宽约 ±9.5°。
-  // 真天象里月高过十五度就出了窗口：酉时在东窗里从窗台升起来，戌时升过窗顶看不见，子、丑都在头顶，寅时从西窗顶上落回来
-  const WIN = { east: -1.609, west: 1.532, half: 0.165, y0: 1.3, y1: 15.5 };
-  const winMoon = {
-    phi: { value: WIN.east },
-    y: { value: 3 },
-    k: { value: 0 },
-  };
-  const winTex = ctx.mats.tex.room;
-  const winMat = new THREE.ShaderMaterial({
-    uniforms: { map: { value: winTex }, uPhi: winMoon.phi, uY: winMoon.y, uK: winMoon.k },
-    vertexShader: `varying vec3 vW;
-void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: `uniform sampler2D map; uniform float uPhi; uniform float uY; uniform float uK; varying vec3 vW;
-const float PI2 = 6.28318530718;
-void main() {
-  float phi = atan(vW.x, vW.z);
-  // 全景的 uv（和 room.ts 的 walls 一样：转 2.2、横向四幅镜像、竖向 repeat 0.94 + offset 0.06）
-  float u = mod((phi - 2.2) / PI2, 1.0) * 4.0;
-  float uf = mod(u, 2.0); uf = uf > 1.0 ? 2.0 - uf : uf;
-  float v = (vW.y + 16.0) / 36.0 * 0.94 + 0.06;
-  vec3 t = texture2D(map, vec2(uf, v)).rgb;
-  float l = dot(t, vec3(0.2126, 0.7152, 0.0722));
-  float pane = smoothstep(0.035, 0.11, l);
-  float dphi = phi - uPhi; dphi = mod(dphi + 3.14159265, PI2) - 3.14159265;
-  vec2 d = vec2(dphi * 46.0, vW.y - uY);
-  float r = length(d);
-  float disc = 1.0 - smoothstep(2.6, 3.0, r);
-  float limb = 1.0 - 0.18 * (r / 3.0) * (r / 3.0);
-  float glow = exp(-max(0.0, r - 2.6) * 0.55) * 0.35;
-  vec3 c = vec3(0.78, 0.84, 0.95) * (disc * limb * 1.15 + glow) * pane * uK;
-  gl_FragColor = vec4(c, 1.0);
-}`,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.BackSide,
-    fog: false,
-  });
-  const winMesh = new THREE.Mesh(new THREE.CylinderGeometry(45.9, 45.9, 36, 64, 1, true), winMat);
-  winMesh.position.y = 2;
-  winMesh.visible = false;
-  // 挂在 room8 下：只在第八关显示（别关的书斋窗里照旧是画上的月）
-  room8.add(winMesh);
+  // 书斋窗纸后面只有一轮月（study.ts 的 windowMoon），本关每个时辰挪它：
+  // 酉时在东墙北边那扇窗里从窗台升起来，戌时升过窗顶看不见，子、丑都在头顶，寅时从西窗顶上落回来。
+  // 窗口高 y −2.5…15，宽约 11.5；东窗心在 z = −14，西窗心在 z = 0。
+  // 宁可让它在窗里多走一点，不照真视角；高处按月高淡出
+  const WIN = { top: 15.5 };
   const setWindowMoon = (H: number) => {
     const m = moonAltAz(H);
     const d = moonDir(H);
-    const phiM = Math.atan2(d[0], d[2]);
-    const w = phiM < 0 ? WIN.east : WIN.west;
-    let dp = phiM - w;
-    dp = ((dp + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
-    winMoon.phi.value = w + THREE.MathUtils.clamp(dp * 0.5, -WIN.half * 0.55, WIN.half * 0.55);
-    // 高度：月高 0° 在窗台上沿、30° 到窗顶（窗口照全景画的，不照真视角，宁可让它在窗里多走一点）
+    const east = d[0] < 0;
     const y = 3 + m.alt * (12.5 / 30);
-    winMoon.y.value = y;
-    const k = THREE.MathUtils.smoothstep(m.alt, -3, 1) * (1 - THREE.MathUtils.smoothstep(y, WIN.y1 - 3.2, WIN.y1 + 1.5));
-    winMoon.k.value = k;
-    winMesh.visible = k > 0.002;
+    // 方位每偏一度，窗里挪一点，出不了窗框
+    const drift = THREE.MathUtils.clamp((east ? -1 : 1) * Math.atan2(d[2], Math.abs(d[0])) * 6, -3, 3);
+    // 本关没开始时月归前三关管
+    if (!room8.visible) return;
+    windowMoon.at.value.set(east ? -45 : 45, y, east ? -14 + drift : drift);
+    windowMoon.k.value = THREE.MathUtils.smoothstep(m.alt, -3, 1) * (1 - THREE.MathUtils.smoothstep(y, WIN.top - 3.2, WIN.top + 1.5));
   };
-  setWindowMoon(NIGHT.from);
-
+  /** 走夜的月光眼下多亮（0 = 没在走，灯归「歇着的月光」管） */
+  let live = 0;
+  let column = 0;
+  let want: string | null = null;
+  let resting: string | null = null;
+  let restK = 0;
+  let restDim = 1;
+  let lastI = -1;
+  /** 月光聚光灯摆到落点 at、半径 r、从 d 那边来，亮度 k；光路粗细和光斑一样 */
+  const aim = (at: V3, r: number, d: V3, k: number, trace: number) => {
+    moon.intensity = k > 0.01 ? k : 0;
+    // 歇着的那盏不画光路：淡到看不出，却盖满一屏
+    path.visible = moon.intensity > 0 && trace > 0;
+    if (!moon.intensity) return;
+    moon.target.position.set(at[0], at[1], at[2]);
+    moon.position.copy(moon.target.position).add(tmp.set(d[0], d[1], d[2]).multiplyScalar(MOON_D));
+    moon.angle = Math.atan((r * 1.1) / MOON_D);
+    const dir = tmp.set(d[0], d[1], d[2]).normalize();
+    path.position.copy(moon.target.position).addScaledVector(dir, PATH_LEN / 2);
+    path.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.clone().negate());
+    path.scale.set(r * 1.1, 1, r * 1.1);
+    pathMat.opacity = trace;
+  };
+  const drawColumn = () => {
+    const g = marksK * (GHOST + (GHOST_READY - GHOST) * ready);
+    const k = Math.max(column, g);
+    colMat.opacity = 0.1 * k * (0.6 + 0.4 * ashK);
+    haloMat.opacity = 0.035 * k * (0.6 + 0.4 * ashK);
+    colMesh.visible = k > 0.001;
+  };
   const api: Moon8 = {
     ceiling,
     plate,
@@ -646,29 +694,34 @@ void main() {
       const env = k <= 0 ? 0 : Math.min(1, Math.min(f / 0.12, (1 - f) / 0.12, 1)) * k;
       const s = SPOT_AT[i];
       const d = moonDir(H);
-      moon.target.position.set(s.at[0], s.at[1], s.at[2]);
-      moon.position.copy(moon.target.position).add(tmp.set(d[0], d[1], d[2]).multiplyScalar(MOON_D));
-      moon.angle = Math.atan((s.r * 1.1) / MOON_D);
+      live = k;
+      if (k <= 0) {
+        lastI = -1;
+        if (resting === null) aim(s.at, s.r, d, 0, 0);
+        return;
+      }
+      resting = null;
+      restK = 0;
+      if (i !== lastI) flash[(lastI = i)] = 1;
       // 月低的时候光斜着铺开、看着淡：低处加一点
       // 亥时落在第四关浅色的石台上，同样的光亮一倍多：压一点（G3 截图 p95 0.82）
-      moon.intensity = 26 * Math.max(0, env) * (i === ZI ? 0.8 : i === 2 ? 0.42 : 1) * (1 + 0.9 * (1 - d[1]));
       // 走夜全程保留月光、月柱的灯位。改变灯的数量会让全屋材质在换时辰时重新编译。
-      if (moon.intensity <= 0.01) moon.intensity = 0;
-      // 光路：从落点往月那边退 PATH_LEN，粗细和光斑一样
-      path.visible = moon.intensity > 0;
-      if (path.visible) {
-        const dir = tmp.set(d[0], d[1], d[2]).normalize();
-        path.position.copy(moon.target.position).addScaledVector(dir, PATH_LEN / 2);
-        path.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.clone().negate());
-        path.scale.set(s.r * 1.1, 1, s.r * 1.1);
-        pathMat.opacity = 0.06 * Math.max(0, env);
-      }
+      aim(s.at, s.r, d, 26 * Math.max(0, env) * (i === ZI ? 0.8 : i === 2 ? 0.42 : 1) * (1 + 0.9 * (1 - d[1])), 0.06 * Math.max(0, env));
     },
     setColumn(k) {
       col.intensity = k > 0.001 ? 140 * k : 0;
-      colMat.opacity = 0.1 * k * (0.6 + 0.4 * ashK);
-      haloMat.opacity = 0.035 * k * (0.6 + 0.4 * ashK);
-      colMesh.visible = k > 0.001;
+      column = k;
+      drawColumn();
+    },
+    setMarks(k, on) {
+      if (k === marksK && on === ready) return;
+      marksK = k;
+      ready = on;
+      drawColumn();
+    },
+    rest(view, dim = 1) {
+      want = view && REST[view] ? view : null;
+      restDim = dim;
     },
     setFake(l, k) {
       if (!l || k <= 0.001) {
@@ -716,7 +769,7 @@ void main() {
       upBeam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tmp.copy(upAim).sub(upLight.position).normalize());
       upBeam.scale.set(spread * 0.16, L, spread * 0.16);
       upMat.opacity = 0.05 * k * (0.5 + 0.5 * ashK);
-      ceilMat.emissiveIntensity = 0.08 + 0.22 * k;
+      ceilMat.emissiveIntensity = CEIL_DIM + 0.22 * k;
       if (!on) return;
       const c = new THREE.Color();
       for (let i = 0; i < stars.length; i++) {
@@ -744,6 +797,28 @@ void main() {
       dustMat.opacity = 0.5 * d;
     },
     update(dt, t) {
+      if (live <= 0) {
+        // 换一处：先收掉，再在新的地方亮起来
+        if (want !== resting) {
+          restK = Math.max(0, restK - dt / 0.3);
+          if (restK === 0) resting = want;
+        } else if (want) restK = Math.min(1, restK + dt / 0.7);
+        const o = resting && REST[resting];
+        if (o) {
+          const d = moonDir(o.H);
+          const k = restK * restK * (3 - 2 * restK) * o.k * restDim;
+          aim(o.at, o.r, d, 26 * k * (1 + 0.9 * (1 - d[1])), 0);
+        } else if (moon.intensity) moon.intensity = 0;
+        if (!o) path.visible = false;
+      }
+      marks.forEach((m, i) => {
+        flash[i] = Math.max(0, flash[i] - dt / 2.2);
+        // 真的光落在上面时，印子让开
+        const here = moon.intensity > 0 && Math.hypot(moon.target.position.x - m.position.x, moon.target.position.z - m.position.z) < 1.5;
+        const o = marksK * (here ? 0 : MARK_K + MARK_FLASH * flash[i]);
+        m.material.opacity += (o - m.material.opacity) * Math.min(1, dt * 5);
+        m.visible = m.material.opacity > 0.004;
+      });
       if (!ash.visible) return;
       for (let i = 0; i < AN; i++) {
         const sd = ashSeed[i];
@@ -766,7 +841,6 @@ void main() {
         ashPos[i * 3 + 2] = z;
       }
       ashGeo.attributes.position.needsUpdate = true;
-      void dt;
     },
   };
   void room;

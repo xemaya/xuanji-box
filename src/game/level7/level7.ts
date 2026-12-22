@@ -57,16 +57,15 @@ const START_FACE = STAND_YAW;
 const HZ_WEAK = 0.12;
 
 const freqOf = (lu: number) => 523.25 * (81 / LUSHU[lu]);
-/** 那句歌：林 太 姑 应 南 林（律序号、侧鼓） */
+/** 那句歌：第六关照着谱架敲出来的头一句（第几根管、是不是敲在小鸟上） */
 const SONG: [number, boolean][] = [
-  [7, false],
+  [0, false],
+  [7, true],
   [2, false],
+  [9, true],
   [4, false],
   [11, true],
-  [9, true],
-  [7, false],
 ];
-const SONG_CH = ['林', '太', '姑', '应', '南', '林'];
 
 export function hints7(ctx: Ctx): string[] {
   return hintsL7(
@@ -948,8 +947,8 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     if (lu === 7) ctx.l6?.qing(i === SONG.length - 1);
     else ctx.l6?.strike(lu, side);
     sfx.bell(freqOf(lu) / 2, 0.05, 0.05, 1.2);
-    // 唱完的那一整句多留一会儿（冷玩 2026-12-12 Q2：整句只留 2.4 秒就没了）：留到镜头回到铜人身上
-    hud.say(SONG_CH.slice(0, i + 1).join(' '), i === SONG.length - 1 ? 3.4 : 2.4);
+    if (i === 0) hud.say('它开口唱了。', 2);
+    else if (i === 2) hud.say('是钟架上照着六道槽敲过的那一句。钟和磬，一声一声地应。', 4.5);
   };
   const song = async () => {
     busy = true;
@@ -1115,7 +1114,10 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     // 窗外日落；镜头绕到它侧面，看它伸着手
     void rig.go('mo7', 4);
     const sun = ctx.l6?.sun();
-    if (sun) await tween(5, (k) => applySun(sun, k), ease.inOutSine);
+    if (sun) await tween(5, (k) => {
+      applySun(sun, k);
+      room.hour('日落', k);
+    }, ease.inOutSine);
     await settle();
     state.set(L7_FLAG.finale);
     sfx.finale();
@@ -1159,6 +1161,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     // 斜阳只有一盏：接过第六关那盏，调到申时（结局以后是日落）
     const sun = ctx.l6?.sun();
     if (sun) applySun(sun, has(L7_FLAG.finale) ? 1 : 0);
+    room.hour('日落', has(L7_FLAG.finale) ? 1 : 0);
     ctx.l6?.hz(HZ_WEAK);
     st.fill.intensity = 40;
     st.rim.intensity = 1.1;

@@ -4,7 +4,7 @@ import { canvasTex } from '../mats';
 
 /**
  * 第六关自己的一处位置：书斋北侧（-Z），书案后方靠北墙（WORLD「书斋里有什么」）。
- * 钟磬架立在地上，候气案摆在架前，小几在架脚右前方。架后不补墙：书斋四壁那一圈失焦的书房画（room.ts）
+ * 钟磬架立在地上，候气案摆在架前，谱架在架脚右前方。架后不补墙：书斋四壁那一圈失焦的书房画（room.ts）
  * 就是背景，和第一关同一个房间、同一种纵深（G3 美术评审：补的平墙像空舞台）。脚下补一片暗的方砖地，
  * 斜阳的光斑、钟架的影子落在上面，边上渐隐进房间本来的黑地。
  *
@@ -16,8 +16,10 @@ export const FLOOR = -9;
 export const RACK = new THREE.Vector3(0, FLOOR, -34);
 /** 候气案（地面中心） */
 export const QI = new THREE.Vector3(0.4, FLOOR, -27.4);
-/** 小几（地面中心），在架脚右边 */
-export const JI = new THREE.Vector3(8.4, FLOOR, -30.6);
+/** 谱架（地面中心），在架脚右边 */
+export const PU_AT = new THREE.Vector3(9.0, FLOOR, -30.2);
+/** 竖屏手机上装不下这么宽：谱架挪到圆案前面 */
+export const PU_TALL = new THREE.Vector3(0.4, FLOOR, -21.8);
 /** 北边（原来补墙的地方；现在只用来摆地面） */
 const WALL_Z = -38;
 
@@ -102,6 +104,8 @@ export interface Station6 {
    * 斜阳 sun 和光柱 shaft 不碰（第七关以后归后面的关管）；钟架、候气案的模型照样露着
    */
   night8(): void;
+  /** 谱架挪了地方（竖屏）：它那盏灯跟着走 */
+  lampAt(p: THREE.Vector3): void;
 }
 
 export function buildStation6(ctx: Ctx): Station6 {
@@ -136,35 +140,6 @@ export function buildStation6(ctx: Ctx): Station6 {
   floor.receiveShadow = true;
   root.add(floor);
 
-  // ---- 东北那一角压暗：书斋四壁那圈画里，入关机位的右上方正好是一架亮着的浑仪（读起来就是第二关的大浑仪），
-  // 抢画面（WORLD：入关、结局的机位里不该看到别关的主器物抢画面）。午后西窗的光照不到东北角，
-  // 在画前面罩一层边缘很软的暗影，像屋角背光。只在第六关开始以后显示（跟着 root），前面几关的画面不受影响。
-  {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const g = c.getContext('2d')!;
-    const img = g.createImageData(256, 256);
-    for (let y = 0; y < 256; y++)
-      for (let x = 0; x < 256; x++) {
-        const u = Math.abs(x / 255 - 0.5) * 2;
-        const v = Math.abs(y / 255 - 0.5) * 2;
-        const k = (1 - Math.min(1, u) ** 2.2) * (1 - Math.min(1, v) ** 3);
-        const i = (y * 256 + x) * 4;
-        img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.round(255 * Math.max(0, k));
-        img.data[i + 3] = 255;
-      }
-    g.putImageData(img, 0, 0);
-    const shade = new THREE.Mesh(
-      // 画是 room.ts 那圈半径 46 的圆筒；θ 2.45 … 3.05 罩住浑仪和它下面那张案
-      new THREE.CylinderGeometry(45.6, 45.6, 34, 24, 1, true, 2.45, 0.6),
-      new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: new THREE.CanvasTexture(c), transparent: true, opacity: 0.86, depthWrite: false, fog: false, side: THREE.BackSide }),
-    );
-    shade.position.y = 0;
-    shade.renderOrder = -1;
-    root.add(shade);
-  }
-
   // ---- 斜阳：西窗进来的一束，窗棂的影子落在北墙和钟架上
   const sun = new THREE.SpotLight(0xffc27a, 0, 0, 0.26, 0.6, 0);
   sun.map = latticeCookie();
@@ -195,9 +170,10 @@ export function buildStation6(ctx: Ctx): Station6 {
   bellKey.position.set(RACK.x - 2.3, FLOOR + 2.6, RACK.z + 1.9);
   bellKey.target.position.set(RACK.x - 2.3, FLOOR + 5.8, RACK.z);
   root.add(bellKey, bellKey.target);
-  // 小几上方一盏很弱的暖光：几在斜阳外，木牍要读得清，漆面要有一点光泽（ART 三·4：给器物加局部补光，不压全场）
-  const jiLamp = new THREE.PointLight(0xffa860, 0, 7, 2);
-  jiLamp.position.set(JI.x - 1.2, FLOOR + 6.5, JI.z + 1.6);
+  // 谱架前上方一盏暖光：架子在斜阳外，槽里的灰要读得清（ART 三·4：给器物加局部补光，不压全场）
+  const jiLamp = new THREE.PointLight(0xffb070, 0, 8, 2);
+  const lampAt = (p: THREE.Vector3) => jiLamp.position.set(p.x - 1.1, FLOOR + 5.4, p.z + 3.0);
+  lampAt(PU_AT);
   root.add(jiLamp);
 
   // 光柱：几层套着的加色锥，中间亮、边上虚（照第四关结局的做法）
@@ -256,7 +232,7 @@ export function buildStation6(ctx: Ctx): Station6 {
     // 曝光提到 1.5 以后（G5 关口）再降一档：近看候气案时，转开的铜盖亮部出了第一关的范围
     kick.intensity = on * 200;
     cool.intensity = on * 1.3;
-    jiLamp.intensity = on * 30;
+    jiLamp.intensity = on * 46;
     // 它是斜阳从地上反上来的光：斜阳移开、变暗，它跟着暗（结局时钟回到暗里）
     bellKey.intensity = on * 520 * (1 - 0.375 * hour);
     // 光柱从窗那头（粗、淡）落到墙上（细、亮）
@@ -278,6 +254,7 @@ export function buildStation6(ctx: Ctx): Station6 {
     shaft,
     sunFrom,
     sunAt,
+    lampAt,
     setOn(k: number) {
       on = k;
       apply();

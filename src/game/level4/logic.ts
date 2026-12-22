@@ -1,567 +1,473 @@
 /**
- * 第四关《指南》各机关的纯逻辑：不碰 three、不碰 DOM（照 src/game/puzzles/logic.ts）。
- * tools/solver/mechs.mjs 从这里 import——求解器算的就是玩家玩的那一份。
- * 设计、诚实条件见 docs/levels/L4/DESIGN.md。
+ * 第四关《司南》的纯逻辑（2026-12-21 重做）。不碰 three.js，docs/levels/L4/logic.check.mjs 和求解器直接 import。
  *
- * 坐标：车的比例，一格 = 半个车宽。x 向东、y 向北（世界里 -X 是东、+Z 是南，level4.ts 负责换算）。
- * 车的中心（两轮轴中点）落在整数格点上；轮距 2（两轮在中心左右各 1）。
+ * 一句话：一辆不听话的指南车，把它修到会自己走。
+ *
+ * 坐标：一格 = station4.ts 的 CELL。x 向东、y 向北；角度从正北起顺时针（弧度）。车的中心是两轮轴的中点，轮距 2、轮半径 1。
  */
 
 // =====================================================================
-//  车身与走法
+//  存档
 // =====================================================================
 
-/** 车身：车厢（横向半宽、轴后、轴前）+ 辕（从车厢前沿往前、半宽）。碰撞框再外扩 PAD */
-export const CAR = { halfW: 1.2, back: 1.2, front: 1.2, shaftLen: 1.8, shaftHalfW: 0.25 } as const;
-/** 碰撞外扩。画面上的车身照含 PAD 的框画（诚实条件 1） */
-export const PAD = 0.09;
-/** 弧的半径：内轮半径 = 轮距（2），转心离车中心 3 */
-export const ARC_R = 3;
-/** 原地折：绕内轮（离中心 1） */
-export const PIVOT_R = 1;
+export const L4_FLAG = {
+  start: 'l4_start',
+  /** 木人修好了：左右都转过，手一直指着窗 */
+  ren: 'l4_ren',
+  /** 鼓车挂上过 */
+  gua: 'l4_tow',
+  /** 重锤摇到过顶 */
+  shang: 'l4_top',
+  finale: 'l4_finale',
+} as const;
 
-/** 车头方向：0 北、1 东、2 南、3 西 */
-export type Heading = 0 | 1 | 2 | 3;
-/** [x, y, 车头, 木人偏差 e（四分之一圈，0 = 正；弧一次按车转方向 ±1）] */
-export type Pose = readonly [number, number, number, number];
+/** 这一关的全部进度都在这一条里（齿轮、木楔、挂没挂车、上没上劲、左右转过没有） */
+export const L4_SAVE = { state: 'l4_state' } as const;
 
-export const DIR: readonly (readonly [number, number])[] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+/** 齿轮的物品名就是它在 S4 里的名字；木楔也是物品 */
+export const L4_ITEM = { g12: 'chi12', g24: 'chi24', g36a: 'chi36a', g36b: 'chi36b', xie: 'muxie' } as const;
 
-/** 走法。名字只在求解器、提示第三档以外的地方用（UI 不出现账面名字，诚实条件 6） */
-export const MOVES = ['进', '退', '右折', '左折', '右折退', '左折退', '右弧', '左弧', '右弧退', '左弧退'] as const;
-export type Move = (typeof MOVES)[number];
+// =====================================================================
+//  齿轮：随车轮转的主轮 → 中间两根轴 → 木人的轴
+// =====================================================================
 
-interface MoveSpec {
-  /** 直走：+1 进、-1 退；转：null */
-  step: number | null;
-  /** 转心在车身右侧多远（负数在左侧） */
-  dist: number;
-  /** 车头顺时针转 */
-  cw: boolean;
-  arc: boolean;
+export type Gear = 'chi12' | 'chi24' | 'chi36a' | 'chi36b';
+export const GEARS: readonly Gear[] = ['chi12', 'chi24', 'chi36a', 'chi36b'];
+export const TEETH: Record<Gear, number> = { chi12: 12, chi24: 24, chi36a: 36, chi36b: 36 };
+/** 主轮的齿数：固定在车里，车转多少它就转多少（两轮反着滚，轮距 2、轮半径 1，正好一比一） */
+export const DRIVE = 24;
+/** 三根能装齿轮的轴：中间两根、木人的 */
+export type Slot = 0 | 1 | 2;
+export const MAN: Slot = 2;
+export type Slots = [Gear | null, Gear | null, Gear | null];
+
+/**
+ * 车转 1 度，木人在屋子里偏几度（0 = 手不动，1 = 跟着车转）。
+ * 齿轮一只咬一只，每多一只就反一次；快慢只看两头的齿数，中间的不影响。
+ * 中间一只都没有，主轮够不着木人的齿轮；木人轴上没有齿轮，也传不过去：木人跟着车转。
+ */
+export function drift(s: Slots): number {
+  const f = s[MAN];
+  const mids = (s[0] ? 1 : 0) + (s[1] ? 1 : 0);
+  if (!f || !mids) return 1;
+  return 1 + (mids % 2 ? -1 : 1) * (DRIVE / TEETH[f]);
 }
-const SPEC: Record<Move, MoveSpec> = {
-  进: { step: 1, dist: 0, cw: true, arc: false },
-  退: { step: -1, dist: 0, cw: true, arc: false },
-  // 前进右折：绕右轮顺时针；前进左折：绕左轮逆时针；倒车右打：绕右轮逆时针；倒车左打：绕左轮顺时针
-  右折: { step: null, dist: PIVOT_R, cw: true, arc: false },
-  左折: { step: null, dist: -PIVOT_R, cw: false, arc: false },
-  右折退: { step: null, dist: PIVOT_R, cw: false, arc: false },
-  左折退: { step: null, dist: -PIVOT_R, cw: true, arc: false },
-  右弧: { step: null, dist: ARC_R, cw: true, arc: true },
-  左弧: { step: null, dist: -ARC_R, cw: false, arc: true },
-  右弧退: { step: null, dist: ARC_R, cw: false, arc: true },
-  左弧退: { step: null, dist: -ARC_R, cw: true, arc: true },
+/** 主轮能带动木人 */
+export const linked = (s: Slots) => !!s[MAN] && !!(s[0] || s[1]);
+export const steady = (s: Slots) => Math.abs(drift(s)) < 1e-9;
+
+/** 哪里不对，一句白话（试转、试车以后都用它）；对了返回空串 */
+export function fault(s: Slots): string {
+  if (steady(s)) return '';
+  if (!s[MAN]) return '木人的轴上没有齿轮，只能跟着车转。';
+  if (!s[0] && !s[1]) return '木人的齿轮没咬上东西，只能跟着车转。';
+  if (drift(s) > 1) return '车往哪边转，木人也往哪边转，越偏越远。';
+  if (drift(s) > 0) return '木人往回转得太慢，没跟上车。';
+  return '木人往回转得太快，转过了头。';
+}
+
+// =====================================================================
+//  一局的状态
+// =====================================================================
+
+export type Where = Slot | 'hand' | 'door' | 'rack';
+export type Wedge = 'car' | 'drum' | 'hand';
+export interface S4 {
+  /** 四只齿轮各在哪里 */
+  gear: Record<Gear, Where>;
+  /** 唯一一块木楔：指南车轮下、鼓车轮下、手里 */
+  wedge: Wedge;
+  /** 鼓车挂在指南车后面 */
+  hitched: boolean;
+  /** 重锤在顶上 */
+  wound: boolean;
+  /** 照现在这副齿轮，左、右各转过了没有 */
+  left: boolean;
+  right: boolean;
+}
+
+export const START: S4 = {
+  gear: { chi24: 0, chi12: 2, chi36a: 'door', chi36b: 'rack' },
+  wedge: 'car',
+  hitched: false,
+  wound: false,
+  left: false,
+  right: false,
 };
-export const isArc = (m: Move) => SPEC[m].arc;
-export const isPivot = (m: Move) => SPEC[m].step === null && !SPEC[m].arc;
-/** 原地折垫轫的那只轮：'R' 右、'L' 左；不是折就 null */
-export const chockSide = (m: Move): 'L' | 'R' | null => (isPivot(m) ? (SPEC[m].dist > 0 ? 'R' : 'L') : null);
-/** 往前走（进、前进的折和弧）还是往后 */
-export const forward = (m: Move) => (SPEC[m].step ?? (SPEC[m].cw === SPEC[m].dist > 0 ? 1 : -1)) > 0;
 
-const A = (h: number) => (h * Math.PI) / 2;
+/** 通关时的样子（读通关档用） */
+export const SOLVED: S4 = {
+  gear: { chi24: 2, chi12: 0, chi36a: 'door', chi36b: 'rack' },
+  wedge: 'hand',
+  hitched: true,
+  wound: false,
+  left: true,
+  right: true,
+};
 
-/** 走到一半的车：中心 (x, y)、车头角 ang（弧度，0 = 北，顺时针为正） */
+export const slotsOf = (s: S4): Slots => {
+  const out: Slots = [null, null, null];
+  for (const g of GEARS) if (typeof s.gear[g] === 'number') out[s.gear[g] as Slot] = g;
+  return out;
+};
+const clone = (s: S4): S4 => ({ ...s, gear: { ...s.gear } });
+/** 轮子顶住了：楔塞在鼓车轮下；或者两辆车连着，塞在指南车轮下也一样 */
+export const braced = (s: S4) => s.wedge === 'drum' || (s.wedge === 'car' && s.hitched);
+/** 左右都转过、手没动过 */
+export const repaired = (s: S4) => steady(slotsOf(s)) && s.left && s.right;
+/** 车能在石盘上转 */
+export const canTurn = (s: S4) => s.wedge !== 'car' && !s.hitched;
+
+export type Act =
+  | { do: 'take'; gear: Gear }
+  | { do: 'put'; gear: Gear; slot: Slot }
+  | { do: 'pull' }
+  | { do: 'wedge'; at: 'car' | 'drum' }
+  | { do: 'turn'; side: 'L' | 'R' }
+  | { do: 'hitch' }
+  | { do: 'unhitch' }
+  | { do: 'wind' };
+
+/** 做不了的原因 */
+export type Why = 'blocked' | 'wedged' | 'hitched' | 'drumWedged' | 'loose' | 'wound' | 'noop';
+export interface Result {
+  s: S4;
+  why?: Why;
+  /** 抽掉木楔的后果：go 车自己走了；fall 锤落下来（没挂车） */
+  then?: 'go' | 'fall';
+}
+
+export function act(s0: S4, a: Act): Result {
+  const s = clone(s0);
+  const no = (why: Why): Result => ({ s: s0, why });
+  switch (a.do) {
+    case 'take': {
+      const at = s.gear[a.gear];
+      if (at === 'hand') return no('noop');
+      if (s.hitched && at !== 'rack') return no('blocked');
+      s.gear[a.gear] = 'hand';
+      if (typeof at === 'number') s.left = s.right = false;
+      return { s };
+    }
+    case 'put': {
+      if (s.hitched) return no('blocked');
+      if (s.gear[a.gear] === a.slot) return no('noop');
+      // 轴上原来那只换到手里
+      const old = slotsOf(s)[a.slot];
+      if (old) s.gear[old] = 'hand';
+      s.gear[a.gear] = a.slot;
+      s.left = s.right = false;
+      return { s };
+    }
+    case 'pull':
+      if (s.wedge === 'hand') return no('noop');
+      {
+        const held = braced(s);
+        s.wedge = 'hand';
+        if (s.wound && held) {
+          s.wound = false;
+          return { s, then: s.hitched ? 'go' : 'fall' };
+        }
+        return { s };
+      }
+    case 'wedge':
+      if (s.wedge !== 'hand') return no('noop');
+      s.wedge = a.at;
+      return { s };
+    case 'turn':
+      if (s.hitched) return no('hitched');
+      if (s.wedge === 'car') return no('wedged');
+      if (a.side === 'L') s.left = true;
+      else s.right = true;
+      return { s };
+    case 'hitch':
+      if (s.hitched) return no('noop');
+      if (s.wedge === 'drum') return no('drumWedged');
+      s.hitched = true;
+      return { s };
+    case 'unhitch':
+      if (!s.hitched) return no('noop');
+      if (s.wound) return no('wound');
+      if (s.wedge === 'drum') return no('drumWedged');
+      s.hitched = false;
+      return { s };
+    case 'wind':
+      if (s.wound) return no('noop');
+      if (!braced(s)) return no('loose');
+      s.wound = true;
+      return { s };
+  }
+}
+
+/** 试车没成，车退回棚里：鼓车回原处，楔在手里，齿轮不动 */
+export const returned = (s: S4): S4 => ({ ...clone(s), hitched: false, wound: false, wedge: 'hand' });
+
+/** 存档 → 状态。认不出来的就从头开始，不让坏档卡死 */
+export function readState(v: unknown): S4 {
+  const d = v as Partial<S4> | null;
+  const fresh = clone(START);
+  if (!d || typeof d !== 'object' || !d.gear || typeof d.gear !== 'object') return fresh;
+  const s = clone(START);
+  const used = new Set<Slot>();
+  for (const g of GEARS) {
+    const w = (d.gear as Record<string, unknown>)[g];
+    const ok = w === 0 || w === 1 || w === 2 || w === 'hand' || (w === 'door' && g === 'chi36a') || (w === 'rack' && g === 'chi36b');
+    if (!ok) return fresh;
+    if (typeof w === 'number') {
+      if (used.has(w as Slot)) return fresh;
+      used.add(w as Slot);
+    }
+    s.gear[g] = w as Where;
+  }
+  if (d.wedge !== 'car' && d.wedge !== 'drum' && d.wedge !== 'hand') return fresh;
+  s.wedge = d.wedge;
+  s.hitched = d.hitched === true;
+  s.wound = d.wound === true && braced(s);
+  s.left = d.left === true;
+  s.right = d.right === true;
+  return s;
+}
+
+/** 手里该有的东西（物品栏照它来） */
+export const inHand = (s: S4): string[] => [...GEARS.filter((g) => s.gear[g] === 'hand'), ...(s.wedge === 'hand' ? [L4_ITEM.xie] : [])];
+
+// =====================================================================
+//  齿轮板上的摆法：主轮、木人轴固定，中间两根轴在板上滑到咬合
+// =====================================================================
+
+export type P2 = [number, number];
+/** 一齿占多少半径（节圆半径 = 齿数 × 它），车身本地单位 */
+export const MODULE = 0.0092;
+export const pitch = (teeth: number) => teeth * MODULE;
+/** 板的范围、主轮和木人轴的位置（车身本地：x 向车右，y 向上；从车后看 x 朝右） */
+export const BOARD = { x0: -0.7, x1: 0.7, y0: 0.52, y1: 2.02 } as const;
+export const DRIVE_AT: P2 = [-0.47, 1.31];
+export const MAN_AT: P2 = [0, 1.68];
+const AD = MODULE * 2;
+
+/** 两圆的交点 */
+function cross(c0: P2, r0: number, c1: P2, r1: number): P2[] {
+  const dx = c1[0] - c0[0], dy = c1[1] - c0[1];
+  const d = Math.hypot(dx, dy);
+  if (d > r0 + r1 || d < Math.abs(r0 - r1)) return [];
+  const a = (d * d + r0 * r0 - r1 * r1) / (2 * d);
+  const h = Math.sqrt(Math.max(0, r0 * r0 - a * a));
+  const mx = c0[0] + (a * dx) / d, my = c0[1] + (a * dy) / d;
+  return [
+    [mx + (h * dy) / d, my - (h * dx) / d],
+    [mx - (h * dy) / d, my + (h * dx) / d],
+  ];
+}
+const outside = ([x, y]: P2, r: number) => Math.max(0, BOARD.x0 - (x - r - AD), x + r + AD - BOARD.x1, BOARD.y0 - (y - r - AD), y + r + AD - BOARD.y1);
+/** 空着的轴歇在哪：挑一处不被齿轮盖住的 */
+const REST: P2[] = [
+  [0.3, 1.12],
+  [-0.1, 0.92],
+  [0.5, 1.5],
+  [0.52, 0.78],
+  [-0.5, 0.78],
+  [-0.12, 0.66],
+  [0.55, 1.12],
+];
+
+export interface Layout {
+  /** 中间两根轴的位置 */
+  mid: [P2, P2];
+}
+
+const layoutMemo = new Map<string, Layout>();
+/** 只看齿数 */
+export function layout(s: Slots): Layout {
+  const n = s.map((g) => (g ? TEETH[g] : 0)) as [number, number, number];
+  const key = n.join();
+  const hit = layoutMemo.get(key);
+  if (hit) return hit;
+  const rs = pitch(DRIVE);
+  // 木人轴上空着时，当它装着一只中号的来摆：中间的齿轮照样咬着主轮
+  const rf = pitch(n[2] || 24);
+  const mid: [P2 | null, P2 | null] = [null, null];
+  const one: 0 | 1 | null = n[0] && !n[1] ? 0 : n[1] && !n[0] ? 1 : null;
+  if (one !== null) {
+    const r = pitch(n[one]);
+    const c = cross(DRIVE_AT, rs + r, MAN_AT, rf + r);
+    mid[one] = c.reduce((a, b) => (outside(b, r) < outside(a, r) - 1e-6 ? b : a));
+  } else if (n[0] && n[1]) {
+    const [ra, rb] = [pitch(n[0]), pitch(n[1])];
+    let best = Infinity;
+    for (let k = 0; k < 720; k++) {
+      const t = (k * Math.PI) / 360;
+      const p: P2 = [DRIVE_AT[0] + (rs + ra) * Math.cos(t), DRIVE_AT[1] + (rs + ra) * Math.sin(t)];
+      const bad1 = outside(p, ra) + Math.max(0, ra + rf + AD - Math.hypot(p[0] - MAN_AT[0], p[1] - MAN_AT[1]));
+      if (bad1 >= best) continue;
+      for (const q of cross(p, ra + rb, MAN_AT, rf + rb)) {
+        const bad = bad1 + outside(q, rb) + Math.max(0, rb + rs + AD - Math.hypot(q[0] - DRIVE_AT[0], q[1] - DRIVE_AT[1]));
+        if (bad < best) {
+          best = bad;
+          mid[0] = p;
+          mid[1] = q;
+        }
+      }
+    }
+  }
+  // 空轴
+  const solid: [P2, number][] = [
+    [DRIVE_AT, rs],
+    [MAN_AT, n[2] ? rf : 0.08],
+  ];
+  for (const i of [0, 1] as const) if (mid[i]) solid.push([mid[i]!, pitch(n[i])]);
+  for (const i of [0, 1] as const) {
+    if (mid[i]) continue;
+    const gap = (p: P2) => Math.min(...solid.map(([c, r]) => Math.hypot(p[0] - c[0], p[1] - c[1]) - r));
+    const p = REST.find((q) => gap(q) > 0.12) ?? REST.reduce((a, b) => (gap(b) > gap(a) ? b : a));
+    mid[i] = p;
+    solid.push([p, 0.08]);
+  }
+  const out: Layout = { mid: [mid[0]!, mid[1]!] };
+  layoutMemo.set(key, out);
+  return out;
+}
+
+/** 齿轮 1（齿数 n1、转角 a1）咬齿轮 2（齿数 n2），2 在 1 的 phi 方向：2 该转到多少，齿正好落进齿谷 */
+export function mesh(n1: number, a1: number, n2: number, phi: number): number {
+  const p1 = ((phi - a1) * n1) / (Math.PI * 2);
+  return phi + Math.PI - ((0.5 - p1) * Math.PI * 2) / n2;
+}
+
+/** 车转了 theta（顺时针为正），三根轴上的齿轮各转到多少（没连上的不转） */
+export function spin(s: Slots, theta: number, lay = layout(s)): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0];
+  let at = DRIVE_AT, n = DRIVE, a = theta;
+  for (const i of [0, 1, 2] as const) {
+    const g = s[i];
+    if (!g || (i === 2 && n === DRIVE && at === DRIVE_AT)) continue;
+    const p = i === 2 ? MAN_AT : lay.mid[i];
+    a = mesh(n, a, TEETH[g], Math.atan2(p[1] - at[1], p[0] - at[0]));
+    out[i] = a;
+    at = p;
+    n = TEETH[g];
+  }
+  return out;
+}
+
+// =====================================================================
+//  路：石盘 → 出棚 → 左弯 → 一道缓弯 → 右边大弯 → 窗下
+// =====================================================================
+
 export interface Placed {
   x: number;
   y: number;
   ang: number;
 }
+/** 圆石盘的中心；车歇着时朝东 */
+export const DISC: P2 = [-2.2, -10];
+/** 两轮轴到挂钩：指南车往后、鼓车往前都是这么远。前后一样长，拐弯时后车才压着前车的辙走 */
+export const TOW = 1.5;
+/** 直路上两车中心相距 */
+export const HITCH = TOW * 2;
+/** 鼓车停的地方，朝南；推过来是往南走一段、在小石盘上转向东 */
+export const PARK: Placed = { x: DISC[0] - HITCH, y: -5.6, ang: Math.PI };
+/** 停车的地方：两轮轴中点 (5, 9)，朝南。第八关的月光照着这一处（level8/logic.ts 的 CAR），别挪 */
+export const DOCK_GOAL = [5, 9, 2] as const;
+/** 木人在车上的位置：离两轮轴中点往前 0.12 格 */
+export const MAN_Z = 0.12;
 
-/** 第 t（0–1）处的车位。转的时候按角度均匀走 */
-export function poseAt(s: Pose, m: Move, t: number): Placed {
-  const [x, y, h] = s;
-  const sp = SPEC[m];
-  if (sp.step !== null) return { x: x + DIR[h][0] * sp.step * t, y: y + DIR[h][1] * sp.step * t, ang: A(h) };
-  const r = [Math.cos(A(h)), -Math.sin(A(h))];
-  const o = [x + r[0] * sp.dist, y + r[1] * sp.dist];
-  const th = (sp.cw ? 1 : -1) * t * (Math.PI / 2);
-  const dx = x - o[0];
-  const dy = y - o[1];
-  return { x: o[0] + dx * Math.cos(th) + dy * Math.sin(th), y: o[1] - dx * Math.sin(th) + dy * Math.cos(th), ang: A(h) + th };
-}
-
-/** 走完以后的车位（不查碰撞） */
-export function endPose(s: Pose, m: Move): Pose {
-  const sp = SPEC[m];
-  const p = poseAt(s, m, 1);
-  const dh = sp.step !== null ? 0 : sp.cw ? 1 : -1;
-  return [Math.round(p.x), Math.round(p.y), (s[2] + dh + 4) % 4, sp.arc ? (s[3] + dh + 4) % 4 : s[3]];
-}
-
-/** 转心（垫轫的那只轮、或弧的圆心），直走没有 */
-export function pivotPoint(s: Pose, m: Move): [number, number] | null {
-  const sp = SPEC[m];
-  if (sp.step !== null) return null;
-  const r = [Math.cos(A(s[2])), -Math.sin(A(s[2]))];
-  return [s[0] + r[0] * sp.dist, s[1] + r[1] * sp.dist];
-}
-
-/** 车身两块矩形（车厢、辕）的四角，含外扩 pad */
-export function carRects(p: Placed, pad = PAD): [number, number][][] {
-  const f = [Math.sin(p.ang), Math.cos(p.ang)];
-  const r = [Math.cos(p.ang), -Math.sin(p.ang)];
-  const mk = (b: number, fr: number, hw: number) => {
-    const P = (u: number, v: number): [number, number] => [p.x + f[0] * u + r[0] * v, p.y + f[1] * u + r[1] * v];
-    return [P(fr, -hw), P(fr, hw), P(-b, hw), P(-b, -hw)];
-  };
-  return [mk(CAR.back + pad, CAR.front + pad, CAR.halfW + pad), mk(-CAR.front, CAR.front + CAR.shaftLen + pad, CAR.shaftHalfW + pad)];
-}
-
-/** 辕头（拖车辕的把手）的位置 */
-export function shaftTip(p: Placed): [number, number] {
-  const L = CAR.front + CAR.shaftLen;
-  return [p.x + Math.sin(p.ang) * L, p.y + Math.cos(p.ang) * L];
-}
-
-// =====================================================================
-//  场地：方格墙、沙地、外沿
-// =====================================================================
-
-export interface Field {
-  /** 西南角那一格的坐标 */
-  x0: number;
-  y0: number;
-  /** 宽、高（格数）。外沿是墙 */
-  W: number;
-  H: number;
-  /** 挡车的格（"x,y"） */
-  block: readonly string[];
-  /** 沙地：垫轫的那只轮落在这里就折不了 */
-  sand?: { x: readonly [number, number]; y: readonly [number, number] } | null;
-  /** 外沿上开着的口（只有这里不挡）：[x 下限, x 上限, y 下限, y 上限]，只给车场用 */
-  gaps?: readonly (readonly [number, number, number, number])[];
-}
-
-/** 多边形和方格 [sx±0.5]×[sy±0.5] 重不重叠（分离轴） */
-function overlapCell(poly: [number, number][], sx: number, sy: number): boolean {
-  const sq: [number, number][] = [
-    [sx - 0.5, sy - 0.5],
-    [sx + 0.5, sy - 0.5],
-    [sx + 0.5, sy + 0.5],
-    [sx - 0.5, sy + 0.5],
-  ];
-  const axes: [number, number][] = [
-    [1, 0],
-    [0, 1],
-  ];
-  for (let i = 0; i < 4; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % 4];
-    axes.push([a[1] - b[1], b[0] - a[0]]);
-  }
-  for (const ax of axes) {
-    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
-    for (const q of poly) {
-      const d = q[0] * ax[0] + q[1] * ax[1];
-      a0 = Math.min(a0, d);
-      a1 = Math.max(a1, d);
-    }
-    for (const q of sq) {
-      const d = q[0] * ax[0] + q[1] * ax[1];
-      b0 = Math.min(b0, d);
-      b1 = Math.max(b1, d);
-    }
-    if (a1 <= b0 || b1 <= a0) return false;
-  }
-  return true;
-}
-
-export const onSand = (f: Field, x: number, y: number) =>
-  !!f.sand && x >= f.sand.x[0] && x <= f.sand.x[1] && y >= f.sand.y[0] && y <= f.sand.y[1];
-
-const cellsCache = new WeakMap<Field, [number, number][]>();
-const cellsOf = (f: Field) => {
-  let c = cellsCache.get(f);
-  if (!c) cellsCache.set(f, (c = f.block.map((k) => k.split(',').map(Number) as [number, number])));
-  return c;
-};
-
-/** 一个姿态碰不碰：碰了给出碰到的东西（格、或外沿） */
-export function collide(f: Field, p: Placed, pad = PAD): { cell?: [number, number]; rim?: 'N' | 'E' | 'S' | 'W'; at: [number, number] } | null {
-  const lo = [f.x0 - 0.5, f.y0 - 0.5];
-  const hi = [f.x0 + f.W - 0.5, f.y0 + f.H - 0.5];
-  const inGap = (q: [number, number]) => (f.gaps ?? []).some((g) => q[0] >= g[0] && q[0] <= g[1] && q[1] >= g[2] && q[1] <= g[3]);
-  for (const poly of carRects(p, pad)) {
-    for (const q of poly) {
-      if (inGap(q)) continue;
-      if (q[0] < lo[0]) return { rim: 'W', at: q };
-      if (q[0] > hi[0]) return { rim: 'E', at: q };
-      if (q[1] < lo[1]) return { rim: 'S', at: q };
-      if (q[1] > hi[1]) return { rim: 'N', at: q };
-    }
-    for (const c of cellsOf(f)) if (overlapCell(poly, c[0], c[1])) return { cell: c, at: [c[0], c[1]] };
-  }
-  return null;
-}
-
-export type Tried =
-  | { ok: true; to: Pose }
-  /** sand：垫轫的那只轮在沙上，轫打滑，车不动；hit：走到 t 处碰上了 */
-  | { ok: false; why: 'sand'; wheel: [number, number] }
-  | { ok: false; why: 'hit'; t: number; cell?: [number, number]; rim?: 'N' | 'E' | 'S' | 'W'; at: [number, number] };
-
-/** 试走一步：转动每 1° 查一次、直行每 0.1 格查一次（连续扫掠，第四轮 spec 复核验过和细采样一致） */
-export function tryMove(f: Field, s: Pose, m: Move, pad = PAD): Tried {
-  if (isPivot(m)) {
-    const w = pivotPoint(s, m)!;
-    const wx = Math.round(w[0]);
-    const wy = Math.round(w[1]);
-    if (onSand(f, wx, wy)) return { ok: false, why: 'sand', wheel: [wx, wy] };
-  }
-  const n = SPEC[m].step !== null ? 10 : 90;
-  for (let i = 1; i <= n; i++) {
-    const t = i / n;
-    const c = collide(f, poseAt(s, m, t), pad);
-    if (c) return { ok: false, why: 'hit', t: (i - 1) / n, ...c };
-  }
-  return { ok: true, to: endPose(s, m) };
-}
-
-// =====================================================================
-//  台（入台，dock4）
-// =====================================================================
-
-/**
- * 台：车场上车的比例的一件石器。指南车要倒上台、辕向南，木人还得正指南。
- * 台前沙地 x 1–7、y 3–8；台场外沿是矮沿（承重：南、西沿外挪约半格，只用原地折 10 步就进去了）。
- * 布局、容差、为什么用沙地见 tools/solver/mechs.mjs「第四关《指南》」的注释和 DESIGN。
- */
-export const L4_DOCK: Field = {
-  x0: 0,
-  y0: 0,
-  W: 10,
-  H: 12,
-  // 台：三面台墙，口朝南（台内 x 4–6、y 9–10）
-  block: ['3,9', '3,10', '3,11', '7,9', '7,10', '7,11', '4,11', '5,11', '6,11'],
-  sand: { x: [1, 7], y: [3, 8] },
-};
-/** 台门口：车头向北、木人正（车由台门开进来停在这里） */
-export const DOCK_START: Pose = [7, 1, 0, 0];
-/** 车厢倒进两堵台墙之间，辕向南伸出台口 */
-export const DOCK_GOAL: readonly [number, number, number] = [5, 9, 2];
-
-export const atDock = (s: Pose) => s[0] === DOCK_GOAL[0] && s[1] === DOCK_GOAL[1] && s[2] === DOCK_GOAL[2];
-export const dockSolved = (s: Pose) => atDock(s) && s[3] === 0;
-
-/** 到位以后木人引臂落在哪（诚实条件 7）：in 落进承口；edge 搭在承口沿上（偏一格）；wall 顶到台后墙（指北） */
-export function dockArrival(s: Pose): 'in' | 'edge' | 'wall' | null {
-  if (!atDock(s)) return null;
-  return s[3] === 0 ? 'in' : s[3] === 2 ? 'wall' : 'edge';
-}
-
-/** 提示第三档：一条最短解（求解器 BFS 出的两条之一） */
-export const DOCK_SOLUTION: readonly Move[] = ['进', '进', '进', '进', '右折退', '左折', '退', '右弧退', '退', '退', '右弧', '退', '退', '退', '退', '退'];
-
-// =====================================================================
-//  车场（出棚、开到台门）
-// =====================================================================
-
-/**
- * 车场：台南边的石板地，坐标和台连着（台场南沿就是车场北沿，y = -0.5）。车棚在西南角，门朝东。
- * 车在棚里车头向北；棚里西边停着记里鼓车，东边是门框：原地折哪边都转不开，只能弧出去（出棚）——
- * 一弧落在校南处，车头向东，木人跟着多转了一个直角（开局木人松着，指午）。
- * 试车记：「校于午，挂鼓车。仙人在辕右，鼓四。右轮落，折，仙人背辕，鼓四。止于台门，下撑。」
- */
-const YARD_WALLS = [
-  // 车棚北墙
-  '-4,-6', '-3,-6', '-2,-6', '-1,-6', '0,-6', '1,-6', '2,-6',
-  // 东墙：门洞在 y -10 到 -7 之间，门框以南一段
-  '2,-14', '2,-13', '2,-12', '2,-11',
+type Seg = ['go', number] | ['bend', number, number];
+/** go：直走多远；bend：转多少度（右为正）、半径 */
+export const ROUTE: readonly Seg[] = [
+  ['go', 2.8],
+  ['bend', -90, 2.6],
+  ['go', 3],
+  ['bend', -60, 3.2],
+  ['bend', 60, 3.2],
+  ['go', 14.4 - 3.2 * Math.sqrt(3)],
+  ['bend', 180, 2.5],
+  ['go', 1],
 ];
-// （第二批：校南处南边的小书几删了，卷搁在棚门柱的小搁板上，不占车场的格）
-/** 记里鼓车停在棚里的位置（车头向北，占南北三格；挂上指南车以前，它也挡车）。棚里一共只到得了 5 个车位，出口只有一弧 */
-export const DRUM_CART: readonly [number, number] = [-3, -11];
-const DRUM_CELLS = ['-3,-12', '-3,-11', '-3,-10'];
-export const L4_YARD: Field = { x0: -4, y0: -14, W: 17, H: 14, block: [...YARD_WALLS, ...DRUM_CELLS], sand: null };
-/** 鼓车挂走以后的车场 */
-export const L4_YARD_HITCHED: Field = { x0: -4, y0: -14, W: 17, H: 14, block: YARD_WALLS, sand: null };
-/** 车停在棚里：车头向北，木人指午 */
-export const SHED_START: Pose = [-1, -12, 0, 0];
-/** 校南处：出棚那一弧落在这里，车头向东（地上浅刻二十四向） */
-export const XIAONAN: readonly [number, number, number] = [2, -9, 1];
-/** 车整个出了棚门（车厢后沿过了门框） */
-export const outOfShed = (s: Pose) => s[0] >= 2 || s[1] >= -5;
-/** 台门前的机括石板：车头向北，停上去下撑 */
-export const PLATE: readonly [number, number, number] = [7, -4, 0];
-export const atPlate = (s: Pose) => s[0] === PLATE[0] && s[1] === PLATE[1] && s[2] === PLATE[2];
-/** 车停在机括石板上、木人正，下撑才压得下（门楣刻「午」，诚实条件 11） */
-export const plateOpens = (s: Pose) => atPlate(s) && s[3] === 0;
-/** 出棚：一弧 */
-export const SHED_EXIT: readonly Move[] = ['右弧'];
-/** 试车记照走（从校南处）：东四步，左折，北四步 */
-export const ROUTE: readonly Move[] = ['进', '进', '进', '进', '左折', '进', '进', '进', '进'];
+const segLen = (g: Seg) => (g[0] === 'go' ? g[1] : (Math.abs(g[1]) * Math.PI * g[2]) / 180);
+export const ROUTE_LEN = ROUTE.reduce((a, g) => a + segLen(g), 0);
 
-// =====================================================================
-//  木人（二十四向）、离合
-// =====================================================================
-
-/** 二十四向，从子（正北）顺时针：子 癸 丑 艮 寅 甲 卯 乙 辰 巽 巳 丙 午 丁 未 坤 申 庚 酉 辛 戌 乾 亥 壬 */
-export const XIANG24 = ['子', '癸', '丑', '艮', '寅', '甲', '卯', '乙', '辰', '巽', '巳', '丙', '午', '丁', '未', '坤', '申', '庚', '酉', '辛', '戌', '乾', '亥', '壬'] as const;
-export const WU = 12;
-
-/** 木人指的绝对方向（二十四向的格）：车头 h、木人偏差 e；偏差是逆着车转的方向转（外轮多走、大平轮多反转） */
-export function figureDir(h: number, e: number): number {
-  void h;
-  return (((WU - e * 6) % 24) + 24) % 24;
+function along(p: Placed, g: Seg, d: number): Placed {
+  if (g[0] === 'go') return { x: p.x + Math.sin(p.ang) * d, y: p.y + Math.cos(p.ang) * d, ang: p.ang };
+  const side = Math.sign(g[1]);
+  const R = g[2];
+  const cx = p.x + Math.cos(p.ang) * side * R;
+  const cy = p.y - Math.sin(p.ang) * side * R;
+  const a = p.ang + (side * d) / R;
+  return { x: cx - Math.cos(a) * side * R, y: cy + Math.sin(a) * side * R, ang: a };
 }
-
-/** 校车：拔了辖手拨木人，一次一格（二十四向）。辖孔按木人指绝对正南判（诚实条件 4） */
-export const pinFits = (dir24: number) => dir24 === WU;
-
-/**
- * 离合（第二批）：两只小平轮都挂着，可辕端两根绳交叉了——左滑轮的绳拴在右小平轮上。
- * 一转弯，该落下的是外侧那只（后门左扇里刻：「左折，右小平轮落；右折，左小平轮落」）；交叉时落下的是里侧那只，
- * 大平轮不动、木仙人跟着车身转，绳在辕下绞紧，车弹回原位。点挂钩把两根绳的下头对调。
- */
-export type Cords = 'X' | 'ok';
-export const CORDS_START: Cords = 'X';
-export const swapCords = (c: Cords): Cords => (c === 'X' ? 'ok' : 'X');
-/** 往 dir 那边试折一下（dir：车往哪边折） */
-export function turnTest(c: Cords, dir: 'L' | 'R'): { drops: 'L' | 'R'; inner: boolean; figureTurns: boolean; binds: boolean } {
-  const outer = dir === 'L' ? 'R' : 'L';
-  if (c === 'ok') return { drops: outer, inner: false, figureTurns: false, binds: false };
-  return { drops: dir, inner: true, figureTurns: true, binds: true };
-}
-
-/**
- * 记里鼓车（第二批）：卢道隆之法。下平轮轴上该套三齿的旋风轮（粗齿，配中平轮），中平轮轴上该套十齿的小平轮（细齿，配上平轮）。
- * 两只都不在：旋风轮卡在指南车车厢后门右扇的备件槽里，十齿轮挂在棚北墙的工具架上。齿距同才咬得上。
- */
-export type Gear = 3 | 10;
-export interface DrumFit {
-  /** 下平轮轴头 */
-  xia: Gear | null;
-  /** 中平轮轴头 */
-  zhong: Gear | null;
-}
-export const DRUM_FIT_START: DrumFit = { xia: null, zhong: null };
-export const DRUM_RIGHT: Readonly<DrumFit> = { xia: 3, zhong: 10 };
-/** 把一只小轮套到一个轴头上：轴头上原来那只取下来（还给手里）；同一只轮从别的轴头挪过来 */
-export function fitGear(f: DrumFit, axle: keyof DrumFit, g: Gear): { fit: DrumFit; off: Gear | null } {
-  const t: DrumFit = { ...f };
-  const other: keyof DrumFit = axle === 'xia' ? 'zhong' : 'xia';
-  if (t[other] === g) t[other] = null;
-  const off = t[axle];
-  t[axle] = g;
-  return { fit: t, off: off === g ? null : off };
-}
-/** 推鼓车一步：鼓响不响、为什么 */
-export function drumTest(f: DrumFit): { beat: boolean; why: 'ok' | 'slip' | 'empty' } {
-  if (f.xia === DRUM_RIGHT.xia && f.zhong === DRUM_RIGHT.zhong) return { beat: true, why: 'ok' };
-  if (f.xia === null || f.zhong === null) return { beat: false, why: f.xia !== null && f.xia !== DRUM_RIGHT.xia ? 'slip' : 'empty' };
-  return { beat: false, why: 'slip' };
-}
-
-// =====================================================================
-//  开路的错法（第二批）：下撑没开时说清错在哪、怎么补
-// =====================================================================
-
-const CN = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-export const cnNum = (n: number) => CN[n] ?? String(n);
-
-/**
- * 下撑没压开台门：石板在车的哪边几格、车头对不对、木人对不对；字幕至多两句（主 session 评审：不堆字）。
- * legs：这一程每一段直走的鼓数（折一次分一段）；arcs：这一程弧过几次
- */
-export function plateMiss(s: Pose, legs: readonly number[], arcs: number): { onPlate: boolean; lines: string[] } {
-  const dx = PLATE[0] - s[0];
-  const dy = PLATE[1] - s[1];
-  const on = dx === 0 && dy === 0;
-  const fig = figureDir(s[2], s[3]);
-  const lines: string[] = [];
-  const legTxt = legs.filter((n) => n > 0).map((n) => cnNum(n) + '鼓').join('、');
-  if (on && s[2] === PLATE[2]) {
-    if (fig !== WU) {
-      lines.push(`木仙人指着「${XIANG24[fig]}」，对不上门楣的「午」——路上弧过${arcs > 1 ? cnNum(arcs) + '次' : '一次'}。`);
-      lines.push('点「悔一步」退回弧之前，或「回起点」重走，木人跟着回正。');
-    }
-    return { onPlate: true, lines };
+/** 从石盘起走了 d 格，车在哪、朝哪（d < 0：还在石盘后面那段直路上） */
+export function routeAt(d: number): Placed {
+  let p: Placed = { x: DISC[0], y: DISC[1], ang: Math.PI / 2 };
+  if (d < 0) return along(p, ['go', 1], d);
+  for (const g of ROUTE) {
+    const L = segLen(g);
+    if (d <= L) return along(p, g, d);
+    p = along(p, g, L);
+    d -= L;
   }
-  if (on) {
-    lines.push('车停在机括石板上，可车头不朝北——折了以后车头该朝北（仙人背辕）。');
-    lines.push(legTxt ? `这一程敲了${legTxt}；试车记是四鼓、四鼓。` : '');
-    return { onPlate: false, lines: lines.filter(Boolean) };
-  }
-  // 石板相对车：前后左右各几格
-  const f = DIR[s[2]];
-  const r = DIR[(s[2] + 1) % 4];
-  const ahead = dx * f[0] + dy * f[1];
-  const right = dx * r[0] + dy * r[1];
-  const part: string[] = [];
-  const n = (k: number) => (Math.abs(k) === 2 ? '两' : cnNum(Math.abs(k)));
-  if (ahead) part.push(`${ahead > 0 ? '前' : '后'}边${n(ahead)}格`);
-  if (right) part.push(`${right > 0 ? '右' : '左'}边${n(right)}格`);
-  lines.push(`车撑落在石板地上，没压着机括——机括石板在车的${part.join('、')}。`);
-  if (s[2] !== PLATE[2]) lines.push('折了以后车头该朝北（仙人背辕）。');
-  else if (fig !== WU) lines.push(`路上弧过${arcs > 1 ? cnNum(arcs) + '次' : '一次'}，木仙人也偏了（指「${XIANG24[fig]}」）——点「悔一步」退回去。`);
-  else if (legTxt) lines.push(`这一程敲了${legTxt}；试车记是四鼓、四鼓。`);
-  return { onPlate: false, lines };
+  return p;
 }
-
-// =====================================================================
-//  存档、读档、提示
-// =====================================================================
-
-export const L4_FLAG = {
-  start: 'l4_start',
-  /** 拿了棚门柱搁板上的卷（试车记 + 铜辖） */
-  scroll: 'l4_scroll',
-  /** 离合修好（绳对调、试折看见外侧落、木人不动） */
-  hang: 'l4_hang',
-  /** 记里鼓车修好（两只小轮按齿距装上、推一步鼓响） */
-  gu: 'l4_gu',
-  chu: 'l4_chu',
-  mirror: 'l4_mirror',
-  jiao: 'l4_jiao',
-  pin: 'l4_pin',
-  gua: 'l4_gua',
-  /** 台门开了（开到台门、下撑） */
-  lu: 'l4_lu',
-  finale: 'l4_finale',
-} as const;
-
-export const L4_SAVE = {
-  /** 离合两根绳：'X' 交叉、'ok' 对调好 */
-  cords: 'l4_cords',
-  /** 记里鼓车两只轴头上套的小轮 */
-  drumFit: 'l4_drum_fit',
-  /** 三齿轮还在指南车备件槽里 / 十齿轮还在工具架上（拿走了记 1） */
-  took: 'l4_took',
-  /** 车场里车的位置（出棚以后） */
-  yard: 'l4_yard_at',
-  /** 台上车的位置 */
-  dock: 'l4_dock_at',
-  /** 拔辖时木人指的二十四向 */
-  dial: 'l4_dial',
-} as const;
-
-export const L4_ITEM = { scroll: 'shiche', xia: 'xia', g3: 'xuanfeng', g10: 'shichi' } as const;
-/** 物品 id → 齿数 */
-export const GEAR_OF: Record<string, Gear> = { xuanfeng: 3, shichi: 10 };
-
-type Has = (f: string) => boolean;
-
-export interface L4Scene {
-  /** 卷还在搁板上 */
-  scrollOnDesk: boolean;
-  /** 车还在棚里 */
-  inShed: boolean;
-  /** 台门开着（车已经开进台场） */
-  gateOpen: boolean;
-  /** 鼓车挂在指南车后头 */
-  drumHitched: boolean;
-  /** 辖插着（木人锁死） */
-  pinned: boolean;
-}
-
-export function sceneFromFlags(has: Has): L4Scene {
-  return {
-    scrollOnDesk: !has(L4_FLAG.scroll),
-    inShed: !has(L4_FLAG.chu),
-    gateOpen: has(L4_FLAG.lu),
-    drumHitched: has(L4_FLAG.gua),
-    pinned: has(L4_FLAG.pin),
+/** 挂钩在哪 */
+export const hookAt = (c: Placed): P2 => [c.x - Math.sin(c.ang) * TOW, c.y - Math.cos(c.ang) * TOW];
+/** 鼓车跟在后面：轮轴中点压着同一条路，辕杆够着挂钩 */
+export function followAt(d: number): Placed {
+  const [hx, hy] = hookAt(routeAt(d));
+  let lo = d - HITCH - 0.6, hi = d - TOW * 0.7;
+  const gap = (t: number) => {
+    const p = routeAt(t);
+    return Math.hypot(p.x - hx, p.y - hy) - TOW;
   };
-}
-
-export function hintsL4(has: Has): string[] {
-  if (has(L4_FLAG.finale)) return [];
-  if (!has(L4_FLAG.hang))
-    return [
-      '车棚里那辆独辕车，车厢后面是两扇对开的门。拉门上的铜环，看看车厢里的齿轮。',
-      '车一转弯就顶住、弹回来：辕下两根绳交叉着——左边滑轮的绳拴在右边那只小平轮上。后门左扇里面刻着该怎样：「左折，右小平轮落」。',
-      '点一只小平轮上的挂钩，两根绳对调过来；再点一只足轮往那边试折：外侧那只落下、木仙人不动，「咔」一声就修好了。',
-    ];
-  if (!has(L4_FLAG.chu))
-    return [
-      '车修好了，把它开出棚去。车四周地上亮着这一步能走的几条路，点一条车就照着走；点一只轮子垫上轫，路就换成绕那只轮原地折的两条。',
-      '棚门窄：直着出不去，原地折车身会挪到门框上。看看哪一条弯的路是亮的。',
-      '先看两只轮下有没有垫着轫（垫着就只有原地折的两条路，点轮子取下）。点往棚门那边弯出去的那条弧：车弧出棚门，停在门外刻着方位的石板上。留意木仙人——它跟着多转了一个直角。',
-    ];
-  if (!has(L4_FLAG.scroll))
-    return ['棚门东柱的小搁板上搁着一卷书，点它展开。', '卷面是师父的试车记，轴头里还卡着一枚铜辖。'];
-  if (!has(L4_FLAG.pin)) {
-    if (!has(L4_FLAG.jiao) && has(L4_FLAG.mirror))
-      return ['石板上浅刻的二十四向显出来了，「午」在正南。', '木仙人现在手拨得动：拨到「午」，辖孔对上了，会「咔」一声。'];
-    if (!has(L4_FLAG.jiao))
-      return [
-        '试车记第一句：「校于午」。车停在棚外那片石板上，地上刻着东西，正面看不清。',
-        '举起透光镜，凑近石板：镜子把低低的晨光斜掠过地面，浅刻的二十四向显出来。',
-        '木仙人现在手拨得动：拨到「午」（正南），辖孔对上了，会「咔」一声。',
-      ];
-    return ['木人拨到「午」辖孔才对得上（「咔」一声，轴套侧面透亮）。对上了，就选着铜辖（物品栏）点木仙人，插进贯心轴。'];
+  for (let i = 0; i < 40; i++) {
+    const m = (lo + hi) / 2;
+    if (gap(m) > 0) lo = m;
+    else hi = m;
   }
-  if (!has(L4_FLAG.gu))
+  const p = routeAt((lo + hi) / 2);
+  return { x: p.x, y: p.y, ang: Math.atan2(hx - p.x, hy - p.y) };
+}
+/** 木人的手在屋子里指哪：起步时指着窗（正南），车一路转了多少，就按 drift 偏多少 */
+export const handAt = (s: Slots, turned: number) => Math.PI + drift(s) * turned;
+
+// =====================================================================
+//  提示：照眼下的状态给三档，第三档说到能照做
+// =====================================================================
+
+export function hintsL4(s: S4, done: (flag: string) => boolean): string[] {
+  if (done(L4_FLAG.finale)) return [];
+  const slots = slotsOf(s);
+  const fixed = steady(slots);
+  if (s.wound && !s.hitched)
     return [
-      '试车记：「挂鼓车」。棚里那辆两层的小车是记里鼓车——它下层箱的后板能放下来，看看里面。',
-      '鼓车里两只轴头空着。一只三齿的粗齿轮卡在指南车车厢后门右扇里面的备件槽里，一只十齿的细齿轮挂在棚北墙的工具架上。',
-      '齿距一样才咬得上：粗齿的三齿轮套在下平轮的轴头上（对着中平轮的粗齿），细齿的十齿轮套在中平轮的轴头上（对着上平轮的细齿）。点鼓车的足轮推一步，鼓响了就好了。',
+      '重锤升上去了，可是鼓车还没和指南车连上。',
+      '鼓车轮子下面塞着木楔，推不过去。',
+      '点木楔把它抽掉（锤会落下来，不要紧），点鼓车让它挂到指南车后面，再塞好木楔重新摇一次。',
     ];
-  if (!has(L4_FLAG.gua)) return ['记里鼓车修好了。点它，挂到指南车后头。'];
-  // 提示三档：前两档给方向（试车记怎么读、规律是什么），第三档才给具体走法（G5 评审：开路、入台都要看到最后一档，太陡）
-  if (!has(L4_FLAG.lu))
+  if (s.wound)
+    return ['重锤吊到顶了，车已经憋着劲。', '只差轮子下面那块木楔还顶着。', '点一下轮子下面的木楔，把它抽掉，车就自己走。'];
+  if (!s.hitched && !fixed) {
+    if (s.wedge === 'car')
+      return ['这辆车能在圆石盘上左右转，可现在转不动。', '看看车右边的轮子下面。', '点轮子下面的木楔，把它抽掉；再按住车辕左右拖，看木人的手还指不指着窗。'];
+    const has24 = slots[MAN] === 'chi24';
+    const both = !!slots[0] && !!slots[1];
     return [
-      // 2026-12-21：起手车头本来就朝东，「仙人在辕右」不必换算——不再教它，只留路线本身（第一波：删掉不承重的读法）
-      '试车记就是一条路线，一句一段：「仙人在辕右，鼓四」「右轮落，折，仙人背辕，鼓四」「止于台门，下撑」。鼓车一步敲一声，照卷面一段段走。',
-      '「右轮落，折」就是车厢后门里刻的「左折，右小平轮落」：垫左轮，原地往左折，不是弧；折完车头朝北（仙人背对车辕）。路上弧过的话木仙人会偏，到台门前它要正对门楣的「午」。',
-      '向东走四步（点四次往前的直路），点左轮垫轫、点往前折的那条（左折，不是弧），再向北走四步，停在台门前的石板上，点车撑。路上弧过的话木人会偏：点「悔一步」退回去，或「回起点」重走，木人跟着回正。',
+      '按住车辕左右拖，看木人的手：车怎么转，他都该指着窗。毛病在车厢里，后门打得开。',
+      '左边那只轮连着车轮，最上面那根轴连着木人。中间每多一只齿轮，木人转的方向就反一次；转得快还是慢，只看左边那只和木人轴上那只的大小。',
+      has24
+        ? both
+          ? '木人轴上的齿轮装对了。中间只该有一只：点一下，把多出来的那只取下来，再左右各转一次车。'
+          : '木人轴上的齿轮装对了。中间再装一只，随便哪只都行；然后左右各转一次车。'
+        : '最上面木人那根轴，要装和左边那只一样大的齿轮（开局它装在中间）。中间只留一只，最小的就行。装好以后左右各转一次车。',
     ];
-  return [
-    '目标：车倒进台口那道窄口，木仙人的手落进梁头的铜承口；落进去的时候它还得正指南（东边石板上刻着「南」）。台前一片沙，沙上垫不住轫，只能走直路和弧。',
-    '弧一次，木仙人就偏一格；车头往另一边转的弧能把它拨回来——一左一右，偏的就相消了。车头要掉半圈，这半圈只能靠原地折，而折只能在石板上。',
-    '先向北走四步，到东边那条石板上：垫右轮、点往后折的那条，再垫左轮、点往前折的那条，车头掉向南。往后退一步，点往西北倒过去的那条弧；再退两步，点往前弯回来的那条弧，然后一路退进台。',
-  ];
-}
-
-/** 读档只接受落在车场里且车厢、辕均未穿墙的整格姿态。 */
-export function savedPose(value: unknown, field: Field): Pose | null {
-  if (!Array.isArray(value) || value.length !== 4 || !value.every(Number.isSafeInteger)) return null;
-  const [x, y, h, e] = value;
-  if (x < field.x0 || x >= field.x0 + field.W || y < field.y0 || y >= field.y0 + field.H || h < 0 || h > 3 || e < 0 || e > 3) return null;
-  const pose: Pose = [x, y, h, e];
-  return collide(field, poseAt(pose, '进', 0)) ? null : pose;
-}
-
-/** 提示最后一档从玩家当前的位置算。只列下一步，不以答案给路线着色。 */
-export function routeFrom(pose: Pose, dock: boolean): Move[] | null {
-  const field = dock ? L4_DOCK : L4_YARD_HITCHED;
-  const solved = dock ? dockSolved : plateOpens;
-  if (solved(pose)) return [];
-  const fixed = dock ? DOCK_SOLUTION : ROUTE;
-  let s: Pose = dock ? DOCK_START : [...XIAONAN, 0];
-  for (let i = 0; i < fixed.length; i++) {
-    if (s.join() === pose.join()) return fixed.slice(i);
-    s = endPose(s, fixed[i]);
   }
-  const seen = new Set([pose.join()]);
-  const todo: [Pose, Move[]][] = [[pose, []]];
-  for (let i = 0; i < todo.length; i++) {
-    const [at, path] = todo[i];
-    for (const move of MOVES) {
-      const dest = endPose(at, move);
-      if (seen.has(dest.join()) || !tryMove(field, at, move).ok) continue;
-      seen.add(dest.join());
-      const step = [...path, move];
-      if (solved(dest)) return step;
-      todo.push([dest, step]);
-    }
+  if (!s.hitched && fixed && !(s.left && s.right) && !done(L4_FLAG.ren)) {
+    if (s.wedge === 'car') return ['齿轮装好了，转一转车试试。', '轮子下面塞着木楔，车转不动。', '点轮子下面的木楔抽掉它，再按住车辕，往左、往右各拖一次。'];
+    return ['齿轮装好了，转一转车试试。', '往左、往右都要转到。', '按住车辕（或者车后面的横把），往左拖到头，再往右拖到头，看木人的手动不动。'];
   }
-  return null;
-}
-
-export const roadDirection = (pose: Pose) => `车辕朝${'北东南西'[pose[2]]}　木人指${'北东南西'[figureDir(pose[2], pose[3]) / 6]}`;
-export function instruction(pose: Pose, dock: boolean) {
-  const path = routeFrom(pose, dock);
-  if (!path) return '这里转不开了。可悔一步，或点两次「回起点」重走这一程。';
-  const move = path[0];
-  if (!move) return dock ? '车已到位。' : '已到台门，点车尾的车撑。';
-  const side = chockSide(move);
-  const count = path.findIndex(m => m !== move);
-  const n = count < 0 ? path.length : count;
-  const how = side ? `垫${side === 'L' ? '左' : '右'}轮，向${forward(move) ? '前' : '后'}折一次` :
-    isArc(move) ? `撤下轫，沿${move[0]}弧${forward(move) ? '前进' : '后退'}` :
-    `撤下轫，直${move}${cnNum(n)}步`;
-  return `${roadDirection(pose)}。从这里${how}。可在「试走」里看车影，走完再看下一步。`;
+  if (!s.hitched) {
+    if (s.wedge === 'drum') return ['车修好了，还缺一股劲。旁边的鼓车里吊着一只重锤。', '鼓车要先挂到指南车后面，可它轮子下面塞着木楔，滚不动。', '点鼓车轮子下面的木楔，把它抽掉；再点鼓车，它就滚过来挂上。'];
+    return ['车修好了，还缺一股劲。旁边的鼓车里吊着一只重锤。', '鼓车要先挂到指南车后面，才推得动它。', '点一下鼓车，它就滚到指南车后面挂上。'];
+  }
+  if (!braced(s))
+    return ['把重锤摇上去，车才有劲。按住鼓车旁边的摇柄试试。', '轮子没有东西顶着，一摇车就往前跑，锤又落下来。手里那块木楔正好能顶住轮子。', '在右边选中木楔，点鼓车右边的轮子，把它塞进去；再按住摇柄，一直摇到锤升到顶。'];
+  return ['轮子顶住了，把重锤摇上去。', '摇柄在鼓车右边，按住别松。', '按住摇柄，一直到重锤升到顶、「嗒」一声卡住。'];
 }

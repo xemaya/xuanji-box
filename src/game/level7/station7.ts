@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Ctx } from '../ctx';
-import { shadowed } from '../mats';
+import { shadowed, SUNLIT, variant } from '../mats';
 import type { Figure } from './figure7';
 import { envScale, l7Image, useL7Tex } from './tex7';
 
@@ -147,6 +147,10 @@ export function buildStation7(ctx: Ctx): Station7 {
   const root = new THREE.Group();
   stage.scene.add(root);
 
+  // 斜阳直照的木头：底色退掉一点红
+  const sunWood = variant(mats.woodDark, { color: SUNLIT, clearcoat: 0.25 });
+  const sunCarved = variant(mats.carved, { color: new THREE.Color(0.36, 0.31, 0.25), clearcoat: 0.2 });
+
   // ---- 高座：紫檀香几式，四腿内翻马蹄，面下一圈牙板 ----
   // 铜人站在高座靠后的地方，座前留出放朱漆盘的地方
   const stand = new THREE.Group();
@@ -157,11 +161,9 @@ export function buildStation7(ctx: Ctx): Station7 {
     const W = 4.6;
     const D = 3.8;
     // 紫檀：用深一档的木色（第一关的 wood 在斜阳下发橙红，像新漆的红木小桌）
-    const wood = mats.woodDark;
+    const wood = sunWood;
     // 座面另用一份：清漆、底层镜面都压低（第二轮之后：终章从窗这一侧看，座面斜着反出一片灰白；和漆屏同一个原因）
-    const topWood = mats.woodDark.clone();
-    topWood.clearcoat = 0.15;
-    topWood.specularIntensity = 0.3;
+    const topWood = variant(sunWood, { clearcoat: 0.15, specularIntensity: 0.3 });
     const top = new THREE.Mesh(new RoundedBoxGeometry(W, 0.3, D, 3, 0.06), topWood);
     top.position.y = -0.15;
     stand.add(top);
@@ -179,7 +181,7 @@ export function buildStation7(ctx: Ctx): Station7 {
       [0.06, D - 0.5, W / 2 - 0.18, 0],
       [0.06, D - 0.5, -W / 2 + 0.18, 0],
     ] as const) {
-      const apron = new THREE.Mesh(new RoundedBoxGeometry(w, 0.55, d, 2, 0.02), mats.carved);
+      const apron = new THREE.Mesh(new RoundedBoxGeometry(w, 0.55, d, 2, 0.02), sunCarved);
       apron.position.set(x, -0.86, z);
       stand.add(apron);
     }
@@ -286,26 +288,26 @@ export function buildStation7(ctx: Ctx): Station7 {
       [fr, SCREEN.h, SCREEN.w / 2 + fr / 2, 0],
       [fr, SCREEN.h, -SCREEN.w / 2 - fr / 2, 0],
     ] as const) {
-      const b = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.36, 2, 0.06), mats.wood);
+      const b = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.36, 2, 0.06), sunWood);
       b.position.set(x, y, -0.04);
       screen.add(b);
     }
     const baseY = FLOOR - SCREEN.c.y;
     const bottomY = -SCREEN.h / 2 - fr;
     // 屏下一段绦环板，落到地上的两只抱鼓墩
-    const skirt = new THREE.Mesh(new RoundedBoxGeometry(SCREEN.w + fr * 2, bottomY - baseY - 1.0, 0.3, 2, 0.05), mats.carved);
+    const skirt = new THREE.Mesh(new RoundedBoxGeometry(SCREEN.w + fr * 2, bottomY - baseY - 1.0, 0.3, 2, 0.05), sunCarved);
     skirt.position.set(0, (bottomY + baseY + 1.0) / 2, -0.04);
     screen.add(skirt);
     for (const sx of [-1, 1]) {
-      const post = new THREE.Mesh(new RoundedBoxGeometry(fr, bottomY - baseY, 0.4, 2, 0.06), mats.wood);
+      const post = new THREE.Mesh(new RoundedBoxGeometry(fr, bottomY - baseY, 0.4, 2, 0.06), sunWood);
       post.position.set(sx * (SCREEN.w / 2 + fr / 2), (bottomY + baseY) / 2, -0.04);
       screen.add(post);
-      const foot = new THREE.Mesh(new RoundedBoxGeometry(0.7, 0.7, 2.4, 3, 0.25), mats.wood);
+      const foot = new THREE.Mesh(new RoundedBoxGeometry(0.7, 0.7, 2.4, 3, 0.25), sunWood);
       foot.position.set(sx * (SCREEN.w / 2 + fr / 2), baseY + 0.35, -0.04);
       screen.add(foot);
       // 站牙：前后各一块
       for (const sz of [-1, 1]) {
-        const ya = new THREE.Mesh(new RoundedBoxGeometry(0.16, 1.4, 0.7, 2, 0.05), mats.carved);
+        const ya = new THREE.Mesh(new RoundedBoxGeometry(0.16, 1.4, 0.7, 2, 0.05), sunCarved);
         ya.position.set(sx * (SCREEN.w / 2 + fr / 2), baseY + 1.3, -0.04 + sz * 0.6);
         ya.rotation.x = sz * 0.35;
         screen.add(ya);

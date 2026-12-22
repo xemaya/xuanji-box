@@ -10,7 +10,7 @@ async function measureMotion({ action, seconds }) {
   const view = views[action];
   const night = action === 'moon';
   if (view) rig.snap(view);
-  if (night) rig.snap('an8');
+  if (night) rig.snap('xy8');
   // 先等机位就绪，测量从首次按下开始，包含首次见到新材质的开销。
   const since = await raf();
   while (performance.now() - since < 600 || rig.busy || input.locked) {
@@ -63,7 +63,7 @@ async function measureMotion({ action, seconds }) {
     let prev = start;
     info.autoReset = false;
     if (night) {
-      document.querySelector('.watch8 button:not([hidden])').click();
+      input.targets.find(o => o.userData.ia?.name === '水钟').userData.ia.onClick();
       if (!input.locked) throw Error('未进入走夜镜头');
     }
     if (drag) pointer('pointerdown');
@@ -97,7 +97,7 @@ async function measureMotion({ action, seconds }) {
     info.autoReset = auto;
     if (drag) pointer('pointercancel');
   }
-  if (night && (new Set(rows.map(r => r.view)).size < 7 || rig.current.id !== 'an8')) throw Error('走夜机位不全');
+  if (night && (new Set(rows.map(r => r.view)).size < 5 || rig.current.id !== 'xy8')) throw Error('走夜机位不全');
   if (!change) throw Error('操作没有改变机位或物体 ' + action);
   return { action: wheel ? 'zoom' : action, view: rig.current.id, programs, rows };
 }

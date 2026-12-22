@@ -6,7 +6,7 @@ import { loadChapterTexture as load } from '../chapterTextures';
  * 照第二关 tex2.ts：不进 mats.ts 的全局预载，小样在前两关只是案角的摆设，贴图晚到一两秒看不出来。
  * 加载失败就不换——材质保留原来的通用贴图，游戏照样能玩。
  */
-export type L3Tex = 'l3_pillar' | 'l3_bucket' | 'l3_inkscreen' | 'l3_drum';
+export type L3Tex = 'l3_pillar' | 'l3_bucket' | 'l3_drum';
 
 export interface TexUse {
   repeat?: [number, number];

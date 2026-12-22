@@ -1,89 +1,70 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Ctx } from '../ctx';
-import { canvasTex, hitMat, textCanvas } from '../mats';
+import { canvasTex, hitMat } from '../mats';
 import { buildHuangzhong } from './huangzhong6';
-import { LU1, ZHI } from './logic';
+import { STAR, TUBE_H, tubeAng, type Stroke } from './logic';
 import { envScale } from './tex6';
 
 /**
- * 候气案：鼓形紫檀圆案，十二根铜律管竖着藏在案身里，管口与案面齐平、口里实着一撮葭灰
- * （《续汉书·律历志》候气「以葭莩灰抑其内端」）。案沿两圈错金：内圈律名（第一关那十二个字）、外圈十二辰，
- * 黄钟在子、正北（-Z）；案身正面一道错金横带刻那一句规则。案心一面铜盖，是声锁：盖面一圈六道细槽，回显奏过的音。
+ * 候气案（2026-12-22 重做）：鼓形紫檀圆案，案面上立着十二根铜管，围成一圈，从北边那根最高的起一根比一根矮。
+ * 管口里塞着一撮灰，对应的钟一响就喷出来；灰还会在案面上从一根管脚扫到另一根管脚，十一笔连成一颗缺一笔的星。
+ * 案心是一面平铜盖（点它扫掉最后一笔），正中那颗铜钮是师父那根铜管的管帽，结局时整根升起来。
  *
- * 本地原点在案脚地面中心；字头朝外（照式盘的刻法），从南边的镜头看北半圈是正的。
+ * 本地原点在案脚地面中心。第 0 根在 -Z（背对镜头那一侧）稍偏，往 -X 数；整圈错开半格，正面两根管之间露得出案心。
  */
 export const QI_R = 3.6;
 export const QI_H = 4.0;
 const MOUTH_R = 2.3;
-const LU_R = 2.86;
-const ZHI_R = 3.34;
 const LID_R = 1.62;
-const SLOT_R = 0.98;
-/**
- * 案身正面错金那一句（2026-12-21 第一波）：把两条只在提示里的约定用白话刻到器物上——
- * 「去一」留三分之二、「益一」加三分之一、「本律为首」是数隔八时从本律算第一个。
- * 长度和原来相仿（原句 34 字，这句 31 字），错金带的画布放得下。
- */
-export const RULE = '黄钟八十一　三分去一留其二　三分益一加其一　隔八本律为首';
+const TUBE_R = 0.2;
 
-/** 第 i 律（= 第 i 辰）在案面上的方位：子在 -Z，卯在 -X（东），午在 +Z，酉在 +X（西） */
+/** 第 i 根管在案面上的方位 */
 const dirOf = (i: number) => {
-  const a = (i * Math.PI) / 6;
+  const a = tubeAng(i);
   return new THREE.Vector3(-Math.sin(a), 0, -Math.cos(a));
-};
-/** 第 k 道槽：从镜头看，从正北起顺时针（北 → 西 → 南 → 东） */
-const slotDir = (k: number) => {
-  const a = (k * Math.PI) / 3;
-  return new THREE.Vector3(Math.sin(a), 0, -Math.cos(a));
 };
 
 interface Puff {
   at: THREE.Vector3;
-  t: number;
   n: number;
-  /** 往哪边散（吹散槽里的灰用：往外） */
-  out?: THREE.Vector3;
   strength: number;
+  /** 平着散（扫掉一笔时） */
+  flat?: boolean;
 }
 
 export interface Qi {
   root: THREE.Group;
   /** 案面高（本地 y） */
   top: number;
+  /** 管口（本地） */
   mouths: THREE.Vector3[];
-  /** 律名字（发亮用） */
-  luGlyph: THREE.Mesh[];
-  zones: { rim: THREE.Mesh; lid: THREE.Mesh; well: THREE.Mesh };
-  lid: THREE.Group;
-  /** 案心井里卧着磬的位置 */
-  wellAt: THREE.Group;
-  /** 黄钟管（结局升起） */
+  zones: { lid: THREE.Mesh; tubes: THREE.Mesh[]; table: THREE.Mesh };
+  /** 师父的铜管（结局从案心升起） */
   huangzhong: THREE.Group;
-  /** 案面、井底两块平的漆面的材质（本关拿去压冷轮廓光的反光，见 tex6 capDirSpecular） */
+  /** 案面平漆的材质（本关拿去压冷轮廓光的反光，见 tex6 capDirSpecular） */
   lacquer: THREE.MeshStandardMaterial[];
-  /** 管口灰飞：律 i */
+  /** 第 i 根管口喷灰 */
   puff(i: number, strength?: number): void;
-  /** 律名亮一下 */
-  flash(i: number): void;
-  /** 槽回显：slots 里的律（空槽不显示） */
-  showSlots(slots: readonly number[]): void;
-  /** 判错：槽里的灰一口气吹散 */
-  scatter(): void;
-  /** 判对：灰沉下去（0 … 1，补间由关卡驱动） */
-  setSink(k: number): void;
-  /** 铜盖转开（0 合 … 1 开） */
-  setLid(k: number): void;
-  /** 结局的星：从律 a 管口上方到律 b 管口上方拉一道灰连成的亮线，dur 秒画完；frac < 1 画到一半就散（仲吕回不到黄钟） */
-  streak(a: number, b: number, dur: number, frac?: number): Promise<void>;
-  /** 星从管口上方升到半空（0 … 1）：画的时候贴着管口，镜头抬起来时整颗升上去 */
-  starLift(k: number): void;
-  /** 星落下去（0 … 1）：半空的亮线往下沉、淡掉，案面上显出灰线——十二个管口各一个尖角，中间落进了井里；黄钟那一角缺一条边 */
-  starFade(k: number): void;
-  /** 读档到结局后：直接摆上案面的灰线星。edges 是 [律 a, 律 b, 画到几成]，不到一成的那道画成散开的灰 */
-  starRest(edges: readonly (readonly [number, number, number])[]): void;
-  /** 收掉星（重演结局前用） */
-  starClear(): void;
-  /** 黄钟管那盏暖灯（0 … 1）：管升起来以后它是画面里最亮的东西 */
+  /** 第 i 根管自己亮一下 */
+  glint(i: number): void;
+  /** 灰停在第 i 根管脚下：那一圈一直亮着，下一笔从这里起（-1 = 没有） */
+  here(i: number): void;
+  /** 灰从 a 的管脚扫到 b 的管脚 */
+  stroke(a: number, b: number, dur?: number): Promise<void>;
+  /** 从第 from 笔起全散掉 */
+  crumble(from: number): void;
+  /** 直接摆好（读档） */
+  setStrokes(list: readonly Stroke[]): void;
+  /** 第 k 笔亮一下 */
+  pulse(k: number): void;
+  /** 结局缺的那一笔：走到一半就散 */
+  half(a: number, b: number): Promise<void>;
+  /** 星光离开案面升上去（0 … 1），在半空淡掉 */
+  ascend(k: number): void;
+  /** 师父的铜管升起（0 … 1） */
+  setHz(k: number): void;
+  /** 铜管那盏暖灯（0 … 1） */
   hzLight(k: number): void;
   update(dt: number): void;
 }
@@ -101,33 +82,120 @@ function ashTexture(): THREE.Texture {
   return canvasTex(c);
 }
 
-/** 字头朝外的一个字，平铺在案面上 */
-function flatGlyph(ch: string, size: number, dir: THREE.Vector3, r: number, y: number, color: number, emissive: number): THREE.Mesh {
-  const m = new THREE.MeshStandardMaterial({
-    map: canvasTex(textCanvas(ch, { w: 128, h: 128 })),
-    color,
-    emissive,
-    emissiveIntensity: 0,
-    metalness: 1,
-    roughness: 0.3,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), m);
-  mesh.rotation.order = 'YXZ';
-  mesh.rotation.x = -Math.PI / 2;
-  // 平面本地 +Y（字头）转到 dir（朝外）
-  mesh.rotation.y = Math.atan2(-dir.x, -dir.z);
-  mesh.position.copy(dir).multiplyScalar(r).setY(y);
-  mesh.renderOrder = 2;
-  return mesh;
+/** 一圈勾连卷云：错金细线。band = 0 画成平直的一条（案身），1 画成一圈（案面） */
+function scrollCanvas(ring: boolean): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = ring ? 1024 : 2048;
+  c.height = ring ? 1024 : 96;
+  const g = c.getContext('2d')!;
+  g.strokeStyle = '#fff';
+  g.lineCap = 'round';
+  const curl = (s: number) => {
+    // 一朵卷云：一道长弧，两头各卷一圈
+    g.lineWidth = s * 0.07;
+    g.beginPath();
+    g.moveTo(-s * 0.5, s * 0.12);
+    g.bezierCurveTo(-s * 0.25, -s * 0.42, s * 0.2, s * 0.42, s * 0.5, -s * 0.12);
+    g.stroke();
+    for (const k of [-1, 1]) {
+      g.beginPath();
+      for (let t = 0; t <= 1; t += 0.04) {
+        const a = Math.PI * (0.5 + 2.3 * t);
+        const r = s * 0.2 * (1 - t * 0.8);
+        const x = k * (s * 0.24 + Math.cos(a) * r);
+        const y = k * (s * 0.1 + Math.sin(a) * r);
+        if (t === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+  };
+  if (ring) {
+    const n = 36;
+    const R = 512 * (2.98 / QI_R);
+    for (let i = 0; i < n; i++) {
+      g.save();
+      g.translate(512, 512);
+      g.rotate((i / n) * Math.PI * 2);
+      g.translate(0, -R);
+      curl(74);
+      g.restore();
+    }
+  } else {
+    for (let x = 48; x < 2048; x += 85.33) {
+      g.save();
+      g.translate(x, 48);
+      curl(84);
+      g.restore();
+    }
+  }
+  return c;
+}
+
+/** 一笔灰：顺着走向几丝深浅，边上毛、两头收 */
+function strokeCanvas(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  let seed = 17;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.filter = 'blur(3px)';
+  g.fillStyle = 'rgba(214,204,184,0.5)';
+  g.beginPath();
+  g.moveTo(0, 32);
+  const N = 64;
+  const w = (t: number) => 15 * Math.min(1, 0.35 + Math.min(t, 1 - t) * 30) * (0.82 + 0.18 * Math.sin(t * 9 + 1));
+  for (let i = 0; i <= N; i++) g.lineTo((i / N) * 1024, 32 - w(i / N) - rnd() * 3);
+  for (let i = N; i >= 0; i--) g.lineTo((i / N) * 1024, 32 + w(i / N) + rnd() * 3);
+  g.fill();
+  g.filter = 'none';
+  for (let k = 0; k < 34; k++) {
+    const y = 32 + (rnd() - 0.5) * 26;
+    const x0 = rnd() * 700;
+    g.strokeStyle = rnd() < 0.7 ? `rgba(250,244,232,${0.2 + rnd() * 0.4})` : `rgba(120,110,98,${0.2 + rnd() * 0.3})`;
+    g.lineWidth = 0.8 + rnd() * 2;
+    g.beginPath();
+    g.moveTo(x0, y);
+    g.lineTo(Math.min(1016, x0 + 160 + rnd() * 500), y + (rnd() - 0.5) * 5);
+    g.stroke();
+  }
+  // 灰薄的地方露出底下的木头，不是一条匀的光带
+  g.globalCompositeOperation = 'destination-out';
+  for (let k = 0; k < 900; k++) {
+    g.fillStyle = `rgba(0,0,0,${0.15 + rnd() * 0.5})`;
+    g.fillRect(rnd() * 1024, 14 + rnd() * 36, 2 + rnd() * 10, 1 + rnd() * 2.4);
+  }
+  g.globalCompositeOperation = 'source-over';
+  // 灰粒溅在边上
+  for (let k = 0; k < 320; k++) {
+    g.fillStyle = `rgba(236,228,214,${0.2 + rnd() * 0.5})`;
+    const y = 32 + (rnd() + rnd() - 1) * 30;
+    g.fillRect(12 + rnd() * 1000, y, 1 + rnd() * 2, 1 + rnd() * 2);
+  }
+  return c;
+}
+
+/** 一笔灰底下那层余烬的光：中间亮，上下、两头虚 */
+function emberCanvas(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  const im = g.createImageData(256, 64);
+  for (let y = 0; y < 64; y++)
+    for (let x = 0; x < 256; x++) {
+      const v = Math.exp(-(((y - 31.5) / 11) ** 2)) * Math.min(1, Math.min(x, 255 - x) / 18);
+      const i = (y * 256 + x) * 4;
+      im.data[i] = im.data[i + 1] = im.data[i + 2] = 255 * v;
+      im.data[i + 3] = 255;
+    }
+  g.putImageData(im, 0, 0);
+  return c;
 }
 
 export function buildQi(ctx: Ctx): Qi {
-  const { mats, sfx } = ctx;
-  void sfx;
+  const { mats } = ctx;
   const root = new THREE.Group();
   const top = QI_H;
   // 紫檀：深紫褐，清漆。压暗、去饱和一档：玩家机位里它最大、最红、在正中，比编钟还抢（G5 美术第四、五轮，主 session）
@@ -136,8 +204,7 @@ export function buildQi(ctx: Ctx): Qi {
   zitan.clearcoat = 0.38;
   const zitanDark = zitan.clone();
   zitanDark.color = new THREE.Color(0.17, 0.122, 0.116);
-  zitanDark.side = THREE.DoubleSide;
-  // 案上的细金线、铜盖的金边：本关自己一份，暗一点、糙一点（G5 关口提了曝光以后，盖边上几个点炸成纯白）
+  // 案上的细金线：本关自己一份，暗一点、糙一点（G5 关口提了曝光以后，盖边上几个点炸成纯白）
   const gold6 = mats.gold.clone();
   gold6.color = new THREE.Color(0xc89c56);
   gold6.roughness = 0.36;
@@ -154,10 +221,7 @@ export function buildQi(ctx: Ctx): Qi {
           [QI_R - 0.05, 2.4],
           [QI_R - 0.12, top - 0.55],
           [QI_R - 0.22, top - 0.3],
-          // 案心的井：案身顶上留一个圆口，井壁、井底都是案身自己
-          [LID_R - 0.08, top - 0.3],
-          [LID_R - 0.08, top - 0.97],
-          [0, top - 0.97],
+          [0, top - 0.3],
         ] as [number, number][]
       ).map(([r, y]) => new THREE.Vector2(r, y)),
       64,
@@ -174,26 +238,13 @@ export function buildQi(ctx: Ctx): Qi {
     hoop.position.y = y;
     root.add(hoop);
   }
-  // 案面：一块圆板，十二个管口打穿、中间一个井
+  // 案面：一块圆板
   const shape = new THREE.Shape();
   shape.absarc(0, 0, QI_R, 0, Math.PI * 2, false);
-  const mouths: THREE.Vector3[] = [];
-  for (let i = 0; i < 12; i++) {
-    const d = dirOf(i).multiplyScalar(MOUTH_R);
-    mouths.push(new THREE.Vector3(d.x, top, d.z));
-    const h = new THREE.Path();
-    h.absarc(d.x, -d.z, 0.2, 0, Math.PI * 2, true);
-    shape.holes.push(h);
-  }
-  {
-    const h = new THREE.Path();
-    h.absarc(0, 0, LID_R - 0.08, 0, Math.PI * 2, true);
-    shape.holes.push(h);
-  }
   const slabGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.3, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.05, bevelSegments: 2, curveSegments: 48 });
   slabGeo.rotateX(-Math.PI / 2);
-  // UV 按平面坐标铺木纹
   {
+    // UV 按平面坐标铺木纹
     const pos = slabGeo.attributes.position;
     const uv = slabGeo.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 7 + 0.5, pos.getZ(i) / 7 + 0.5);
@@ -204,22 +255,35 @@ export function buildQi(ctx: Ctx): Qi {
   slab.castShadow = slab.receiveShadow = true;
   root.add(slab);
   envScale(slab, 0.5);
-  // 案沿两圈细铜线，把字圈框起来
-  for (const r of [2.62, 3.1, 3.55]) {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.018, r + 0.018, 96), gold6);
+  // 案沿两圈细金线，夹一圈卷云
+  const inlay = (map: THREE.Texture) =>
+    new THREE.MeshStandardMaterial({ map, alphaMap: map, color: 0xb98d4a, metalness: 1, roughness: 0.4, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  for (const r of [2.68, 3.28, 3.52]) {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.016, r + 0.016, 96), gold6);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = top + 0.012;
     root.add(ring);
   }
-  // 律名、十二辰
-  const luGlyph: THREE.Mesh[] = [];
-  for (let i = 0; i < 12; i++) {
-    const g = flatGlyph(LU1[i], 0.42, dirOf(i), LU_R, top + 0.014, 0xe9be68, 0xffc860);
-    root.add(g);
-    luGlyph.push(g);
-    root.add(flatGlyph(ZHI[i], 0.3, dirOf(i), ZHI_R, top + 0.014, 0xc9a058, 0x000000));
+  {
+    const cloud = new THREE.Mesh(new THREE.PlaneGeometry(QI_R * 2, QI_R * 2), inlay(canvasTex(scrollCanvas(true))));
+    cloud.rotation.x = -Math.PI / 2;
+    cloud.position.y = top + 0.01;
+    cloud.renderOrder = 2;
+    root.add(cloud);
+    // 案身正面一道同样的卷云
+    const arc = (170 * Math.PI) / 180;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(QI_R - 0.08, QI_R - 0.08, 0.3, 96, 1, true, -arc / 2, arc), inlay(canvasTex(scrollCanvas(false))));
+    band.position.y = top - 1.05;
+    band.renderOrder = 2;
+    root.add(band);
   }
-  // 管口：铜沿 + 葭灰
+
+  // ---- 十二根铜管：管身、管口一道圆唇、管脚一道箍，合成一个网格；里壁和灰另两个
+  const mouths = TUBE_H.map((h, i) => dirOf(i).multiplyScalar(MOUTH_R).setY(top + h));
+  const feet = TUBE_H.map((_, i) => dirOf(i).multiplyScalar(MOUTH_R).setY(top));
+  const tubeMat = mats.bronze.clone();
+  tubeMat.color = new THREE.Color(1.15, 0.98, 0.72);
+  tubeMat.roughness = Math.min(1, mats.bronze.roughness + 0.08);
   // 葭灰：一小撮灰，中间略鼓、贴管壁的一圈发暗，灰里细细的颗粒
   const ashC = document.createElement('canvas');
   ashC.width = ashC.height = 128;
@@ -237,152 +301,86 @@ export function buildQi(ctx: Ctx): Qi {
       g.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5);
     }
   }
-  const ashMat = new THREE.MeshStandardMaterial({ map: canvasTex(ashC), color: 0x9a9088, roughness: 1 });
-  // 管口铜唇：本关一份，暗一点（曝光提上去以后，近处几只唇上的高光炸白）
-  const lipMat6 = mats.bronze.clone();
-  lipMat6.color = new THREE.Color(1.2, 1.02, 0.76);
-  lipMat6.roughness = Math.min(1, mats.bronze.roughness + 0.08);
-  for (const m of mouths) {
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 8, 24), lipMat6);
-    lip.rotation.x = Math.PI / 2;
-    lip.position.copy(m).setY(top + 0.01);
-    root.add(lip);
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.4, 20, 1, true), mats.bronzeDark);
-    tube.position.copy(m).setY(top - 0.2);
-    root.add(tube);
-    const ash = new THREE.Mesh(new THREE.CircleGeometry(0.18, 20), ashMat);
-    ash.rotation.x = -Math.PI / 2;
-    ash.position.copy(m).setY(top - 0.07);
-    root.add(ash);
-  }
-  // 案身正面那一句：错金横带（弧形，朝南）
+  const ashMat = new THREE.MeshStandardMaterial({ map: canvasTex(ashC), color: 0xb0a69c, roughness: 1 });
   {
-    const c = textCanvas(RULE, { w: 4096, h: 160, px: 112 });
-    const t = canvasTex(c);
-    const arc = (150 * Math.PI) / 180;
-    const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(QI_R - 0.08, QI_R - 0.08, 0.32, 96, 1, true, -arc / 2, arc),
-      new THREE.MeshStandardMaterial({ map: t, color: 0xe9be68, metalness: 1, roughness: 0.3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
-    );
-    band.position.y = top - 1.05;
-    band.renderOrder = 2;
-    root.add(band);
+    const outer: THREE.BufferGeometry[] = [];
+    const inner: THREE.BufferGeometry[] = [];
+    const ashes: THREE.BufferGeometry[] = [];
+    TUBE_H.forEach((h, i) => {
+      const f = feet[i];
+      const put = (g: THREE.BufferGeometry, y: number, to: THREE.BufferGeometry[]) => to.push(g.translate(f.x, top + y, f.z));
+      const ring = (r: number, t: number) => new THREE.TorusGeometry(r, t, 8, 28).rotateX(Math.PI / 2);
+      put(new THREE.CylinderGeometry(TUBE_R, TUBE_R, h, 28, 1, true), h / 2, outer);
+      put(ring(TUBE_R, 0.036), h, outer);
+      put(ring(TUBE_R + 0.01, 0.022), h - 0.14, outer);
+      put(new THREE.CylinderGeometry(TUBE_R + 0.03, TUBE_R + 0.08, 0.1, 28, 1, false), 0.05, outer);
+      put(new THREE.CylinderGeometry(TUBE_R - 0.03, TUBE_R - 0.03, 0.12, 20, 1, true), h - 0.06, inner);
+      put(new THREE.CircleGeometry(TUBE_R - 0.03, 20).rotateX(-Math.PI / 2), h - 0.045, ashes);
+    });
+    const t = new THREE.Mesh(mergeGeometries(outer), tubeMat);
+    t.castShadow = t.receiveShadow = true;
+    const dark = mats.bronzeDark.clone();
+    dark.side = THREE.BackSide;
+    root.add(t, new THREE.Mesh(mergeGeometries(inner), dark), new THREE.Mesh(mergeGeometries(ashes), ashMat));
   }
 
-  // 井：案心下凹，磬卧在里面
-  // 井里衬一层暗色（略小于井口，免得和案身的井壁打架）
-  // 井壁、井底：紫檀本色（比案身暗），井底一层旧朱漆，不是平涂的色块
-  const wellWall = zitanDark.clone();
-  wellWall.side = THREE.BackSide;
-  wellWall.color = new THREE.Color(0.14, 0.08, 0.07);
-  const well = new THREE.Mesh(new THREE.CylinderGeometry(LID_R - 0.1, LID_R - 0.1, 0.66, 40, 1, true), wellWall);
-  well.position.y = top - 0.65;
-  root.add(well);
-  const wellFloorMat = zitanDark.clone();
-  wellFloorMat.side = THREE.FrontSide;
-  wellFloorMat.color = new THREE.Color(0.2, 0.07, 0.05);
-  wellFloorMat.roughness = 0.6;
-  const wellFloor = new THREE.Mesh(new THREE.CircleGeometry(LID_R - 0.1, 40), wellFloorMat);
-  wellFloor.rotation.x = -Math.PI / 2;
-  wellFloor.position.y = top - 0.95;
-  root.add(wellFloor);
-  const wellAt = new THREE.Group();
-  wellAt.position.y = top - 0.85;
-  root.add(wellAt);
-
-  // 铜盖：绕东北边上一根立轴转开；盖面一圈六道细槽
-  const lid = new THREE.Group();
-  const hinge = new THREE.Vector3(-LID_R * 0.7, top + 0.02, -LID_R * 0.7);
-  const lidPivot = new THREE.Group();
-  lidPivot.position.copy(hinge);
-  root.add(lidPivot);
-  lidPivot.add(lid);
-  lid.position.copy(hinge).negate().setY(0);
+  // ---- 案心的铜盖：和案面齐平；中间一颗铜钮，其实是师父那根铜管的管帽
   const lidMat = mats.bronze.clone();
-  // 曝光提上去以后（G5 关口）盖沿正对镜头的一段炸白：暗一档、糙一点
-  lidMat.color = new THREE.Color(0.86, 0.72, 0.52);
-  lidMat.roughness = Math.min(1, mats.bronze.roughness + 0.06);
+  lidMat.color = new THREE.Color(0.8, 0.67, 0.49);
+  lidMat.roughness = Math.min(1, mats.bronze.roughness + 0.08);
   {
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(LID_R, LID_R, 0.12, 64), lidMat);
-    disc.position.y = 0.0;
-    disc.castShadow = disc.receiveShadow = true;
-    lid.add(disc);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.2, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), lidMat);
-    knob.position.y = 0.06;
-    lid.add(knob);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(LID_R - 0.06, 0.03, 8, 64), gold6);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.065;
-    lid.add(rim);
-  }
-  const slotGlyphs: THREE.Mesh[] = [];
-  const slotAsh: THREE.Mesh[] = [];
-  const slotGlyphTex = LU1.map((ch) => canvasTex(textCanvas(ch, { w: 128, h: 128, color: '#fff2d0' })));
-  for (let k = 0; k < 6; k++) {
-    const d = slotDir(k);
-    // 槽：窄长的凹槽，四周一道凸起的铜唇
-    const groove = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 0.46), new THREE.MeshStandardMaterial({ color: 0x1a120c, roughness: 1 }));
-    groove.position.copy(d).multiplyScalar(SLOT_R).setY(0.055);
-    groove.rotation.y = Math.atan2(d.x, d.z);
-    lid.add(groove);
-    for (const [w, l, ox, oz] of [
-      [0.32, 0.04, 0, 0.25],
-      [0.32, 0.04, 0, -0.25],
-      [0.04, 0.46, 0.14, 0],
-      [0.04, 0.46, -0.14, 0],
+    const disc = new THREE.Mesh(new THREE.RingGeometry(0.235, LID_R, 72, 1), lidMat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = top + 0.012;
+    disc.receiveShadow = true;
+    root.add(disc);
+    for (const [r, w] of [
+      [LID_R, 0.03],
+      [0.26, 0.03],
     ]) {
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.035, l), lidMat);
-      lip.position.set(ox, 0.03, oz);
-      groove.add(lip);
+      const rim = new THREE.Mesh(new THREE.RingGeometry(r - w, r + w, 72), gold6);
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.y = top + 0.016;
+      root.add(rim);
     }
-    // 薄灰：开局就积着一点，暗
-    const film = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.42), new THREE.MeshStandardMaterial({ color: 0x3a3631, roughness: 1, transparent: true, opacity: 0.6 }));
-    film.rotation.x = -Math.PI / 2;
-    film.rotation.z = -Math.atan2(d.x, d.z);
-    film.position.copy(groove.position).setY(0.072);
-    lid.add(film);
-    // 落进来的那一撮灰
-    const pile = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3e3934, roughness: 1 }));
-    pile.scale.set(0.7, 0.3, 1.3);
-    pile.rotation.y = Math.atan2(d.x, d.z);
-    pile.position.copy(groove.position).setY(0.07);
-    pile.visible = false;
-    lid.add(pile);
-    slotAsh.push(pile);
-    // 槽口亮出那一律的名字：字头朝北，从镜头看是正的
-    const gm = new THREE.MeshBasicMaterial({ map: slotGlyphTex[0], color: 0xe8a850, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-    const g = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), gm);
-    g.rotation.x = -Math.PI / 2;
-    // 字就浮在槽里那撮灰上：灰落进槽，自己聚成那一律的字
-    g.position.copy(d).multiplyScalar(SLOT_R).setY(0.11);
-    g.renderOrder = 8;
-    lid.add(g);
-    slotGlyphs.push(g);
+    // 铜管升起来以后，盖心那个孔是黑的
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(0.24, 32), new THREE.MeshBasicMaterial({ color: 0x050302 }));
+    pit.rotation.x = -Math.PI / 2;
+    pit.position.y = top + 0.009;
+    root.add(pit);
   }
-
-  // 黄钟管：九寸铜律管，错金「黄钟」，结局从井里升起（模型在 huangzhong6.ts，拿到眼前用同一个）
   const huangzhong = new THREE.Group();
+  const hzModel = buildHuangzhong(mats);
   {
-    // 放大四分之一：结局机位里原来只有二十来像素宽，认不出是奖励（G5 美术第三轮）。藏着时整根在井底以下
-    const hzModel = buildHuangzhong(mats);
     hzModel.scale.setScalar(1.25);
+    hzModel.visible = false;
     huangzhong.add(hzModel);
-    huangzhong.position.y = top - 2.75;
-    huangzhong.visible = false;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.225, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), lidMat);
+    cap.scale.y = 0.75;
+    cap.position.y = 2.62;
+    cap.castShadow = true;
+    huangzhong.add(cap);
     root.add(huangzhong);
   }
+  const setHz = (k: number) => {
+    huangzhong.position.y = top - 2.6 + 2.5 * k;
+    hzModel.visible = k > 0;
+  };
+  setHz(0);
 
-  // 点区
-  const rimZone = new THREE.Mesh(new THREE.CylinderGeometry(QI_R + 0.1, QI_R + 0.1, 0.5, 32), hitMat());
-  rimZone.position.y = top;
-  root.add(rimZone);
-  const lidZone = new THREE.Mesh(new THREE.CylinderGeometry(LID_R + 0.05, LID_R + 0.05, 0.4, 32), hitMat());
-  // 点区跟着盖子走（盖子转开以后，井口的点区才露出来）
-  lidZone.position.y = 0.08;
-  lid.add(lidZone);
-  const wellZone = new THREE.Mesh(new THREE.CylinderGeometry(LID_R, LID_R, 0.6, 32), hitMat());
-  wellZone.position.y = top - 0.4;
-  root.add(wellZone);
+  // ---- 点区
+  const lidZone = new THREE.Mesh(new THREE.CylinderGeometry(LID_R, LID_R, 0.14, 32), hitMat());
+  lidZone.position.y = top + 0.05;
+  root.add(lidZone);
+  const tubeZones = TUBE_H.map((h, i) => {
+    const z = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, h + 0.25, 12), hitMat());
+    z.position.copy(feet[i]).setY(top + h / 2 + 0.1);
+    root.add(z);
+    return z;
+  });
+  const tableZone = new THREE.Mesh(new THREE.CylinderGeometry(QI_R + 0.1, QI_R + 0.1, 0.3, 32), hitMat());
+  tableZone.position.y = top - 0.16;
+  root.add(tableZone);
 
   // ---- 灰飞粒子：一个池子
   const N = 900;
@@ -429,11 +427,12 @@ export function buildQi(ctx: Ctx): Qi {
   })();
   const mouthGlow = mouths.map((m) => {
     const d = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.2, 1.2),
+      new THREE.PlaneGeometry(0.85, 0.85),
       new THREE.MeshBasicMaterial({ map: glowMat, color: 0xffc888, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     d.rotation.x = -Math.PI / 2;
-    d.position.copy(m).setY(top + 0.03);
+    d.position.copy(m).setY(m.y + 0.03);
+    d.visible = false;
     d.renderOrder = 8;
     root.add(d);
     return d;
@@ -442,40 +441,28 @@ export function buildQi(ctx: Ctx): Qi {
   const puffLamp = new THREE.PointLight(0xffc27a, 0, 2.6, 2);
   root.add(puffLamp);
   let lampT = -1;
-  const lidCenter = new THREE.Vector3();
   const emit = (p: Puff) => {
-    // 开盖时三处管口可能在盖下。灰从盖沿最短的缝飘出，管口的亮环仍在原位。
-    lidCenter.copy(lid.position).applyQuaternion(lidPivot.quaternion).add(lidPivot.position);
-    const dx = p.at.x - lidCenter.x, dz = p.at.z - lidCenter.z;
-    const r0 = Math.hypot(dx, dz);
-    const gap = !p.out && r0 < LID_R + .16 && Math.abs(lidPivot.rotation.y) > .05 ? (LID_R + .16 - r0) / Math.max(.001, r0) : 0;
-    const source = gap > 0 ? p.at.clone().add(new THREE.Vector3(dx * gap, .08, dz * gap)) : p.at;
     for (let k = 0; k < p.n; k++) {
       const i = next;
       next = (next + 1) % N;
       const a = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * 0.16;
-      P[i * 3] = source.x + Math.cos(a) * r;
-      P[i * 3 + 1] = source.y + 0.02;
-      P[i * 3 + 2] = source.z + Math.sin(a) * r;
-      if (p.out) {
-        vel[i * 3] = p.out.x * (0.6 + Math.random()) + (Math.random() - 0.5) * 0.4;
-        vel[i * 3 + 1] = 0.3 + Math.random() * 0.5;
-        vel[i * 3 + 2] = p.out.z * (0.6 + Math.random()) + (Math.random() - 0.5) * 0.4;
-      } else {
-        vel[i * 3] = Math.cos(a) * (0.05 + Math.random() * 0.12);
-        vel[i * 3 + 1] = (1.4 + Math.random() * 1.6) * p.strength;
-        vel[i * 3 + 2] = Math.sin(a) * (0.05 + Math.random() * 0.12);
-      }
+      P[i * 3] = p.at.x + Math.cos(a) * r;
+      P[i * 3 + 1] = p.at.y + 0.02;
+      P[i * 3 + 2] = p.at.z + Math.sin(a) * r;
+      const out = p.flat ? 0.5 : 0.05;
+      vel[i * 3] = Math.cos(a) * (out + Math.random() * 0.12);
+      vel[i * 3 + 1] = (p.flat ? 0.2 + Math.random() * 0.4 : 1.4 + Math.random() * 1.6) * p.strength;
+      vel[i * 3 + 2] = Math.sin(a) * (out + Math.random() * 0.12);
       life[i] = 0;
       maxLife[i] = 1.6 + Math.random() * 1.6;
-      S[i] = (p.out ? 0.06 : 0.1) + Math.random() * 0.12;
+      S[i] = (p.flat ? 0.05 : 0.1) + Math.random() * 0.12;
       A[i] = 0;
-      amax[i] = 0.3;
-      // 前三成是灰粒：细、亮、升得快，聚成一根细柱
-      if (!p.out && k < p.n * 0.4) {
-        P[i * 3] = source.x + Math.cos(a) * r * 0.5;
-        P[i * 3 + 2] = source.z + Math.sin(a) * r * 0.5;
+      amax[i] = p.flat ? 0.3 : 0.42;
+      // 前四成是灰粒：细、亮、升得快，聚成一根细柱
+      if (!p.flat && k < p.n * 0.4) {
+        P[i * 3] = p.at.x + Math.cos(a) * r * 0.5;
+        P[i * 3 + 2] = p.at.z + Math.sin(a) * r * 0.5;
         vel[i * 3] *= 0.5;
         vel[i * 3 + 2] *= 0.5;
         vel[i * 3 + 1] = (2.4 + Math.random() * 2.2) * p.strength;
@@ -485,228 +472,95 @@ export function buildQi(ctx: Ctx): Qi {
       }
     }
   };
-  // ---- 结局的星：十二管口上方一个平面里，灰连成的亮线
-  // 画的时候贴着管口（高 STAR_LOW），画完整颗升到半空（高 STAR_H，镜头抬起看钟架时它还在画面底下）。
-  // 原来一直画在 1.7 高：俯看时每个尖比它的管口高出一截、后排的尖越过了案沿，读成悬在案面上方、和管口对不上的一张图（2026-12-12 冷玩）
-  const STAR_H = 1.7;
-  const STAR_LOW = 0.45;
-  const starAt = (i: number) => mouths[i].clone().setY(top + STAR_H);
-  const lineMat = new THREE.MeshBasicMaterial({ color: 0xffd49a, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending });
-  const haloMat = new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending });
-  const lineGeo = new THREE.CylinderGeometry(0.018, 0.018, 1, 6, 1, true);
-  const haloGeo = new THREE.CylinderGeometry(0.07, 0.07, 1, 8, 1, true);
-  lineGeo.translate(0, 0.5, 0);
-  haloGeo.translate(0, 0.5, 0);
-  interface Streak { g: THREE.Group; a: number; b: number; A: THREE.Vector3; B: THREE.Vector3; len: number; t: number; dur: number; frac: number; done: () => void; dying: number }
-  // ---- 星落到案上：一张贴着案面的灰（G5 美术第三轮：浮着的亮线像法阵）；星形怎么摆见 drawTrace 上面
-  const TN = 1024;
-  const traceCanvas = document.createElement('canvas');
-  traceCanvas.width = traceCanvas.height = TN;
-  const traceTex = canvasTex(traceCanvas);
-  const traceMat = new THREE.MeshStandardMaterial({
-    map: traceTex,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    roughness: 1,
-    metalness: 0,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
+
+  // ---- 一根管自己亮一下：罩在管外的一层加色光
+  const shell = new THREE.CylinderGeometry(TUBE_R + 0.05, TUBE_R + 0.05, 1, 24, 1, true).translate(0, 0.5, 0);
+  const glints = [0, 1, 2].map(() => {
+    const m = new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: 0xffb860, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+    m.visible = false;
+    m.renderOrder = 7;
+    root.add(m);
+    return { m, t: -1 };
   });
-  const trace = new THREE.Mesh(new THREE.PlaneGeometry(QI_R * 2, QI_R * 2), traceMat);
-  trace.rotation.x = -Math.PI / 2;
-  trace.position.y = top + 0.003;
-  trace.renderOrder = 3;
-  trace.visible = false;
-  const decal = new THREE.Group();
-  decal.add(trace);
-  root.add(decal);
-  let traceKey = '';
-  // 落到案上的星：半空那颗（顶点在管口上方、半径 MOUTH_R）一边沉一边转、一边摊开，落定时
-  // - 顶点摊到 STAR_OUT，{12/5} 星的内角在 STAR_OUT·cos75°/cos60° ≈ 1.74，留在井口（1.6）外面
-  //   （G5 美术第五轮、主 session：原来内角全落进井里，案面上只剩管口边二十四截短线，读成一圈放射光）
-  // - 转 STAR_SPIN：黄钟在子位（背对镜头，黄钟管升起来正好挡住），转过来以后缺的那一角朝着玩家；
-  //   落定时十二个尖角夹在管口之间，管口、律名、十二辰都在星的凹口里，不压字
-  // - 只画星的外轮廓：每道灰线两头各留一截（尖角到内角），十二道连成一个连续的星形；
-  //   仲吕往黄钟那一道没走完，黄钟那一角缺一条边
-  const STAR_OUT = 3.36;
-  const STAR_IN = (STAR_OUT * Math.cos((5 * Math.PI) / 12)) / Math.cos((4 * Math.PI) / 12);
-  const STAR_SPIN = (-165 * Math.PI) / 180;
-  const SPREAD = STAR_OUT / MOUTH_R;
-  const starPt = (a: number, r: number): [number, number] => [-Math.sin(a) * r, -Math.cos(a) * r];
-  const tipAng = (i: number) => (i * Math.PI) / 6 + STAR_SPIN;
-  const drawTrace = (edges: readonly (readonly [number, number, number])[]) => {
-    const key = edges.map((e) => e.join(',')).join(';');
-    if (key === traceKey) return;
-    traceKey = key;
-    const g = traceCanvas.getContext('2d')!;
-    g.clearRect(0, 0, TN, TN);
-    const S = TN / (QI_R * 2);
-    const P = (v: THREE.Vector3) => [(v.x / (QI_R * 2) + 0.5) * TN, (v.z / (QI_R * 2) + 0.5) * TN] as const;
-    const Q = ([x, z]: [number, number]): [number, number] => [(x / (QI_R * 2) + 0.5) * TN, (z / (QI_R * 2) + 0.5) * TN];
-    let seed = 11;
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    // 每道灰线两头的那一截：从尖角到内角（t 从尖角量起），带着画到多少
-    interface Piece { tip: [number, number]; inner: [number, number]; from: number; to: number }
-    const pieces: Piece[] = [];
-    for (const [a, b, frac] of edges) {
-      const sa = (b - a + 12) % 12 > 6 ? -1 : 1;
-      const sb = (a - b + 12) % 12 > 6 ? -1 : 1;
-      const tipA = Q(starPt(tipAng(a), STAR_OUT));
-      const tipB = Q(starPt(tipAng(b), STAR_OUT));
-      const inA = Q(starPt(tipAng(a) + (sa * Math.PI) / 12, STAR_IN));
-      const inB = Q(starPt(tipAng(b) + (sb * Math.PI) / 12, STAR_IN));
-      const L = Math.hypot(tipB[0] - tipA[0], tipB[1] - tipA[1]);
-      const Lp = Math.hypot(inA[0] - tipA[0], inA[1] - tipA[1]);
-      const f = Math.min(1, frac) * L;
-      // 起头那截：从尖角往里走
-      const fa = Math.min(1, f / Lp);
-      if (fa > 0) pieces.push({ tip: tipA, inner: inA, from: 0, to: fa });
-      // 收尾那截：从内角往尖角走，走到哪算哪
-      const fb = Math.max(0, Math.min(1, (f - (L - Lp)) / Lp));
-      if (fb > 0) pieces.push({ tip: tipB, inner: inB, from: 1 - fb, to: 1 });
-    }
-    const W = 0.085 * S;
-    /** 一截的宽：尖角那头收成一点，往内角走越来越宽，到内角略收（两截在内角接上） */
-    const widthAt = (t: number) => {
-      const sm = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
-      return W * (0.14 + 0.86 * sm(t / 0.55)) * (1 - 0.22 * sm((t - 0.78) / 0.22));
-    };
-    /** 一截的轮廓（t 从尖角 0 到内角 1，只取 from…to），k 是宽的倍数 */
-    const outline = (pc: Piece, k: number, wob: number) => {
-      const [x0, y0] = pc.tip;
-      const [x1, y1] = pc.inner;
-      const len = Math.hypot(x1 - x0, y1 - y0);
-      const nx = -(y1 - y0) / len;
-      const ny = (x1 - x0) / len;
-      const N = 28;
-      const L: [number, number][] = [];
-      const R: [number, number][] = [];
-      for (let i = 0; i <= N; i++) {
-        const t = pc.from + ((pc.to - pc.from) * i) / N;
-        const w = (widthAt(t) * k) / 2;
-        const jl = wob * (rnd() - 0.5);
-        const jr = wob * (rnd() - 0.5);
-        const cx = x0 + (x1 - x0) * t;
-        const cy = y0 + (y1 - y0) * t;
-        L.push([cx + nx * (w + jl), cy + ny * (w + jl)]);
-        R.push([cx - nx * (w + jr), cy - ny * (w + jr)]);
-      }
-      const ctx2 = (gg: CanvasRenderingContext2D) => {
-        gg.beginPath();
-        L.forEach(([x, y], i) => (i ? gg.lineTo(x, y) : gg.moveTo(x, y)));
-        for (let i = R.length - 1; i >= 0; i--) gg.lineTo(R[i][0], R[i][1]);
-        gg.closePath();
-      };
-      return { ctx2, x0, y0, x1, y1, nx, ny, len };
-    };
-    g.save();
-    // 只落在案面上：井口、十二个管口都空着
-    g.beginPath();
-    g.arc(TN / 2, TN / 2, (QI_R - 0.14) * S, 0, Math.PI * 2);
-    g.arc(TN / 2, TN / 2, (LID_R - 0.02) * S, 0, Math.PI * 2, true);
-    g.clip();
-    for (const m of mouths) {
-      const [x, y] = P(m);
-      g.beginPath();
-      g.rect(0, 0, TN, TN);
-      g.arc(x, y, 0.215 * S, 0, Math.PI * 2, true);
-      g.clip();
-    }
-    // 管口一圈熏黑的焦痕（灰从管里冲出来的地方）
-    for (const m of mouths) {
-      const [x, y] = P(m);
-      g.filter = 'blur(4px)';
-      g.strokeStyle = 'rgba(26,12,6,0.5)';
-      g.lineWidth = 0.08 * S;
-      g.beginPath();
-      g.arc(x, y, 0.25 * S, 0, Math.PI * 2);
-      g.stroke();
-    }
-    g.filter = 'none';
-    // 灰线：先一层糊开的薄灰，再一道有宽窄的灰，灰里顺着走向几丝深浅（像一笔扫过去，不是撒的点）
-    for (const pc of pieces) {
-      const o = outline(pc, 2.6, 0);
-      g.filter = 'blur(6px)';
-      g.fillStyle = 'rgba(206,198,184,0.16)';
-      o.ctx2(g);
-      g.fill();
-    }
-    g.filter = 'none';
-    for (const pc of pieces) {
-      const o = outline(pc, 1, 1.4);
-      g.save();
-      g.filter = 'blur(0.8px)';
-      g.fillStyle = 'rgba(204,196,182,0.6)';
-      o.ctx2(g);
-      g.fill();
-      g.filter = 'none';
-      o.ctx2(g);
-      g.clip();
-      for (let k = 0; k < 9; k++) {
-        const off = (rnd() - 0.5) * W * 0.9;
-        const light = rnd() < 0.55;
-        g.strokeStyle = light ? `rgba(236,230,218,${0.12 + rnd() * 0.22})` : `rgba(108,100,90,${0.1 + rnd() * 0.18})`;
-        g.lineWidth = 0.8 + rnd() * 1.8;
-        const t0 = rnd() * 0.25;
-        const t1 = 0.75 + rnd() * 0.25;
-        g.beginPath();
-        g.moveTo(o.x0 + (o.x1 - o.x0) * t0 + o.nx * off, o.y0 + (o.y1 - o.y0) * t0 + o.ny * off);
-        g.lineTo(o.x0 + (o.x1 - o.x0) * t1 + o.nx * off * 1.1, o.y0 + (o.y1 - o.y0) * t1 + o.ny * off * 1.1);
-        g.stroke();
-      }
-      g.restore();
-    }
-    g.restore();
-    traceTex.needsUpdate = true;
-    // 金光层：同一个星形，细一点、软一点；压在灰上像余烬，不盖住灰（原来亮成一圈霓虹，灰线看不见）
-    const gl = glowCanvas.getContext('2d')!;
-    gl.clearRect(0, 0, TN, TN);
-    gl.save();
-    gl.beginPath();
-    gl.arc(TN / 2, TN / 2, (QI_R - 0.14) * S, 0, Math.PI * 2);
-    gl.arc(TN / 2, TN / 2, (LID_R - 0.02) * S, 0, Math.PI * 2, true);
-    gl.clip();
-    for (const pc of pieces) {
-      gl.filter = 'blur(9px)';
-      gl.fillStyle = 'rgba(255,200,120,0.3)';
-      outline(pc, 2.2, 0).ctx2(gl);
-      gl.fill();
-      gl.filter = 'blur(1.2px)';
-      gl.fillStyle = 'rgba(255,214,150,0.7)';
-      outline(pc, 0.32, 0).ctx2(gl);
-      gl.fill();
-    }
-    gl.filter = 'none';
-    gl.restore();
-    glowTex.needsUpdate = true;
+  let glintNext = 0;
+  // 灰停着的那根管脚：一圈暖光一直亮着（冷玩：不知道下一笔从哪里起）
+  const hereGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.9, 1.9).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: glowMat, color: 0xffb45c, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }),
+  );
+  hereGlow.visible = false;
+  hereGlow.renderOrder = 5;
+  root.add(hereGlow);
+  let hereAt = -1;
+  let clock = 0;
+
+  // ---- 案面上的灰线
+  const strokeMat = new THREE.MeshStandardMaterial({ map: canvasTex(strokeCanvas()), color: new THREE.Color(0.56, 0.5, 0.4), transparent: true, depthWrite: false, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const emberTex = canvasTex(emberCanvas());
+  const strokeGeo = new THREE.PlaneGeometry(1, 0.2).rotateX(-Math.PI / 2).translate(0.5, 0, 0);
+  const emberGeo = new THREE.PlaneGeometry(1, 0.62).rotateX(-Math.PI / 2).translate(0.5, 0, 0);
+  /** 余烬的底光：画完以后灰线一直带一点暖，暗案面上才读得出 */
+  const EMBER = 0.12;
+  /** 最新的那一笔比前面的亮一点，直到下一笔 */
+  const EMBER_NEW = 0.4;
+  interface Line {
+    g: THREE.Group;
+    ember: THREE.MeshBasicMaterial;
+    A: THREE.Vector3;
+    B: THREE.Vector3;
+    len: number;
+    t: number;
+    dur: number;
+    /** 走到几成（1 走完，结局那一笔 0.5） */
+    frac: number;
+    /** 亮一下还剩多少 */
+    hot: number;
+    done: (() => void) | null;
+  }
+  const lines: Line[] = [];
+  const dying: { l: Line; t: number }[] = [];
+  const mk = (a: number, b: number, dur: number, frac = 1, done: (() => void) | null = null): Line => {
+    const dir = feet[b].clone().sub(feet[a]).normalize();
+    const A = feet[a].clone().addScaledVector(dir, 0.3).setY(top + 0.026);
+    const B = feet[b].clone().addScaledVector(dir, -0.3).setY(top + 0.026);
+    const g = new THREE.Group();
+    g.position.copy(A);
+    g.rotation.y = Math.atan2(-dir.z, dir.x);
+    const ash = new THREE.Mesh(strokeGeo, strokeMat);
+    ash.renderOrder = 3;
+    const ember = new THREE.MeshBasicMaterial({ map: emberTex, color: 0xffa028, transparent: true, opacity: EMBER, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+    const em = new THREE.Mesh(emberGeo, ember);
+    em.position.y = 0.004;
+    em.renderOrder = 4;
+    g.add(ash, em);
+    root.add(g);
+    return { g, ember, A, B, len: A.distanceTo(B), t: 0, dur, frac, hot: 1, done };
   };
-  const glowCanvas = document.createElement('canvas');
-  glowCanvas.width = glowCanvas.height = TN;
-  const glowTex = canvasTex(glowCanvas);
-  const starGlowMat = new THREE.MeshBasicMaterial({
-    map: glowTex,
-    color: new THREE.Color(1.5, 1.05, 0.6),
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    polygonOffset: true,
-    polygonOffsetFactor: -5,
-    polygonOffsetUnits: -5,
-  });
-  const glow = new THREE.Mesh(trace.geometry, starGlowMat);
-  glow.rotation.x = -Math.PI / 2;
-  glow.position.y = top + 0.006;
-  glow.renderOrder = 4;
-  glow.visible = false;
-  decal.add(glow);
-  // 半空的星：一组亮线，落下时整组转、摊开
-  const starG = new THREE.Group();
-  starG.position.y = STAR_LOW - STAR_H;
-  root.add(starG);
-  // 黄钟管一道光柱：从高处落在管上，和第一关结局的光柱同一种画法（几层加色锥，中间亮、边上虚、越往上越淡）
+  const place = (l: Line) => {
+    const k = l.dur > 0 ? Math.min(1, l.t / l.dur) : 1;
+    l.g.scale.x = Math.max(1e-3, l.len * l.frac * (1 - (1 - k) * (1 - k)));
+  };
+  const scatter = (l: Line) => {
+    const reach = Math.max(0.05, l.g.scale.x);
+    const n = Math.ceil(reach / 0.22);
+    for (let i = 0; i <= n; i++) emit({ at: l.A.clone().lerp(l.B, ((i / n) * reach) / l.len), n: 5, strength: 1, flat: true });
+    dying.push({ l, t: 0 });
+  };
+
+  // ---- 结局升起来的星光：十一道细亮线，整组往上升
+  const sky = new THREE.Group();
+  sky.visible = false;
+  root.add(sky);
+  const lineMat = new THREE.MeshBasicMaterial({ map: emberTex, color: 0xffe2b4, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending });
+  const haloMat = lineMat.clone();
+  haloMat.color.set(0xff9a45);
+  const lineGeo = new THREE.PlaneGeometry(1, 0.13).rotateX(-Math.PI / 2).translate(0.5, 0, 0);
+  const haloGeo = new THREE.PlaneGeometry(1, 0.7).rotateX(-Math.PI / 2).translate(0.5, 0, 0);
+  // 缺的那一笔：升上去以后还在往前探，探到一半就断
+  const gapMat = lineMat.clone();
+  let gap: { g: THREE.Group; len: number } | null = null;
+
+  // 师父那根铜管一道光柱：从高处落在管上，和第一关结局的光柱同一种画法（几层加色锥，中间亮、边上虚、越往上越淡）
   const hzShaft = (() => {
     const c = document.createElement('canvas');
     c.width = 4;
@@ -748,139 +602,135 @@ export function buildQi(ctx: Ctx): Qi {
   hzLamp.position.set(0, top + 0.8, 4.6);
   hzLamp.target.position.set(0, top + 1.3, 0);
   root.add(hzLamp, hzLamp.target);
-  const streaks: Streak[] = [];
-  const flashT = new Array(12).fill(-1);
-  let shownSlots: readonly number[] = [];
-  const slotT = new Array(6).fill(-1);
 
   return {
     root,
     top,
     mouths,
-    luGlyph,
-    zones: { rim: rimZone, lid: lidZone, well: wellZone },
-    lid,
-    wellAt,
+    zones: { lid: lidZone, tubes: tubeZones, table: tableZone },
     huangzhong,
-    lacquer: [zitan, wellFloorMat],
+    lacquer: [zitan],
     puff(i, strength = 1) {
-      emit({ at: mouths[i], t: 0, n: Math.round(170 * strength), strength });
+      emit({ at: mouths[i], n: Math.round(170 * strength), strength });
       glowT[i] = 0;
-      puffLamp.position.copy(mouths[i]).setY(top + 0.35);
+      mouthGlow[i].visible = true;
+      puffLamp.position.copy(mouths[i]).setY(mouths[i].y + 0.35);
       lampT = 0;
     },
-    flash(i) {
-      flashT[i] = 0;
+    glint(i) {
+      const g = glints[glintNext++ % glints.length];
+      g.t = 0;
+      g.m.position.copy(feet[i]);
+      g.m.scale.y = TUBE_H[i];
+      g.m.visible = true;
     },
-    showSlots(slots) {
-      for (let k = 0; k < 6; k++) {
-        const on = k < slots.length;
-        const was = k < shownSlots.length;
-        if (on) {
-          (slotGlyphs[k].material as THREE.MeshBasicMaterial).map = slotGlyphTex[slots[k]];
-          if (!was || shownSlots[k] !== slots[k]) slotT[k] = 0;
-        } else slotT[k] = -1;
-        slotAsh[k].visible = on;
-        slotAsh[k].scale.y = 0.3;
-        (slotGlyphs[k].material as THREE.MeshBasicMaterial).opacity = on ? 0.85 : 0;
-      }
-      shownSlots = [...slots];
+    here(i) {
+      hereAt = i;
+      if (i >= 0) hereGlow.position.copy(feet[i]).setY(top + 0.03);
     },
-    scatter() {
-      for (let k = 0; k < 6; k++) {
-        if (!slotAsh[k].visible) continue;
-        const w = slotAsh[k].getWorldPosition(new THREE.Vector3());
-        root.worldToLocal(w);
-        emit({ at: w, t: 0, n: 30, strength: 0.4, out: slotDir(k) });
-        slotAsh[k].visible = false;
-        (slotGlyphs[k].material as THREE.MeshBasicMaterial).opacity = 0;
-      }
-      shownSlots = [];
-    },
-    setSink(k) {
-      for (let s = 0; s < 6; s++) {
-        slotAsh[s].scale.y = 0.3 * (1 - k);
-        (slotGlyphs[s].material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - k) + 0.6 * Math.sin(k * Math.PI);
-        if (k >= 1) slotAsh[s].visible = false;
-      }
-      if (k >= 1) shownSlots = [];
-    },
-    streak(a, b, dur, frac = 1) {
+    stroke(a, b, dur = 0.55) {
       return new Promise<void>((done) => {
-        const A = starAt(a);
-        const B = starAt(b);
-        const g = new THREE.Group();
-        g.position.copy(A);
-        g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
-        g.add(new THREE.Mesh(lineGeo, lineMat), new THREE.Mesh(haloGeo, haloMat));
-        g.scale.set(1, 1e-3, 1);
-        g.renderOrder = 9;
-        starG.add(g);
-        streaks.push({ g, a, b, A, B, len: A.distanceTo(B), t: 0, dur, frac, done, dying: -1 });
+        const l = mk(a, b, dur, 1, done);
+        place(l);
+        lines.push(l);
       });
     },
-    starLift(k) {
-      starG.position.y = (STAR_LOW - STAR_H) * (1 - k);
+    crumble(from) {
+      for (const l of lines.splice(from)) scatter(l);
     },
-    starFade(k) {
-      starG.position.y = 0;
-      // 半空的星往下沉、淡掉，案面上的灰显出来（G5 美术第二轮：结局后看不出发生过什么；第三轮：浮着的亮线带重影，像法阵）
-      lineMat.opacity = 0.7 * (1 - k);
-      haloMat.opacity = 0.22 * (1 - k) * (1 - k);
-      // 一边沉一边转半圈、摊开，落定时和案面上的灰星对齐
+    setStrokes(list) {
+      for (const l of lines.splice(0)) root.remove(l.g);
+      for (const [a, b] of list) {
+        const l = mk(a, b, 0);
+        l.hot = 0;
+        place(l);
+        lines.push(l);
+      }
+    },
+    pulse(k) {
+      if (lines[k]) lines[k].hot = 1.6;
+    },
+    half(a, b) {
+      return new Promise<void>((done) => {
+        const l = mk(a, b, 1.1, 0.5, () => {
+          lines.splice(lines.indexOf(l), 1);
+          scatter(l);
+          done();
+        });
+        place(l);
+        lines.push(l);
+      });
+    },
+    ascend(k) {
+      if (k <= 0 || k >= 1) {
+        sky.visible = false;
+        puffLamp.distance = 2.6;
+        puffLamp.intensity = 0;
+        return;
+      }
+      if (!sky.visible) {
+        sky.clear();
+        for (const l of lines) {
+          const g = new THREE.Group();
+          g.position.copy(l.A).setY(0);
+          g.rotation.y = l.g.rotation.y;
+          g.scale.x = l.len;
+          const a = new THREE.Mesh(lineGeo, lineMat);
+          const b = new THREE.Mesh(haloGeo, haloMat);
+          a.renderOrder = b.renderOrder = 9;
+          g.add(a, b);
+          sky.add(g);
+        }
+        const l = mk(STAR[11], STAR[0], 0);
+        root.remove(l.g);
+        l.ember.dispose();
+        const g = new THREE.Group();
+        g.position.copy(l.A).setY(0);
+        g.rotation.y = l.g.rotation.y;
+        const a = new THREE.Mesh(lineGeo, gapMat);
+        a.renderOrder = 9;
+        g.add(a);
+        sky.add(g);
+        gap = { g, len: l.len };
+        sky.visible = true;
+      }
       const e = k * k * (3 - 2 * k);
-      const sc = 1 + (SPREAD - 1) * e;
-      starG.rotation.y = STAR_SPIN * e;
-      starG.scale.set(sc, 1, sc);
-      decal.rotation.y = STAR_SPIN * (e - 1);
-      decal.scale.set(sc / SPREAD, 1, sc / SPREAD);
-      for (const st of streaks) {
-        st.g.position.y = st.A.y - STAR_H * 0.92 * k;
-        if (k >= 1) st.g.visible = false;
+      // 往上升，边升边立起来、长大一点，最后像挂在梁上的一颗星
+      sky.position.set(0, top + 0.1 + 10.5 * e, -5 * e);
+      sky.rotation.set(1.35 * e, 0, 0);
+      sky.scale.setScalar(1 + 0.5 * e);
+      const fade = Math.min(1, k * 6) * Math.min(1, (1 - k) * 3);
+      // 从钟前面过去的时候压暗，不像一张贴在钟上的画；过了梁再亮起来
+      const pass = 1 - 0.55 * Math.exp(-(((e - 0.38) / 0.2) ** 2));
+      lineMat.opacity = 0.75 * fade * pass;
+      haloMat.opacity = 0.3 * fade * pass;
+      if (gap) {
+        const p = (k * 4.2) % 1;
+        gap.g.scale.x = Math.max(1e-3, gap.len * 0.5 * Math.min(1, p * 1.7));
+        gapMat.opacity = Math.min(1, lineMat.opacity * 1.5) * Math.min(1, (1 - p) * 2.6);
       }
-      if (k > 0) drawTrace(streaks.map((st) => [st.a, st.b, st.frac] as const));
-      trace.visible = glow.visible = k > 0;
-      traceMat.opacity = Math.min(1, k * 1.2);
-      starGlowMat.opacity = 0.5 * k;
-      // 灰落回管口：每个星角上落一小撮
-      if (k > 0 && k < 1 && Math.random() < 0.5) {
-        const i = Math.floor(Math.random() * 12);
-        emit({ at: starAt(i), t: 0, n: 3, strength: -0.25 });
-      }
+      // 星光照在它经过的钟、梁和书架上
+      lampT = -1;
+      puffLamp.distance = 11;
+      puffLamp.position.copy(sky.position);
+      puffLamp.position.z += 0.8;
+      // 贴着案面时不点：太近，会照成一片白
+      puffLamp.intensity = 40 * fade * Math.min(1, Math.max(0, (e - 0.12) * 4));
     },
-    starRest(edges) {
-      decal.rotation.y = 0;
-      decal.scale.set(1, 1, 1);
-      drawTrace(edges);
-      trace.visible = glow.visible = true;
-      traceMat.opacity = 1;
-      starGlowMat.opacity = 0.5;
-    },
-    starClear() {
-      for (const st of streaks) starG.remove(st.g);
-      streaks.length = 0;
-      starG.rotation.y = 0;
-      starG.scale.set(1, 1, 1);
-      starG.position.y = STAR_LOW - STAR_H;
-      decal.rotation.y = 0;
-      decal.scale.set(1, 1, 1);
-      lineMat.opacity = 0.7;
-      haloMat.opacity = 0.22;
-      trace.visible = glow.visible = false;
-      traceMat.opacity = 0;
-      starGlowMat.opacity = 0;
-      traceKey = '';
-    },
+    setHz,
     hzLight(k) {
       hzLamp.intensity = 85 * k;
       hzShaft.mat.uniforms.opacity.value = 0.22 * k;
       hzShaft.m.visible = k > 0.001;
     },
-    setLid(k) {
-      lidPivot.rotation.y = -k * 1.45;
-      lidPivot.position.y = hinge.y + Math.sin(Math.min(1, k * 3) * Math.PI * 0.5) * 0.06;
-    },
     update(dt) {
+      clock += dt;
+      {
+        const m = hereGlow.material;
+        const to = hereAt >= 0 ? 0.62 + 0.14 * Math.sin(clock * 2.4) : 0;
+        m.opacity += (to - m.opacity) * Math.min(1, dt * 6);
+        hereGlow.visible = m.opacity > 0.01;
+      }
       // 点的像素大小跟着视口高、镜头视角走（窗口缩放、竖屏都对）
       const cam = ctx.stage.camera as THREE.PerspectiveCamera;
       ptsMat.uniforms.uScale.value = (ctx.stage.sceneHeight / 2) / Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
@@ -904,37 +754,55 @@ export function buildQi(ctx: Ctx): Qi {
         const tw = amax[i] > 0.5 ? 0.65 + 0.35 * Math.sin(life[i] * 23 + i) : 1;
         A[i] = Math.min(1, k * 8) * (1 - k) * (1 - k) * amax[i] * tw;
       }
-      for (const st of streaks) {
-        if (st.t < st.dur) {
-          st.t = Math.min(st.dur, st.t + dt);
-          const k = (st.t / st.dur) * st.frac;
-          st.g.scale.y = Math.max(1e-3, st.len * k);
-          // 线头上一直落着灰：这道线是灰连成的
-          const head = st.A.clone().lerp(st.B, k);
-          emit({ at: head, t: 0, n: 3, strength: 0.12 });
-          if (st.t >= st.dur) {
-            if (st.frac < 1) st.dying = 0;
-            else st.done();
+      for (const l of [...lines]) {
+        if (l.t < l.dur) {
+          l.t = Math.min(l.dur, l.t + dt);
+          place(l);
+          // 笔头上一直扬着灰：这道线是灰扫出来的
+          emit({ at: l.A.clone().lerp(l.B, l.g.scale.x / l.len), n: 3, strength: 0.12 });
+          if (l.t >= l.dur) {
+            const f = l.done;
+            l.done = null;
+            f?.();
           }
-        } else if (st.dying >= 0) {
-          // 画不回去的那一道：线头散成灰往下落，线自己缩回去
-          st.dying += dt;
-          const k = Math.min(1, st.dying / 1.4);
-          st.g.scale.y = Math.max(1e-3, st.len * st.frac * (1 - k));
-          if (Math.random() < 0.6) emit({ at: st.A.clone().lerp(st.B, st.frac * (1 - k)), t: 0, n: 4, strength: -0.3 });
-          if (k >= 1) {
-            st.dying = -1;
-            st.g.visible = false;
-            st.done();
-          }
+        }
+        if (l.hot > 0) l.hot = Math.max(0, l.hot - dt * 0.7);
+        const rest = l === lines[lines.length - 1] && hereAt >= 0 ? EMBER_NEW : EMBER;
+        const to = rest + (0.72 - rest) * Math.min(1, l.hot);
+        l.ember.opacity += (to - l.ember.opacity) * Math.min(1, dt * 9);
+      }
+      for (let i = dying.length - 1; i >= 0; i--) {
+        const d = dying[i];
+        d.t += dt;
+        const k = d.t / 0.5;
+        d.l.g.scale.z = Math.max(1e-3, 1 - k);
+        d.l.ember.opacity = EMBER * Math.max(0, 1 - k);
+        if (k >= 1) {
+          root.remove(d.l.g);
+          d.l.ember.dispose();
+          dying.splice(i, 1);
+        }
+      }
+      for (const g of glints) {
+        if (g.t < 0) continue;
+        g.t += dt;
+        const k = g.t / 3.2;
+        // 亮住一会儿再淡：眼睛从钟上移过来还看得见
+        (g.m.material as THREE.MeshBasicMaterial).opacity = k >= 1 ? 0 : 0.42 * Math.min(1, k * 12) * Math.min(1, (1 - k) * 1.8);
+        if (k >= 1) {
+          g.t = -1;
+          g.m.visible = false;
         }
       }
       for (let i = 0; i < 12; i++) {
         if (glowT[i] < 0) continue;
         glowT[i] += dt;
-        const k = glowT[i] / 1.8;
-        (mouthGlow[i].material as THREE.MeshBasicMaterial).opacity = k >= 1 ? 0 : Math.min(1, k * 10) * (1 - k) * (1 - k);
-        if (k >= 1) glowT[i] = -1;
+        const k = glowT[i] / 3.2;
+        (mouthGlow[i].material as THREE.MeshBasicMaterial).opacity = k >= 1 ? 0 : Math.min(1, k * 14) * (1 - k);
+        if (k >= 1) {
+          glowT[i] = -1;
+          mouthGlow[i].visible = false;
+        }
       }
       if (lampT >= 0) {
         lampT += dt;
@@ -945,20 +813,6 @@ export function buildQi(ctx: Ctx): Qi {
       geo.attributes.position.needsUpdate = true;
       (geo.attributes.alpha as THREE.BufferAttribute).needsUpdate = true;
       (geo.attributes.size as THREE.BufferAttribute).needsUpdate = true;
-      for (let i = 0; i < 12; i++) {
-        if (flashT[i] < 0) continue;
-        flashT[i] += dt;
-        const k = flashT[i] / 1.6;
-        (luGlyph[i].material as THREE.MeshStandardMaterial).emissiveIntensity = k >= 1 ? 0 : 1.8 * Math.sin(Math.min(1, k * 4) * Math.PI * 0.5) * (1 - k);
-        if (k >= 1) flashT[i] = -1;
-      }
-      for (let k = 0; k < 6; k++) {
-        if (slotT[k] < 0) continue;
-        slotT[k] += dt;
-        const e = Math.min(1, slotT[k] / 0.35);
-        slotAsh[k].scale.set(0.7 * e, 0.3 * e, 1.3 * e);
-        if (e >= 1) slotT[k] = -1;
-      }
     },
   };
 }

@@ -11,6 +11,7 @@
  *   scrub 沿一根轴来回拨（时辰轴）   slider 两头的推拉（纸签）
  *   fluid 连通器：几只壶之间倒水、水面齐平（第三关平水）
  *   clutch 离合：两个读数，有的动作一起带、有的只带一个，要先后错开（第三关天梯对时）
+ *   interlock 联锁：几根互相穿插的杆，交叉处得有一根是缺口才滑得过去，要先给别的杆让路（第三关水闸）
  *   permutation 几块可以两两互换位置的板，换到满足一条规则为止（第二关洛书）
  *   vehicle 一辆车在格点上走：进退、原地折、弧行，车身扫过的地方要空着（第四关《指南》入台，连续碰撞）
  *   shift 流水：只能动源头；一拍全身同时往下挪一节，下家取上家刚才的样子，离源头远的要先送（第七关流注）
@@ -99,16 +100,36 @@ const screws = {
 const clock2 = { ...wheels('l2.clock', [24, 12], [20, 5], [0, 0]), family: 'wheels' };
 
 // ------------------------------------------------------------------ 第三关（重做：水运仪象台小样）
-// 数据和走法从 src/game/level3/logic.ts import（G2）；设计见 docs/levels/L3/DESIGN.md「机关清单」。
-// 漏刻两轮、水运第一版（第三轮）的 spec 存档在 docs/levels/L3/reviews/，跑不了。
+// 数据和走法从 src/game/level3/logic.ts import；设计见 docs/levels/L3/DESIGN.md「2026-12-22 全在机器上」。
+// 2026-12-21 以前那一版（卦轮、卦牌、时牌）的 spec 存成 spec-old-2026-12-21.mjs，它的机关模型已删，跑不了。
 import {
-  DATE_START, DATE_TARGET, drainStar, GUA_START, GUA_TARGET, POT_PAIRS, POT_START, potsSolved,
-  releaseOne, siphon, SYNC_START, syncSolved, toggleLadder, toggleWeight,
+  BAR_NAME, barRange, BARS_START, drainStar, gateOpen, POT_NAME, POT_PAIRS, POT_START, potsSolved,
+  releaseOne, siphon, SYNC_START, syncSolved, toggleLadder,
 } from '../../src/game/level3/logic.ts';
 
 /**
- * 平水：日、月、星三壶（壶底 6 / 3 / 0，容量 6 / 5 / 4，开局 3 / 5 / 4），渴乌挂任意两壶，水从水面高的流向低的；
- * 星壶能整壶泄掉，「复原」回开局。星壶水面停在准线（2 格）才算平。
+ * 水闸：两根横杆、两根竖杆互相穿插，各有三档；交叉处必须有一根是缺口，否则滑不过去。
+ * 一步 = 一根杆滑到够得着的某一档。金头的竖杆抬到顶就开闸。
+ */
+const gate3 = {
+  name: 'l3.gate',
+  family: 'interlock',
+  start: BARS_START.slice(),
+  key: (s) => s.join(','),
+  decode: (k) => k.split(',').map(Number),
+  moves: (s) =>
+    s.flatMap((at, i) => {
+      const { lo, hi } = barRange(s, i);
+      const out = [];
+      for (let to = lo; to <= hi; to++) if (to !== at) out.push([`${BAR_NAME[i]}→${to}`, s.map((v, k) => (k === i ? to : v))]);
+      return out;
+    }),
+  goal: gateOpen,
+};
+
+/**
+ * 平水：日、月、星三壶（壶底 6 / 3 / 0，容量 6 / 5 / 4，开局 0 / 5 / 0），渴乌挂任意两壶，水从水面高的流向低的；
+ * 星壶能整壶放掉，摇轮回开局。星壶水面停在红线（2 格）才算对。
  */
 const fluid3 = {
   name: 'l3.fluid',
@@ -120,19 +141,20 @@ const fluid3 = {
     const out = [];
     for (const [i, j] of POT_PAIRS) {
       const t = siphon(s, i, j);
-      if (t) out.push([`渴乌${i}${j}`, t]);
+      if (t) out.push([`${POT_NAME[i]}接${POT_NAME[j]}`, t]);
     }
     const d = drainStar(s);
-    if (d) out.push(['泄星壶', d]);
-    if (s.join() !== POT_START.join()) out.push(['复原', POT_START.slice()]);
+    if (d) out.push(['放星壶', d]);
+    if (s.join() !== POT_START.join()) out.push(['从头来', POT_START.slice()]);
     return out;
   },
   goal: potsSolved,
 };
 
 /**
- * 天梯对时：[首斗差几斗, 机轮差几辰, 天梯, 枢权]，开局 [7, 3, 0, 0]。放一斗：挂权走一斗、不挂冲两斗；天梯挂着机轮跟着走。
- * 天梯挂着时两轮差值不变、摘着时机轮不动：只靠一种挂法一直放永远对不齐（7 ≢ 3 mod 12）。spec 里标 sweep（操作）。
+ * 对时：[红斗差几格, 画轮差几格, 链子]，开局 [7, 3, 0]。走一格：水轮走一斗，链子挂着画轮跟着走一幅。
+ * 链子挂着时两轮差值不变、摘着时画轮不动：一种挂法一直按住永远对不齐（7 ≢ 3 mod 12）。spec 里标 sweep（操作）。
+ * 这里一步 = 走一格；玩家按住是连着走的，手上的次数见 docs/levels/L3/logic.check.mjs。
  */
 const sync3 = {
   name: 'l3.sync',
@@ -141,18 +163,11 @@ const sync3 = {
   key: (s) => s.join(','),
   decode: (k) => k.split(',').map(Number),
   moves: (s) => [
-    ['放一斗', releaseOne(s)],
-    [s[2] ? '摘天梯' : '挂天梯', toggleLadder(s)],
-    [s[3] ? '摘权' : '挂权', toggleWeight(s)],
+    ['走一格', releaseOne(s)],
+    [s[2] ? '摘链' : '挂链', toggleLadder(s)],
   ],
   goal: syncSolved,
 };
-
-/** 天池闸：上下两只卦轮（先天次序，只刻卦名），开局上离下坎（未济），目标上坤下震（地雷复）；按闸钮才验 */
-const gua3 = { ...wheels('l3.gua', [8, 8], GUA_START.slice(), GUA_TARGET.slice()), family: 'wheels' };
-
-/** 时牌：日柱 60、时干 10，开局甲子·甲，目标丁亥（癸酉朔 + 14）·庚；分盘反馈 */
-const date3 = { ...wheels('l3.date', [60, 10], DATE_START.slice(), DATE_TARGET.slice()), family: 'wheels' };
 
 // ------------------------------------------------------------------ 第三关旧版（spec-old.mjs 用）
 // 时辰轴：酉…卯 共 7 站（clepsydra.ts HOURS），水轮画圈一格走半个时辰 → 13 档；
@@ -173,7 +188,7 @@ const hour3 = {
 const dial4 = { ...wheels('cut4.dial', [4], [0], [2]), family: 'wheels' };
 const tab4 = { ...wheels('cut4.tab', [2], [1], [0], false), family: 'slider' };
 
-export const MECHS = { lock, gears, shell, key, rings, screws, clock2, fluid3, sync3, gua3, date3, hour3, dial4, tab4 };
+export const MECHS = { lock, gears, shell, key, rings, screws, clock2, gate3, fluid3, sync3, hour3, dial4, tab4 };
 
 // ------------------------------------------------------------------ 第二关重做（只追加在这里）
 // 数据从 src/game/level2/logic.ts import（G2）；import 声明会提升，写在这一节里不影响上面的 screws。
@@ -181,10 +196,10 @@ export const MECHS = { lock, gears, shell, key, rings, screws, clock2, fluid3, s
 
 /**
  * 洛书：高几上一面式盘的圆天盘，九块铜牌刻点数（一至九），嵌在浅槽里，提起一块放进另一格就两块换位。
- * 天盘沿刻「纵横十五」——横、竖、两斜都要合十五，屉才开、天盘才松开可转（第五轮：天盘松开后是定时用的算具，不再有第二道锁）。
+ * 天盘沿刻「纵横十五」——横、竖、两斜都要合十五，屉才开。
  * 开局一二三 / 四五六 / 七八九，中宫不铆死；合十五的摆法有 8 种，都认。
  */
-import { CLOCK_START, CLOCK_TARGET, isLevel, LUOSHU_START, luoshuSolved, SCREW_MAX, SCREW_START, swapTiles } from '../../src/game/level2/logic.ts';
+import { isLevel, lightThrough, LUOSHU_START, luoshuSolved, RING_N, RING_START as MOON_START, SCREW_MAX, SCREW_START, swapTiles, turnRings } from '../../src/game/level2/logic.ts';
 const luoshu2 = {
   name: 'l2.luoshu', family: 'permutation', start: LUOSHU_START,
   key: (s) => s.join(''),
@@ -193,57 +208,47 @@ const luoshu2 = {
 };
 Object.assign(MECHS, { luoshu2 });
 
-// 第二关第五轮 · 方案 G：定时两环改刻十二律（月）和十二辰（时），各 12 格。目标 黄钟·子（= 冬至·夜半，交接契约不变）。
-// 开局不停在黄钟、也不停在子（H15）。原来的 clock2（24 节气 × 12）留在上面没删：spec-old 还用它。
-const clockLv2 = { ...wheels('l2.clockLv', [12, 12], CLOCK_START, CLOCK_TARGET), family: 'wheels' };
-Object.assign(MECHS, { clockLv2 });
-
-// ------------------------------------------------------------------ 第四关《指南》（G1 第四轮，2026-12-09 恢复；G2 改成从 src/game/level4/logic.ts import）
 /**
- * 入台：台（车场上车的比例的一件石器）。指南车要倒上台、车头（辕）向南，木人还得正指南。设计见 docs/levels/L4/DESIGN.md。
- * 车身：两个矩形——车厢（横向半宽 1.2，前后各 1.2）+ 辕（从车厢前沿往前 1.8，半宽 0.25），外扩 PAD。
- * 碰撞：转动每 1° 查一次、直行每 0.1 格查一次，矩形对方格用分离轴判重叠（离转心最远的点约 4.5，1° 挪约 0.08，
- *   两次采样之间最多漏查半步约 0.04 < PAD；第四轮 spec 复核用 0.05° / 0.01 细采样逐条比对过，结果一样）。
- * 车的中心（两轮轴中点）在整数格点上；轮距 2（两轮在中心左右各 1）。
- *   进 / 退：直走一格。
- *   折（原地折，燕肃法）：往一只轮下垫轫，绕这只轮转 90°——木人准。轫垫在沙上打滑：这只轮所在的格是沙地就折不了。
- *   弧：斜拖车辕，绕离中心 3 的点转 90°（内轮半径 = 轮距）——离合只量外轮，木人多转一个直角。按车转方向记账（顺 +1 / 逆 −1），
- *       所以两段车转方向相反的弧，木人的偏差正好抵消。都能倒着做。「复」回到台门口开局（木人正）。
- * 为什么用沙地（第四轮）：第四轮初稿靠台前山石挡原地折，spec 复核验算余量只有 0.03 格（真车身只折就挤进去了），
- *   约 1.7 万张同模板的图里没有一张稳的；两格大石的模板也扫不出来。改成「沙上垫不住轫」：能不能折是看得见的地面，不靠发丝几何。
- * 结构：车头要转半圈（北 → 南），木人的偏差等于弧的累计转向，所以半圈只能靠原地折，折只能在石板上（台门口一带、东边一条）；
- *   沙地上只能弧，要让弧正负相消。
- * 布局（随机扫的，临时脚本）：只用原地折到不了；只管车位 12 步（木人差两格，指北）；木人要正，最少 16 步，最短解 2 个
- *   （差在中间一格「退」放在弧前还是弧后）。728 态、乱拨 < 0.01%、没有死局。
- * 容差（第五轮 spec 复核验算）：PAD 0–0.22、车厢 ±10%、辕长 1.4–2.2 之内，最少 16 步、只折到不了都不变。
- *   PAD 取 0.09：PAD 0.06 时约 40 条弧离台场南沿只差 0.0055 格（辕尖扫过半径约 4.508），0.09 落在两组临界（0.08、0.106）之间。
- * 承重的不只是台墙：台场外沿（W、H 的边）也是墙——南、西沿往外挪约 0.56 格，只用原地折 10 步就进去了；去掉沙地规则，只折 8 步就进。
- *   G2 外沿要做成看得见的矮沿，撞上时和台墙一样亮。
- * G2 起模型搬进 src/game/level4/logic.ts（L4_DOCK、tryMove），这里 import；游戏整步先判碰撞再播动画；画面上的车身照含 PAD 的框画。
+ * 月光穿环（2026-12-22）：三道环各缺一口，只有外环推得动，拨齿顶着挡条才带得动里面那道。
+ * 一步 = 一笔（往一个方向推到停手）。状态只看外环朝哪儿、两道环各落后多少，转过几圈不算。
  */
-import { DOCK_START, dockSolved, L4_DOCK, MOVES as L4_MOVES, tryMove as l4Try } from '../../src/game/level4/logic.ts';
-export { L4_DOCK };
+const moon2 = {
+  name: 'l2.moon', family: 'interlock', start: MOON_START,
+  key: (s) => [((s[0] % RING_N) + RING_N) % RING_N, s[1] - s[0], s[2] - s[1]].join(','),
+  moves: (s) => { const out = []; for (let d = 1; d <= 32; d++) for (const g of [1, -1]) out.push([`${g > 0 ? '逆' : '顺'}${d}`, turnRings(s, g * d)]); return out; },
+  goal: (s) => lightThrough(s) === 3,
+};
+Object.assign(MECHS, { moon2 });
+
+// ------------------------------------------------------------------ 第四关《司南》（2026-12-21 重做，模型在 src/game/level4/logic.ts）
+/**
+ * 让木人不回头：三根轴（中间两根、木人的）、四只齿轮（12、24、36、36）。车转 1 度，木人在屋里偏 1 ± 24 / 木人轴齿数 度；要 0。
+ * 走法：取下一只；从手里、备件槽、工具架或别的轴上装一只（轴上原来那只换到手里）。
+ * 25 种装法（两只 36 齿一样、中间两根轴先后不论），2 种对。旧版的入台模型（dock4）随旧设计一起删了，见 git 历史 ee06ef7。
+ */
+import { act as l4Act, GEARS as L4_GEARS, slotsOf as l4Slots, START as L4_START, steady as l4Steady } from '../../src/game/level4/logic.ts';
 {
-  // 模型在 src/game/level4/logic.ts（tryMove：连续扫掠、沙上垫不住轫）；这里只包成求解器要的样子，外加「复」回台门口
-  const start = DOCK_START.slice();
-  const dock4 = {
-    name: 'l4.dock',
-    family: 'vehicle',
+  const start = l4Act(L4_START, { do: 'pull' }).s;
+  const chi4 = {
+    name: 'l4.chi',
+    family: 'gears',
     start,
-    key: (s) => s.join(','),
-    decode: (k) => k.split(',').map(Number),
+    key: (s) => L4_GEARS.map((g) => (typeof s.gear[g] === 'number' ? s.gear[g] : '-')).join(''),
     moves: (s) => {
       const out = [];
-      for (const m of L4_MOVES) {
-        const r = l4Try(L4_DOCK, s, m);
-        if (r.ok) out.push([m, r.to.slice()]);
+      for (const gear of L4_GEARS) {
+        const r = l4Act(s, { do: 'take', gear });
+        if (!r.why && typeof s.gear[gear] === 'number') out.push([`取${gear}`, r.s]);
+        for (const slot of [0, 1, 2]) {
+          const p = l4Act(s, { do: 'put', gear, slot });
+          if (!p.why) out.push([`装${gear}→${slot}`, p.s]);
+        }
       }
-      if (s.join() !== start.join()) out.push(['复', start.slice()]);
       return out;
     },
-    goal: (s) => dockSolved(s),
+    goal: (s) => l4Steady(l4Slots(s)),
   };
-  Object.assign(MECHS, { dock4 });
+  Object.assign(MECHS, { chi4 });
 }
 
 // ------------------------------------------------------------------ 第四关《地动》（已砍，2026-12-09 G1 不通过；留作后面的灵感，见 docs/levels/cut-L4-didong/）
@@ -344,8 +349,8 @@ Object.assign(MECHS, { men5, bi5, focus5 });
 
 // ------------------------------------------------------------------ 第八关《尘封》（终章；G2 2026-12-10 起从 src/game/level8/logic.ts import）
 /**
- * 以镜照之：透光镜放在哪个托上、铜人心在不在、铜人面朝哪（八方）、左臂（垂 / 平 / 举），然后让小样放水走一夜。
- * 一夜是一整步：酉到寅一口气走完（15 秒，回拨 2 秒），夜里什么都扳不动。设计见 docs/levels/L8/DESIGN.md「机关清单」。
+ * 以镜照之：透光镜放在哪个托上、铜人心在不在、铜人面朝哪（八方），然后让小样放水走一夜。左臂不归玩家扳：镜在手里、心在就平伸（2026-12-22）。
+ * 一夜是一整步：酉到寅一口气走完（11 秒，回拨 1.2 秒），夜里什么都扳不动。设计见 docs/levels/L8/DESIGN.md「机关清单」。
  * 走法和「只有面南、左臂平才照到匣」都在 logic.ts；那一条由 docs/levels/L8/logic.check.mjs 用几何核（月柱、镜面斜角、落点）。
  */
 import { AIM as L8_AIM, L8_ARM, L8_FACE, L8_HOLD, L8_LIT, L8_START, L8_ZHAO_START, l8Goal, l8InColumn, l8Moves } from '../../src/game/level8/logic.ts';

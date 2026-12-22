@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { ease, tween, wait } from '../../engine/tween';
 import type { Room } from '../room';
 import type { L3Env } from './env3';
-import { L3_FLAG, L3_SAVE } from './logic';
+import { L3_FLAG } from './logic';
 import { onTable } from './station3';
 
 /** 窗棂：光斑里的那几道格子 */
@@ -78,9 +78,12 @@ function shaftMat(color: THREE.Color): THREE.ShaderMaterial {
 
 const lerp = THREE.MathUtils.lerp;
 
+/** 结局停在报时轮的第几幅：3 = 日出（0 是满月当头） */
+const DAWN_SCENE = 3;
+
 /**
- * 六、结局：抽出止轮签，枢轮一斗一斗地走，机轮一辰一辰地转：子 → 丑 → 寅；
- * 到寅，木人举起泰卦（三阳开泰），晨钟三响，窗棂发白，第一缕晨光照上案面。
+ * 四、结局：抽出系红穗的竹签，两只轮子自己一格一格地走：月往西落、落山、日出；
+ * 木人举起牌，晨钟三响，窗棂发白，第一缕晨光照上案面。
  * 晨光沿用旧版第三关的窗棂光斑 + 光柱（用户夸过的那一套），从左边的窗斜照到案右的小样上。
  */
 export function setupFinale(
@@ -102,7 +105,7 @@ export function setupFinale(
   const scene = stage.scene;
 
   const SUN_FROM = onTable(-17, 13, 9);
-  // 晨光落在阁门前举牌的木人身上（地天泰），光斑的边扫过小样的座
+  // 晨光落在阁门前举牌的木人身上，光斑的边扫过小样的座
   const SUN_AT = onTable(4.9, 1.0, 3.15);
   const cookie = latticeTex();
   const sunSpot = new THREE.SpotLight(0xffc48c, 0, 0, 0.13, 0.3, 0);
@@ -155,23 +158,22 @@ export function setupFinale(
     m.moon = lerp(base.moon, 0.3, k);
     m.candle = base.candle * (1 - THREE.MathUtils.smoothstep(k, 0.25, 0.7));
     m.dust = lerp(base.dust, 2.6, k);
-    m.wall.setRGB(lerp(base.wall.r, 3.1, k), lerp(base.wall.g, 2.0, k), lerp(base.wall.b, 1.15, k));
     parts.lamps.forEach((l, i) => (l.intensity = base!.lamps[i] * (1 - 0.6 * k)));
-    room.applyMood();
+    room.hour('平旦', k);
   };
   stage.onUpdate((_dt, t) => {
     if (sunShaft.visible) (sunShaft.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
   });
 
   const nextLevel = nextChapter(ctx, 4);
-  const ready = () => has(L3_FLAG.sync) && has(L3_FLAG.xiaoxi) && has(L3_FLAG.date);
+  const ready = () => has(L3_FLAG.sync);
   const finale = async () => {
     state.set(L3_FLAG.finale);
     input.locked = true;
     busy.on = true;
     if (ctx.lensOn) hud.onLens?.();
     // 抽签：先给一句，别让第一下看着像没反应（冷玩第三轮）
-    hud.say('抽出止轮签——', 2);
+    hud.say('竹签抽出来了。', 2);
     sfx.slide(0.4, 0.7);
     await tween(0.7, (k) => {
       parts.pin.position.y = 0.02 + 0.5 * k;
@@ -180,15 +182,14 @@ export function setupFinale(
     parts.pin.visible = false;
     await rig.go('esc', 1.4);
     await wait(0.8);
-    // 子 → 丑 → 寅：一斗一辰
-    hud.say('子时 · 地雷复', 2.2);
-    await wait(1.6);
-    await parts.stepRun();
-    hud.say('丑时 · 地泽临', 2.2);
-    await wait(1.8);
-    await parts.stepRun();
-    hud.say('寅时 · 平旦', 2.2);
-    await wait(0.8);
+    // 三格三幅：月往西落、落山、日出
+    const SAY = ['月亮往西落。', '月亮落到了山后头。', '日出。'];
+    for (let i = 0; i < DAWN_SCENE; i++) {
+      void parts.stepRun();
+      await wait(0.5);
+      hud.say(SAY[i], 2);
+      await wait(1.3);
+    }
     await rig.go('muren', 2.2);
     await parts.raise();
     // 晨钟
@@ -208,29 +209,16 @@ export function setupFinale(
     else void rig.go('dawnStay3', 3.5);
   };
 
-  /** 十二个牌座都放了牌（对不对不说：合门才验） */
-  const full = () => {
-    const st = state.get<(number | null)[] | null>(L3_SAVE.seats, null);
-    return !!st && st.length === 12 && st.every((v) => v !== null);
-  };
-  const told = { n: 0 };
   input.add(parts.pinHit, {
+    name: '系红穗的竹签',
     views: ['esc'],
     enabled: () => active() && !busy.on,
     onClick: () => {
       if (ready()) return void finale();
       sfx.deny();
-      told.n++;
-      // 说出还差哪几处（只说哪件东西不对，不说怎么对）：冷玩里「没对好」三个字让人在整座小样上乱点了三十多下；
-      // 一次说全：只说头一处，别的几处要等前面的好了才冒出来（冷玩第三轮）
-      const why: string[] = [];
-      if (!has(L3_FLAG.pots)) why.push('龙口一滴水也不出，枢轮推不动');
-      else if (!has(L3_FLAG.sync)) why.push(`对时没对上（${parts.why().join('，')}）`);
-      if (!has(L3_FLAG.xiaoxi)) why.push(full() ? '阁门还没合上' : '阁门里机轮的十二个牌座还没排好、门还没合上');
-      if (!has(L3_FLAG.date)) why.push('顶层的时牌还没报出是哪一夜');
-      const w = why.join('；') + '。';
-      const text = told.n === 1 ? `天衡上插着一根竹签，系着红穗——师父的止轮签。这会儿抽了，小样也走不准：${w}` : `还没好：${w}`;
-      hud.say(text, Math.max(6, 2 + text.length * 0.13));
+      // 说出还差哪几处（只说哪件东西不对，不说怎么对）
+      const why = has(L3_FLAG.pots) ? parts.why().join('，') : '龙头还不滴水';
+      hud.say(`一根竹签别着横梁，系着红穗，是师父插的。这会儿抽了，这架钟也走不准：${why}。`, 5.5);
     },
   });
 
@@ -238,7 +226,7 @@ export function setupFinale(
     /** 读档到结局 */
     restore: () => {
       parts.pin.visible = false;
-      parts.setRun(2);
+      parts.setRun(DAWN_SCENE);
       parts.setRaised();
       applyDawn(1);
       hud.setChrome(false);
@@ -247,11 +235,11 @@ export function setupFinale(
     },
     /**
      * 读档时后面的关已经接手（l4_start 立了）：晨光、镜头、结局按钮都不摆，但小样自己要是走完以后的样子——
-     * 签抽掉了、机轮停在寅、木人举着泰牌（不读档直接进第四关时就是这样；第八关的 chime 也当木人是举着的）
+     * 签抽掉了、报时轮停在日出、木人举着牌（不读档直接进第四关时就是这样；第八关的 chime 也当木人是举着的）
      */
     settle: () => {
       parts.pin.visible = false;
-      parts.setRun(2);
+      parts.setRun(DAWN_SCENE);
       parts.setRaised();
     },
     /** 第四关接手：第三关的晨光（日斑、光柱）收掉，第四关自己有窗下的晨光 */

@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { buildJadeDisc } from '../items';
 import { box, canvasTex, FONT_SEAL, fretCanvas, inlay, lathe, shadowed } from '../mats';
-import { CHEN, LV_SHORT } from './logic';
+import { FINGER_AT, FINGER_HALF, RING_N, stopArc } from './logic';
 import { jadeL2, useL2Tex } from './tex2';
 
 /**
  * 案旁高几上的浑仪。结构照着传世浑仪简化：
  *   水趺（十字底座，带水槽与四根螺柱）→ 四根云龙柱 → 六合仪（地平环 + 子午双环，固定）
- *   → 极轴上套着定时两环（外环十二律、内环十二辰，和第一关匣顶中环、外环同一套字）→ 最里面是四游仪（璇玑）与玉衡（窥管）。
+ *   → 极轴上一只承盘托着三道同心环，各缺一口（月光从缺口里平着射进来）→ 最里面是四游仪（璇玑）与玉衡。
  * 本文件只管造型和「把某个量摆到某个值」；谁能动、何时动，在 level2.ts。
  *
  * 局部坐标：+Y 朝上，-Z 是仪器的「北」（北辰的方位）。这个世界里东在 -X、西在 +X（跟着匣子的青龙/白虎走）。
@@ -28,9 +28,18 @@ export const SCREW_DIR: [number, number][] = [
 ];
 const ARM_LEN = 2.45;
 
-/** 金针在极轴架里的方位角（自局部 +Z 起，向 +X 偏） */
-export const POINTER_AT = Math.PI / 6;
-
+/** 一格的弧度 */
+export const RING_STEP = (Math.PI * 2) / RING_N;
+/** 三道环 [外, 中, 内] 各自的内外半径。玉衡两端离环心 1.45，内环让开它 */
+export const RING_R: readonly (readonly [number, number])[] = [
+  [1.86, 2.02],
+  [1.68, 1.82],
+  [1.5, 1.64],
+];
+/** 环高（顺着极轴）的一半 */
+const RING_H = 0.1;
+/** 缺口半宽 */
+const GAP = 0.155;
 
 /**
  * 平环：躺在 XY 平面里、法线朝 Z 的扁环。
@@ -275,8 +284,8 @@ export interface Armillary {
   drawerBay: THREE.Group;
   eye: THREE.Object3D;
   coreZone: THREE.Mesh;
-  dateRing: THREE.Group;
-  hourRing: THREE.Group;
+  /** 三道缺口环 [外, 中, 内]：绕局部 +Y（极轴）转，转角 0 时缺口朝局部 +Z */
+  rings: THREE.Group[];
   jade: THREE.Object3D;
   base: THREE.Group;
   /** 四游仪（璇玑）整组、赤纬架（玉衡装在它上面，局部 +Y 就是衡所指）、玉衡、极轴架 */
@@ -288,16 +297,14 @@ export interface Armillary {
   /** 四根螺柱的高度（0..6）→ 螺柱、浮标、水面、整体的歪斜 */
   /** rot：四个旋钮此刻的转角（拧到一半时带着余量）；不给就按格数摆 */
   setLevel(h: number[], wet: number, rot?: number[]): void;
-  /** 罩住两环的一圈（当「凑近定时」的点击区） */
-  timeZone: THREE.Mesh;
-  /** 跨在两环上的金针框（点它推合两环） */
-  pointer: THREE.Group;
-  /** 推合之后的刻缝与镜下合符 */
-  seam: THREE.Group;
+  /** 三道环缺口两侧包金的材质 [外, 中, 内] */
+  cheeks: THREE.MeshStandardMaterial[];
+  /** 四条龙：正对三环时，挡在镜头前的两条要淡开 */
+  dragons: THREE.Group[];
+  /** 罩住三道环的一圈（凑近三环的点击区） */
+  ringZone: THREE.Mesh;
   /** 极轴出地的角度（弧度） */
   setPolar(phi: number): void;
-  setDate(angle: number): void;
-  setHour(angle: number): void;
   /** 四游仪：绕极轴的转角 alpha、玉衡离赤道的角度 delta */
   setAim(alpha: number, delta: number): void;
   showCore(on: boolean): void;
@@ -619,6 +626,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
   finMat.roughness = 0.5;
   const RING_Y = CY - BH - 0.05; // 地平环的底面
   const UP = new THREE.Vector3(0, 1, 0);
+  const dragons: THREE.Group[] = [];
   for (let i = 0; i < 4; i++) {
     const a = Math.PI / 4 + (i * Math.PI) / 2;
     const g = new THREE.Group();
@@ -704,6 +712,7 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     cloud.scale.set(1.25, 1, 1);
     g.add(cloud);
     tiltG.add(g);
+    dragons.push(g);
   }
 
   // ---------- 六合仪 ----------
@@ -744,178 +753,138 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     axisG.add(collar);
   }
 
-  const S = 2.1;
-
-  // 律环（外）：赤道面里一道宽环，带一道二分环。
-  // 旧版的黄道环删了：它从「冬至」那半圈斜过去，是指路（H15）
-  const dateRing = new THREE.Group();
-  axisG.add(dateRing);
-  const dBand = band(1.78, 2.0, 0.07, mats.bronze, ringFace);
-  dBand.rotation.x = Math.PI / 2;
-  dateRing.add(dBand);
-  // 二分环：过两极，把环撑住
-  const colure = band(1.83, 1.95, 0.045, mats.bronzeDark);
-  dateRing.add(colure);
-  const dC = ringCanvas(S, 1.89, [], 10, { ticks: [12, 1.81, 1.97] });
-  const dTicks = flatDecal(dC, S, goldInlay(dC));
-  dTicks.position.y = 0.05;
-  dateRing.add(dTicks);
-  // 十二律的简称（黄 大 太 夹……），字形与第一关匣顶中环一样
-  const jq = ringCanvas(S, 1.89, LV_SHORT, 84);
-  const jqGold = flatDecal(jq, S, goldInlay(jq, 0.7));
-  jqGold.position.y = 0.056;
-  dateRing.add(jqGold);
-
-  // 辰环（内）
-  const hourRing = new THREE.Group();
-  axisG.add(hourRing);
-  const hBand = band(1.5, 1.74, 0.07, gilt, ringFaceGilt);
-  hBand.rotation.x = Math.PI / 2;
-  hourRing.add(hBand);
-  const hC = ringCanvas(S, 1.62, [], 10, { ticks: [12, 1.52, 1.72] });
-  const hTicks = flatDecal(hC, S, goldInlay(hC));
-  hTicks.position.y = 0.05;
-  hourRing.add(hTicks);
-  const sc = ringCanvas(S, 1.62, CHEN, 84);
-  const scGold = flatDecal(sc, S, goldInlay(sc, 0.7));
-  scGold.position.y = 0.056;
-  hourRing.add(scGold);
-  // 刻度、字的贴花是盖住整个圆盘的方形平面：射线打在透明处也算点中了环（点璧心、点中间空白，环会跳格）。
-  // 贴花不接射线，点环只靠环带本身和下面那圈看不见的粗环
-  // 二分环也一样：它过两极，正好横穿璧心，点璧心会被它接住、外环跳格
-  for (const d of [dTicks, jqGold, hTicks, scGold, colure]) d.raycast = () => {};
-  // 环上的大字不进镜下层：举镜时只有刻缝里的合符亮，不被二十四个大字抢了眼
-  // 两道环各套一圈看不见的粗环，好抓
-  for (const [ring, r] of [
-    [dateRing, 1.89],
-    [hourRing, 1.62],
-  ] as [THREE.Group, number][]) {
-    const grip = new THREE.Mesh(new THREE.TorusGeometry(r, 0.16, 8, 48), new THREE.MeshBasicMaterial({ visible: false }));
-    grip.rotation.x = Math.PI / 2;
-    ring.add(grip);
+  // 承盘：赤道面里一只薄盘托着三道环，四只托脚搭在子午环上。压暗一档，缺口和拨齿才跳得出来
+  const trayMat = mats.bronzeDark.clone();
+  trayMat.color.multiplyScalar(0.12);
+  trayMat.roughness = 0.9;
+  const tray = band(1.46, 2.06, 0.05, trayMat);
+  tray.rotation.x = Math.PI / 2;
+  tray.position.y = -RING_H - 0.06;
+  axisG.add(tray);
+  for (const rim of [1.46, 2.06]) {
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(rim, 0.018, 8, 96), mats.bronze);
+    lip.rotation.x = Math.PI / 2;
+    lip.position.y = tray.position.y + 0.02;
+    axisG.add(shadowed(lip));
+  }
+  for (let i = 0; i < 4; i++) {
+    const foot = box(0.05, 0.05, 0.26, mats.bronze, 0.01);
+    foot.rotation.y = (i * Math.PI) / 2;
+    foot.position.set(Math.sin((i * Math.PI) / 2) * 2.17, tray.position.y, Math.cos((i * Math.PI) / 2) * 2.17);
+    axisG.add(foot);
   }
 
-  // 金针：跨在两道环上的指标。它不在子午圈里——那儿正好被子午双环挡住——
-  // 而是偏开 POINTER_AT，由一段细弧连回子午环。
-  // 要一眼找得到：一副框住两环各一格的金框，框外一枚朝里指的针、针尾一粒朱砂；全都微微自发光
-  const pointer = new THREE.Group();
-  const needleMat = mats.gold.clone();
-  needleMat.emissive = new THREE.Color(0xffb44a);
-  needleMat.emissiveIntensity = 0.6;
-  const PY = 0.105;
-  for (const sx of [-1, 1]) {
-    const rail = box(0.024, 0.03, 0.62, needleMat);
-    rail.position.set(sx * 0.225, PY, 1.75);
-    pointer.add(rail);
-  }
-  for (const z of [1.45, 1.76, 2.05]) {
-    const capBar = box(0.474, 0.03, 0.024, needleMat);
-    capBar.position.set(0, PY, z);
-    pointer.add(capBar);
-  }
-  const needle = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.4, 4), needleMat);
-  needle.scale.z = 0.4;
-  needle.rotation.x = -Math.PI / 2;
-  needle.position.set(0, PY, 2.28);
-  pointer.add(shadowed(needle));
-  const bead = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), new THREE.MeshPhysicalMaterial({ color: 0xc02a1e, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1, emissive: 0x7a1208, emissiveIntensity: 0.8 }));
-  bead.position.set(0, PY, 2.52);
-  pointer.add(bead);
-  const inner = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.22, 4), needleMat);
-  inner.scale.z = 0.4;
-  inner.rotation.x = Math.PI / 2;
-  inner.position.set(0, PY, 1.33);
-  pointer.add(inner);
-  // 框里是空的：点框中间也要算点到金针框（不然点到下面的环上）
-  const hit = box(0.474, 0.05, 0.62, new THREE.MeshBasicMaterial({ visible: false }));
-  hit.position.set(0, PY, 1.75);
-  hit.castShadow = hit.receiveShadow = false;
-  pointer.add(hit);
-  pointer.rotation.y = POINTER_AT;
-  axisG.add(pointer);
-  // 推合之后两环相接处的刻缝（一道细金线），和刻缝里只在镜下显形的合符（H6）
-  const seam = new THREE.Group();
-  seam.rotation.y = POINTER_AT;
-  seam.visible = false;
-  axisG.add(seam);
-  {
-    // 刻缝：两环相接那一圈（半径 1.76），金针框左右各露出一段细金线
-    const sMat = mats.gold.clone();
-    sMat.emissive = new THREE.Color(0xffc45a);
-    sMat.emissiveIntensity = 1.8;
-    const SEAM_R = 1.76;
-    const HALF = (26 * Math.PI) / 180;
-    const slitGeo = new THREE.TorusGeometry(SEAM_R, 0.013, 6, 64, HALF * 2);
-    slitGeo.rotateX(Math.PI / 2);
-    slitGeo.rotateY(-(Math.PI / 2 - HALF));
-    const slit = new THREE.Mesh(slitGeo, sMat);
-    slit.position.y = 0.05;
-    seam.add(slit);
-    // 合符：只在镜下显形的两列竖字，跨在两环上。框左「大角」、框右「角宿」——要认的两颗星。
-    // 2026-12-20 用户定：寻星不再量度数、不再输坐标，合符改成给星名和先后。
-    // 放在 ±15°：环上的大字每 30° 一个（推合时两环的大字对齐），这里正好是空当
-    const N = 2048;
-    const c = document.createElement('canvas');
-    c.width = c.height = N;
-    const g = c.getContext('2d')!;
-    const U = N / (2 * S);
-    g.translate(N / 2, N / 2);
-    g.fillStyle = '#fff';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    const CH = 0.126;
-    g.font = `600 ${Math.round(CH * U)}px ${FONT_SEAL}`;
-    // 描一圈边，字画粗一点：镜下要一眼读得出
-    g.strokeStyle = '#fff';
-    g.lineWidth = Math.round(CH * U * 0.08);
-    g.lineJoin = 'round';
-    const D2R = Math.PI / 180;
-    // outside：缝外（律环上）排几个字，其余排在缝里侧。缝永远落在两个字之间：
-    // 旧排法五个字按中点对缝，「百」正压在发亮的缝上、「去」探出律环外沿到 2.07（2026-12-12 冷玩：这一行认不出）
-    // 「一」只有一横，占半格：末一个「度」就留在旧排法的位置（半径 1.512，大半在辰环的环面上），不再往环内沿外面悬
-    const tall = (ch: string) => (ch === '一' ? 0.5 : 1);
-    const column = (text: string, phi: number, outside: number) => {
-      const chars = [...text];
-      let r = SEAM_R + (outside - 0.5) * CH * 1.05;
-      chars.forEach((ch, k) => {
-        // 从外往里读
-        if (k) r -= ((tall(chars[k - 1]) + tall(ch)) / 2) * CH * 1.05;
-        g.save();
-        g.translate(Math.sin(phi) * r * U, Math.cos(phi) * r * U);
-        g.rotate(Math.PI - phi); // 字头朝外
-        g.strokeText(ch, 0, 0);
-        g.fillText(ch, 0, 0);
-        g.restore();
-      });
-    };
-    column('大角', 23 * D2R, 2);
-    // 两列的头一个字齐平，都不出律环外沿
-    column('角宿', -23 * D2R, 2);
-    const m = flatDecal(c, S, ctx.lens.glowMat(canvasTex(c), 0x8fe9ff, 1.5));
-    m.position.y = 0.07;
-    seam.add(m);
-    ctx.lens.add(m);
-  }
-  {
-    const pts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 12; i++) {
-      const a = (i / 12) * POINTER_AT;
-      pts.push(new THREE.Vector3(Math.sin(a) * 2.07, 0.15, Math.cos(a) * 2.07));
+  // 三道缺口环：外环鎏金（带把手的那道）、中环乌铜、内环青铜，相邻两道一眼分得开。
+  // 拨齿（朱漆）长在外面那道环的顶面上，伸进来悬在里面那道的上方；挡条（金）立在里面那道的顶面上，两样高低相同，撞得上。
+  const ringTrim = mats.gold.clone();
+  ringTrim.emissive = new THREE.Color(0xffb44a);
+  ringTrim.emissiveIntensity = 0.12;
+  /** 三道环缺口两侧的包金：各用各的材质，对准月光的那一道单独亮起冷光 */
+  const cheeks = RING_R.map(() => {
+    const m = ringTrim.clone();
+    m.emissiveIntensity = 0.55;
+    return m;
+  });
+  // 中环压暗：夹在两道亮环中间，三道一眼分得开
+  const ringFaceDark = ringFace.clone();
+  ringFaceDark.color.setRGB(0.4, 0.36, 0.34);
+  ringFaceDark.roughness = 0.6;
+  const wallDark = bronze.clone();
+  wallDark.color.setRGB(0.4, 0.36, 0.34);
+  const fingerMat = new THREE.MeshPhysicalMaterial({ color: 0xb3261a, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2, emissive: 0x7a120a, emissiveIntensity: 0.5 });
+  const TOP = RING_H + 0.012;
+  const at = (r: number, a: number, y: number) => new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r);
+  const rings = RING_R.map(([r0, r1], k) => {
+    const g = new THREE.Group();
+    axisG.add(g);
+    const mid = (r0 + r1) / 2;
+    const half = Math.asin(GAP / mid);
+    const face = [ringFaceGilt, ringFaceDark, ringFace][k];
+    const wall = [gilt, wallDark, mats.bronze][k];
+    // 环身：从缺口一侧绕到另一侧的一段宽弧。局部 XY 里画、挤出，再放平（-Y 转到 +Z，缺口在 +Z）
+    const s = new THREE.Shape();
+    s.absarc(0, 0, r1, -Math.PI / 2 + half, Math.PI * 1.5 - half, false);
+    s.absarc(0, 0, r0, Math.PI * 1.5 - half, -Math.PI / 2 + half, true);
+    s.closePath();
+    const geo = new THREE.ExtrudeGeometry(s, { depth: RING_H * 2, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2, curveSegments: 120 });
+    geo.translate(0, 0, -RING_H);
+    // 大面换规整网格（原因见 band）
+    geo.groups = geo.groups.filter((q) => q.materialIndex === 1);
+    const body = shadowed(new THREE.Mesh(geo, [face, wall]));
+    const reps = Math.round((Math.PI * 2 * mid) / (4 * (r1 - r0)));
+    const cg = new THREE.RingGeometry(r0, r1, 180, 2, -Math.PI / 2 + half, Math.PI * 2 - half * 2);
+    const uv = cg.attributes.uv;
+    for (let i = 0; i <= 2; i++) for (let j = 0; j <= 180; j++) uv.setXY(i * 181 + j, (j / 180) * reps, i / 2);
+    const lid = shadowed(new THREE.Mesh(cg, face));
+    lid.position.z = TOP + 0.001;
+    body.add(lid);
+    body.rotation.x = -Math.PI / 2;
+    g.add(body);
+    // 缺口两侧包金：远看也认得出口在哪儿
+    for (const sx of [-1, 1]) {
+      const cheek = box(0.03, RING_H * 2 + 0.05, r1 - r0 + 0.035, cheeks[k], 0.008);
+      cheek.position.copy(at(mid, sx * (half + 0.008), 0));
+      cheek.rotation.y = sx * half;
+      g.add(shadowed(cheek));
     }
-    axisG.add(shadowed(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.022, 8), mats.gold)));
-    const post = box(0.05, 0.22, 0.05, mats.gold);
-    post.position.set(0, 0.06, 2.07);
-    axisG.add(post);
-    const post2 = box(0.04, 0.1, 0.04, mats.gold);
-    post2.position.set(Math.sin(POINTER_AT) * 2.07, 0.13, Math.cos(POINTER_AT) * 2.07);
-    axisG.add(post2);
-  }
-  // 从球体那边点两道环，就凑到「定时」的机位去：一圈看不见的扁环
-  // （连金针和针尾的朱砂珠也罩进去：那是最招眼的地方，人多半先点它）
-  const timeZone = new THREE.Mesh(new THREE.TorusGeometry(1.95, 0.62, 8, 40), new THREE.MeshBasicMaterial());
-  timeZone.rotation.x = Math.PI / 2;
-  timeZone.scale.z = 0.35;
-  axisG.add(timeZone);
+    // 拨齿：根座在自己这道环的顶上，齿往里伸到里面那道环的外半边。
+    // 中环自己的根座只占内半边：外环的红齿要从它外侧扫过去，两枚齿一样高，不能撞
+    if (k < 2) {
+      const [i0, i1] = RING_R[k + 1];
+      const reach = (i0 + i1) / 2 + 0.035;
+      const a = FINGER_AT * RING_STEP;
+      const deep = k ? 0.05 : r1 - r0 - 0.02;
+      const root = box(0.2, 0.08, deep, fingerMat, 0.012);
+      root.position.copy(at(r0 + 0.005 + deep / 2, a, TOP + 0.04));
+      root.rotation.y = a;
+      const tooth = box(0.13, 0.075, r0 + 0.02 - reach, fingerMat, 0.012);
+      tooth.position.copy(at((reach + r0 + 0.02) / 2, a, TOP + 0.052));
+      tooth.rotation.y = a;
+      const tip = box(2 * FINGER_HALF * RING_STEP * reach - 0.02, 0.075, 0.055, fingerMat, 0.02);
+      tip.rotation.y = a;
+      tip.position.copy(at(reach, a, TOP + 0.052));
+      g.add(shadowed(root), shadowed(tooth), shadowed(tip));
+    }
+    // 挡条：立在环顶靠外半边的一段弧，两头各一枚金柱
+    if (k > 0) {
+      const [a0, a1] = stopArc((k - 1) as 0 | 1).map((x) => x * RING_STEP);
+      const r = mid + 0.035;
+      const w = 0.024;
+      const bar = new THREE.Shape();
+      bar.absarc(0, 0, r + w, -Math.PI / 2 + a0, -Math.PI / 2 + a1, false);
+      bar.absarc(0, 0, r - w, -Math.PI / 2 + a1, -Math.PI / 2 + a0, true);
+      bar.closePath();
+      const bg = new THREE.ExtrudeGeometry(bar, { depth: 0.085, bevelEnabled: false, curveSegments: 96 });
+      const rail = shadowed(new THREE.Mesh(bg, ringTrim));
+      rail.rotation.x = -Math.PI / 2;
+      rail.position.y = TOP;
+      g.add(rail);
+      for (const [a, sgn] of [[a0, 1], [a1, -1]] as const) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.125, 16), ringTrim);
+        post.position.copy(at(r, a + (sgn * 0.036) / r, TOP + 0.062));
+        g.add(shadowed(post));
+      }
+    }
+    // 外环的把手：八枚金钮，告诉人只有这一道能推
+    if (k === 0)
+      for (let i = 0; i < 8; i++) {
+        const a = ((i + 0.5) / 8) * Math.PI * 2;
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.052, 16, 12), mats.gold);
+        knob.position.copy(at(r1 + 0.03, a, 0.02));
+        g.add(shadowed(knob));
+      }
+    // 一圈看不见的粗环，好抓
+    const grip = new THREE.Mesh(new THREE.TorusGeometry(mid, k ? 0.1 : 0.17, 8, 48), new THREE.MeshBasicMaterial({ visible: false }));
+    grip.rotation.x = Math.PI / 2;
+    g.add(grip);
+    return g;
+  });
+
+  // 从球体那边点环，就凑到三环的机位去：一圈看不见的扁环
+  const ringZone = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.5, 8, 40), new THREE.MeshBasicMaterial());
+  ringZone.rotation.x = Math.PI / 2;
+  ringZone.scale.z = 0.35;
+  axisG.add(ringZone);
 
   // ---------- 四游仪（璇玑）+ 玉衡 ----------
   const four = new THREE.Group();
@@ -989,11 +958,10 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     drawerBay,
     eye,
     coreZone,
-    timeZone,
-    pointer,
-    seam,
-    dateRing,
-    hourRing,
+    ringZone,
+    rings,
+    cheeks,
+    dragons,
     jade,
     base,
     core: four,
@@ -1025,12 +993,6 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     },
     setPolar(phi) {
       axisG.rotation.x = -(Math.PI / 2 - phi);
-    },
-    setDate(angle) {
-      dateRing.rotation.y = angle;
-    },
-    setHour(angle) {
-      hourRing.rotation.y = angle;
     },
     setAim(alpha, delta) {
       four.rotation.y = alpha;
