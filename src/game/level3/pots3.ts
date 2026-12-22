@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ease, tween, wait } from '../../engine/tween';
 import { box, FONT_SEAL, hitMat, lathe, shadowed } from '../mats';
 import type { L3Env } from './env3';
-import { drainStar, L3_FLAG, L3_SAVE, POT_BASE, POT_CAP, POT_NAME, POT_START, potsSolved, resetPots, siphon } from './logic';
+import { drainStar, L3_FLAG, L3_SAVE, POT_BASE, POT_CAP, POT_MARK, POT_NAME, POT_START, potsSolved, resetPots, siphon, siphonBlock } from './logic';
 import { B0, glyph, POT_R, POT_X, POT_Z, U } from './xiaoyang';
 
 /**
@@ -17,7 +17,34 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
   const root = xy.root;
 
   let pots = (state.get<number[]>(L3_SAVE.pots, [...POT_START]) ?? [...POT_START]).slice(0, 3);
-  const can = () => active() && has(L3_FLAG.gua) && !has(L3_FLAG.pots) && !busy.on;
+  /** 平水自己的水正在流（渴乌、泄、升水的演出） */
+  let mine = false;
+  // 自己的演出期间照样收点击，排在后面做（run）：原来演出时整个锁住输入，这一两秒里点的壶被悄悄吃掉，
+  // 接着点的那只就成了「第一头」，选壶顺序错位（冷玩 2026-12-12 #6）
+  const can = () => active() && has(L3_FLAG.gua) && !has(L3_FLAG.pots) && (!busy.on || mine);
+  let chain: Promise<void> = Promise.resolve();
+  let queued = 0;
+  /** 排队做一件要演的事；前一件演完才轮到。最多排三件，再多的不收 */
+  const run = (fn: () => Promise<void>) => {
+    if (queued >= 3) return;
+    queued++;
+    busy.on = true;
+    mine = true;
+    chain = chain.then(async () => {
+      try {
+        if (active() && !has(L3_FLAG.pots)) await fn();
+      } catch (e) {
+        // 一件演砸了也别把后面的队堵死
+        console.error(e);
+      } finally {
+        queued--;
+        if (!queued) {
+          mine = false;
+          busy.on = false;
+        }
+      }
+    });
+  };
   const top = (i: number) => B0 + (POT_BASE[i] + POT_CAP[i]) * U;
 
   // ---- 渴乌：一根弯铜管，不用时挂在刻度板左边的钩上
@@ -40,8 +67,12 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
   const rest = shadowed(new THREE.Mesh(new THREE.TubeGeometry(restCurve, 40, 0.017, 8, false), tubeMat));
   hook.add(rest);
   const lbl = glyph('渴乌', 0.14, 0.07, { font: FONT_SEAL }, 0xe9be68, 0.6);
-  lbl.position.set(0, 0.1, -0.05);
+  lbl.position.set(0, 0.14, -0.05);
   hook.add(lbl);
+  // 2026-12-21 用户定：把「水面拉平」这条规则刻在器物上（原来只写在第二档提示里）
+  const rule = glyph('通水则平', 0.26, 0.05, { font: FONT_SEAL }, 0xe9be68, 0.5);
+  rule.position.set(0, 0.07, -0.05);
+  hook.add(rule);
 
   /** 挂在两壶之间的那一根：每次现做 */
   let live: THREE.Mesh | null = null;
@@ -74,6 +105,8 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
   ring.visible = false;
   root.add(ring);
   let picked: number | null = null;
+  /** 「通水则平」这条规则只在第一次接壶时说一遍 */
+  let toldRule = false;
   const pick = (i: number | null) => {
     picked = i;
     ring.visible = i !== null;
@@ -102,36 +135,49 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
     hud.say('星壶的水面停在朱红的准线上。龙口里冒出一颗水珠——「嗒」，落进枢轮的水斗，再一颗，匀匀的。', 8);
   };
 
-  // 每次水动完报一句三壶各几格：刻度线在机位里看得出高低，数不清格数（冷玩时读不出水位）
+  // 每次水动完报一句三壶各几格：刻度线在机位里看得出高低，数不清格数（冷玩时读不出水位）。
+  // 空的说「空」、到了壶口说「满」：光报「日三、月五」分不清哪只是装满了的（冷玩 2026-12-12 #2）
   const NUM = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
-  const amounts = (p: number[]) => p.map((v, i) => `${POT_NAME[i]}${NUM[v] ?? v}`).join('、');
+  const amounts = (p: readonly number[]) =>
+    p.map((v, i) => (v <= 0 ? `${POT_NAME[i]}空` : v >= POT_CAP[i] ? `${POT_NAME[i]}满（${NUM[v] ?? v}格）` : `${POT_NAME[i]}${NUM[v] ?? v}格`)).join('、');
+  /** 星壶进了水、还没停在准线上：只说在准线的哪一边（箍和金针上看得出，下半截常被天衡挡住），不说准线在第几格 */
+  const markNote = (p: readonly number[]) => (p[2] === POT_MARK || p[2] <= 0 ? '' : p[2] > POT_MARK ? '星壶的水面高过了朱红的准线。' : '星壶的水面还够不到朱红的准线。');
   const doSiphon = async (a: number, b: number) => {
     const r = siphon(pots, a, b);
-    busy.on = true;
-    input.locked = true;
-    pick(null);
     rest.visible = false;
     live = hang(a, b);
     sfx.click();
     await wait(0.35);
     if (!r) {
       sfx.deny();
-      hud.say(`渴乌挂在${POT_NAME[a]}、${POT_NAME[b]}两壶之间，水一动不动。`, 3.5);
-      await wait(0.6);
+      // 不动要有一句原因，只说眼下的样子（哪只空、哪只满、水面齐着），不讲渴乌的道理
+      const blk = siphonBlock(pots, a, b);
+      const why = !blk
+        ? ''
+        : blk.why === 'empty'
+          ? `${POT_NAME[blk.pot]}壶是空的`
+          : blk.why === 'full'
+            ? `${POT_NAME[blk.pot]}壶已经满到了口`
+            : blk.gap === 0
+              ? '两边的水面正齐着'
+              : '两边的水面差不多齐了';
+      hud.say(`渴乌挂在${POT_NAME[a]}、${POT_NAME[b]}两壶之间，水一动不动${why ? `：${why}` : ''}。`, 4.5);
+      await wait(0.9);
     } else {
       sfx.slide(0.6, 0.5);
       for (let i = 0; i < 4; i++) sfx.pluck(520 + i * 60, 0.05, i * 0.18);
       // 说清楚水往哪只壶走、流完各几格（上一句「渴乌的一头放进……」别留在屏上）
       const [from, to] = r[a] < pots[a] ? [a, b] : [b, a];
+      const starMoved = r[2] !== pots[2];
       hud.hush();
       await flowTo(r);
-      hud.say(`${POT_NAME[from]}壶的水流进${POT_NAME[to]}壶：${amounts(r)}。`, 4);
+      hud.say(`${POT_NAME[from]}壶的水流进${POT_NAME[to]}壶：${amounts(r)}。${starMoved ? markNote(r) : ''}`, 5);
+      // 水停了，渴乌再挂一会儿才收回钩上：字幕说「挂在两壶之间」，要看得见它挂过
+      await wait(0.5);
     }
     unhang();
     rest.visible = true;
     sfx.tick(0.6);
-    input.locked = false;
-    busy.on = false;
     await check();
   };
 
@@ -149,11 +195,18 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
         if (picked === null) {
           pick(i);
           sfx.tick(0.8);
-          hud.say(`渴乌的一头放进${POT_NAME[i]}壶。另一头放进哪只？`, 3);
+          if (!toldRule) {
+            toldRule = true;
+            hud.say(`渴乌只认水面高低：接上两壶，水面就拉到同一把刻度上（高处那壶水少时，水会往上流）。另一头放进哪只？`, 6);
+          } else hud.say(`渴乌的一头放进${POT_NAME[i]}壶。另一头放进哪只？`, 3);
         } else if (picked === i) {
           pick(null);
           sfx.tick(0.5);
-        } else void doSiphon(picked, i);
+        } else {
+          const a = picked;
+          pick(null);
+          run(() => doSiphon(a, i));
+        }
       },
     });
   });
@@ -200,30 +253,28 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
   input.add(tapHit, {
     views: ['pots', 'water'],
     enabled: can,
-    onClick: async () => {
+    onClick: () => {
       if (ctx.rig.current.id !== 'pots') return void ctx.rig.go('pots', 1.2);
       pick(null);
-      const r = drainStar(pots);
-      const handle = tap.getObjectByName('handle')!;
-      busy.on = true;
-      input.locked = true;
-      sfx.click();
-      await tween(0.2, (k) => (handle.rotation.y = (k * Math.PI) / 2));
-      if (!r) {
-        hud.say('星壶是空的，泄不出什么。', 2.5);
-      } else {
-        splash.visible = true;
-        sfx.slide(0.9, 0.5);
-        void tween(0.3, (k) => (splashMat.opacity = 0.5 * k));
-        await flowTo(r, 0.22);
-        await tween(0.3, (k) => (splashMat.opacity = 0.5 * (1 - k)));
-        splash.visible = false;
-        hud.say(`星壶的水泄进退水壶：${amounts(r)}。`, 4);
-      }
-      await tween(0.2, (k) => (handle.rotation.y = ((1 - k) * Math.PI) / 2));
-      input.locked = false;
-      busy.on = false;
-      await check();
+      run(async () => {
+        const r = drainStar(pots);
+        const handle = tap.getObjectByName('handle')!;
+        sfx.click();
+        await tween(0.2, (k) => (handle.rotation.y = (k * Math.PI) / 2));
+        if (!r) {
+          hud.say('星壶是空的，泄不出什么。', 2.5);
+        } else {
+          splash.visible = true;
+          sfx.slide(0.9, 0.5);
+          void tween(0.3, (k) => (splashMat.opacity = 0.5 * k));
+          await flowTo(r, 0.22);
+          await tween(0.3, (k) => (splashMat.opacity = 0.5 * (1 - k)));
+          splash.visible = false;
+          hud.say(`星壶的水泄进退水壶：${amounts(r)}。`, 4);
+        }
+        await tween(0.2, (k) => (handle.rotation.y = ((1 - k) * Math.PI) / 2));
+        await check();
+      });
     },
   });
 
@@ -269,22 +320,22 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
   input.add(crankHit, {
     views: ['pots', 'water'],
     enabled: can,
-    onClick: async () => {
+    onClick: () => {
       if (ctx.rig.current.id !== 'pots') return void ctx.rig.go('pots', 1.2);
       pick(null);
-      busy.on = true;
-      input.locked = true;
-      sfx.gear(0.8);
-      void tween(1.4, (k) => (crankWheel.rotation.z = -k * Math.PI * 4), ease.inOut);
-      await flowTo(resetPots(), 0.25);
-      hud.say('摇升水轮：退水壶里的水打回去，三壶回到原样（日三、月五、星四）。', 4);
-      input.locked = false;
-      busy.on = false;
+      run(async () => {
+        sfx.gear(0.8);
+        void tween(1.4, (k) => (crankWheel.rotation.z = -k * Math.PI * 4), ease.inOut);
+        const to = resetPots();
+        await flowTo(to, 0.25);
+        hud.say(`摇升水轮：退水壶里的水打回去，三壶回到原样——${amounts(to)}。`, 5);
+      });
     },
   });
 
   // ---- 龙口滴水：星壶在准线上时，一颗一颗落进首斗正上方的水斗
-  const dropMat = new THREE.MeshPhysicalMaterial({ color: 0x9cc8d8, roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.85 });
+  // 远处也能看见这滴水。用透明水色和环境高光，避免为一颗水珠重画整间书斋做折射。
+  const dropMat = new THREE.MeshStandardMaterial({ color: 0xb4dfeb, roughness: 0.06, transparent: true, opacity: 0.46, depthWrite: false });
   const drop = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), dropMat);
   drop.scale.y = 1.4;
   drop.visible = false;
@@ -303,7 +354,8 @@ export function setupPots(env: L3Env): { view: THREE.Vector3; drip: (on: boolean
     const P = 0.9;
     const k = (dt0 % P) / P;
     const fall = 0.26;
-    drop.position.copy(xy.mouth).add(new THREE.Vector3(0, -fall * k * k, 0));
+    drop.position.copy(xy.mouth);
+    drop.position.y -= fall * k * k;
     drop.visible = k < 0.92;
     if (dt0 % P < dt && (ctx.rig.current.id === 'esc' || ctx.rig.current.id === 'pots')) sfx.pluck(1500 + 50 * Math.floor(Math.random() * 5), 0.025); // 只取五个音高：拨弦按音高缓存，随机浮点数会每 0.9 秒新合成一段、永不释放
   };

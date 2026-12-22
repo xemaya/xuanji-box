@@ -62,6 +62,12 @@ export interface Station5 {
   /** 点区：整架照壁（近观）、抽屉里的昭明镜 */
   screenZone: THREE.Mesh;
   drawerHit: THREE.Mesh;
+  /** 点区：照壁正面一整片（近观里点门、点玉，各回一句话；兜底，不挡别的） */
+  faceHit: THREE.Mesh;
+  /** 这条射线落在照壁正面的哪一样上：yu 屏门心的小圆玉、men 屏门、ti 没退出来的抽屉、bi 玉璧 */
+  faceAt(ray: THREE.Ray): 'yu' | 'men' | 'ti' | 'bi' | null;
+  /** 案上点得着的陈设：写了几行的纸、一摞书 */
+  props: { paper: THREE.Object3D; books: THREE.Object3D };
   /** 一个座上的镜子朝 f 时转台的转角和镜子的俯仰 */
   pose(seat: number, f: number): { yaw: number; tilt: number };
   /** 把一面镜子摆上座（不带动画） */
@@ -126,14 +132,15 @@ function beamMaterial(color: THREE.Color): THREE.ShaderMaterial {
 /**
  * 花的材质：加色；只画半径 rMin..rMax（世界长度）那一环——落在玉璧上的一份只画璧面以内，
  * 溢出璧沿的那一圈另用一份画在后面的漆屏心上（照实：太大的花溢出璧沿、落到屏框上）。
+ * uGamma：把花里的明暗拉开（> 1：亮字照旧亮，四周那团光斑压下去）。只有落在玉上的那一份用，见 showLight。
  */
 function flowerMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { map: { value: null }, opacity: { value: 0 }, color: { value: new THREE.Color(1, 0.84, 0.6) }, uHalf: { value: 1 }, rMin: { value: 0 }, rMax: { value: 1e6 } },
+    uniforms: { map: { value: null }, opacity: { value: 0 }, color: { value: new THREE.Color(1, 0.84, 0.6) }, uHalf: { value: 1 }, rMin: { value: 0 }, rMax: { value: 1e6 }, uGamma: { value: 1 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform sampler2D map; uniform float opacity; uniform vec3 color; uniform float uHalf; uniform float rMin; uniform float rMax; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D map; uniform float opacity; uniform vec3 color; uniform float uHalf; uniform float rMin; uniform float rMax; uniform float uGamma; varying vec2 vUv;
       void main(){ float r = length(vUv - 0.5) * 2.0 * uHalf; if (r < rMin || r > rMax) discard;
-        vec4 t = texture2D(map, vUv); float a = t.a * opacity; gl_FragColor = vec4(color * t.rgb * a, a); }`,
+        vec4 t = texture2D(map, vUv); float a = pow(t.a, uGamma) * opacity; gl_FragColor = vec4(color * t.rgb * a, a); }`,
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -241,8 +248,9 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
     root.add(apron);
   }
   // 案上照常摆着的东西（不在光路上、在格点之外）：书、砚、写了几行的纸、香炉，东北角一只笔筒（decor5.ts）
+  let props: Station5['props'];
   {
-    deskProps(root, mats, zitanEdge);
+    props = deskProps(root, mats, zitanEdge);
     const tube = latheY(
       [
         [0, 0],
@@ -618,6 +626,30 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
   const screenZone = new THREE.Mesh(new THREE.BoxGeometry(1.6, SH + 0.6, SW + 0.6), hitMat());
   screenZone.position.set(-0.2, (SH + 0.6) / 2, 0);
   zb.add(screenZone);
+  // 照壁正面一整片（屏门、屏座前脸；门开了就是玉璧）：近观里点它回一句话（冷玩 2026-12-12：屏门没开时点圆玉、门、抽屉环都没反应）
+  const faceHit = new THREE.Mesh(new THREE.BoxGeometry(0.06, SH + 0.4, SW + 0.3), hitMat());
+  faceHit.position.set(-0.64, (SH + 0.4) / 2, 0);
+  zb.add(faceHit);
+  const faceP = new THREE.Vector3();
+  const faceAt = (ray: THREE.Ray): 'yu' | 'men' | 'ti' | 'bi' | null => {
+    // 玉面朝东（−X）：射线要往西走才落得上
+    const hitX = (x: number) => {
+      if (ray.direction.x < 1e-6) return null;
+      const t = (x - ray.origin.x) / ray.direction.x;
+      return t > 0 ? ray.at(t, faceP) : null;
+    };
+    if (doorsOpen > 0.5) {
+      const p = hitX(SCREEN_X + JADE_FACE);
+      return p && Math.hypot(p.y - BH, p.z - ZC) < JADE_R ? 'bi' : null;
+    }
+    const p = hitX(SCREEN_X + DOOR_FACE);
+    if (p) {
+      if (Math.hypot(p.y - BH, p.z - ZC) < DOOR_JADE_R + 0.06) return 'yu';
+      if (Math.abs(p.z - ZC) < (SW - 0.3) / 2 && Math.abs(p.y - (BH + 0.48)) < 2.32) return 'men';
+    }
+    const q = hitX(SCREEN_X - 0.6);
+    return q && q.y > 0.05 && q.y < 0.5 && Math.abs(q.z - (ZC + DRAWER_Z)) < 0.75 ? 'ti' : null;
+  };
 
   // =====================================================================
   //  窗下铜座（座 0）和七个镜台
@@ -882,19 +914,26 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
   const shaftMat = beamMaterial(new THREE.Color(1.0, 0.74, 0.44));
   const shaft = new THREE.Group();
   for (const k of [1, 0.6]) {
-    const cone = new THREE.Mesh(new THREE.CylinderGeometry(1.0 * k, 0.55 * k, 1, 20, 1, true), shaftMat);
+    // 下端收细（0.55 → 0.4）：默认机位里这道光从西窗下那只镜台前面划过去，粗了像是落在它身上（2026-12-12 冷玩）
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(1.0 * k, 0.4 * k, 1, 20, 1, true), shaftMat);
     cone.renderOrder = 6;
     shaft.add(cone);
   }
   const shaftDir = SUN_POS.clone().sub(sunAt).normalize();
   const shaftLen = SUN_POS.distanceTo(sunAt) * 0.5;
   const placeShaft = (p: THREE.Vector3) => {
-    shaft.position.copy(p).addScaledVector(shaftDir, shaftLen / 2 + 0.5);
+    // 下端一直伸到托叉上（原来离着 0.5，加上两头的淡出，看得见的那一截正好停在西窗下那只镜台的立柱上）
+    shaft.position.copy(p).addScaledVector(shaftDir, shaftLen / 2 - 0.15);
     shaft.quaternion.setFromUnitVectors(V(0, 1, 0), shaftDir);
     shaft.scale.set(1, shaftLen, 1);
   };
   placeShaft(sunAt);
   root.add(shaft);
+  // 铜座空着时托叉上的一团日光：让人一眼看出这道光落在铜座上、不是落在后面那只镜台上
+  const sunPool = glowSprite(1.3, 0xffe2b0);
+  sunPool.position.copy(sunAt).setY(BH - 0.15);
+  sunPool.renderOrder = 7;
+  root.add(sunPool);
 
   // =====================================================================
   //  镜子折出来的光柱、花、镜上的亮点
@@ -966,6 +1005,11 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
   backSpot.scale.setScalar(0.75);
   backSpot.renderOrder = 8;
   root.add(backSpot);
+  // 镜背背着镜头时那块亮斑看不见，光柱到镜子就断了，像没画完（冷玩 2026-12-12「光柱到镜面戛然而止」）：
+  // 停住的那面镜子四周再漫出一圈软光，压在镜子前面画，从哪边看都看得出光是停在这儿的
+  const backHalo = glowSprite(1.9, 0xffd9a0);
+  (backHalo.material as THREE.SpriteMaterial).depthTest = false;
+  root.add(backHalo);
   const flash = glowSprite(2.2, 0xfff2cc);
   root.add(flash);
   const endLamp = new THREE.PointLight(0xfff0d6, 0, 5, 2);
@@ -1022,6 +1066,8 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
     for (const g of glints) (g.material as THREE.SpriteMaterial).opacity = 0;
     for (const g of passGlints) (g.material as THREE.SpriteMaterial).opacity = 0;
     (backSpot.material as THREE.MeshBasicMaterial).opacity = 0;
+    (backHalo.material as THREE.SpriteMaterial).opacity = 0;
+    (sunPool.material as THREE.SpriteMaterial).opacity = 0;
     glintSeat.fill(-1);
     passSeat.fill(-1);
     backSeat = -1;
@@ -1033,6 +1079,8 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
     last = r;
     hideLight();
     const vis = on * (1 - Math.max(0, hour));
+    // 铜座空着：日光停在托叉上（日影没挪正、或过了午，这团光跟着淡掉）
+    if (!r || r.end === 'none') (sunPool.material as THREE.SpriteMaterial).opacity = 0.5 * on * THREE.MathUtils.clamp(1 - Math.abs(hour) * 2.5, 0, 1);
     if (!r || r.end === 'none' || vis < 0.01) return;
     const end = endPoint(r);
     const pts = r.pts.map(([x, y]) => at(x, y));
@@ -1099,6 +1147,9 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
           backSpot.quaternion.setFromUnitVectors(V(0, 0, 1), end.n);
         }
         (backSpot.material as THREE.MeshBasicMaterial).opacity = 0.55 * vis;
+        backHalo.position.copy(o ? o.getWorldPosition(V(0, 0, 0)) : end.p);
+        // 跟着光柱一段段熄（结局）
+        (backHalo.material as THREE.SpriteMaterial).opacity = 0.32 * vis * (1 - THREE.MathUtils.clamp(segK * n, 0, 1));
       }
       return;
     }
@@ -1115,12 +1166,19 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
       // 玉璧转开以后花淡尽：留三成会在每个刻字旁半格落一个字影（G3 美术评审 r3 复核）
       const fade = (1 - partK) * (1 - dimK);
       // 玉面本身就浅：花在玉上照原样亮，整片光斑顶到白，字反倒比四周暗、读成墨字（G4 近观）。玉上的一份压一点，亮字才跳得出来
-      for (const [mesh, p, rMin, rMax, k] of [
-        [f.front, end.p, 0, onJade ? JADE_R : 1e6, onJade ? 0.62 : 1],
-        [f.spill, fieldP, onJade ? JADE_R : 1e6, 1e6, 1],
+      // 冷玩 2026-12-12：玉上的花太淡，斜看几乎看不出，要转到正面才勉强认出反字。光斑那一团照旧（0.62 × 0.5 ≈ 0.85 × 0.5^1.6），
+      // 只把字、记号、钮这些最亮的地方提上去（原来 0.62 × 0.95，先提到 0.85 × 0.95^1.6）
+      // 浏览器里看过又提了一档：1.15 × a²——光斑那一团还是原来那么亮（1.15 × 0.5² ≈ 0.29），字到 1.15 × 0.95² ≈ 1.04，是最早的 1.8 倍
+      // 走得太短的花（三四格：铭带贴着璧孔，字小到认不出）不压光斑：压了就只剩璧孔边上一圈看不见的淡影
+      // （冷玩 P1 存疑「昭明镜单独照，璧面上没有花」；浏览器里看过，提亮后璧孔四周一小朵连弧看得见）。五格起照上面的办法
+      const small = key === '素' ? 0 : THREE.MathUtils.clamp((5 - len) / 2, 0, 1);
+      for (const [mesh, p, rMin, rMax, k, gamma] of [
+        [f.front, end.p, 0, onJade ? JADE_R : 1e6, onJade ? 1.15 + 0.25 * small : 1, onJade ? 2 - 0.8 * small : 1],
+        [f.spill, fieldP, onJade ? JADE_R : 1e6, 1e6, 1, 1],
       ] as const) {
         const m = mesh.material as THREE.ShaderMaterial;
         m.uniforms.map.value = tex;
+        m.uniforms.uGamma.value = gamma;
         m.uniforms.opacity.value = op * vis * fade * k;
         m.uniforms.uHalf.value = half;
         m.uniforms.rMin.value = rMin;
@@ -1184,6 +1242,9 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
     note,
     screenZone,
     drawerHit,
+    faceHit,
+    faceAt,
+    props,
     pose,
     aim,
     showLight,
@@ -1232,7 +1293,8 @@ export function buildStation5(ctx: Ctx, starSky?: Pick<Sky, 'pole' | 'figures' |
     muteSeats(mask) {
       glints.forEach((g, j) => (g.visible = !mask.has(glintSeat[j])));
       passGlints.forEach((g, k) => (g.visible = !mask.has(passSeat[k])));
-      backSpot.visible = !mask.has(backSeat);
+      backSpot.visible = backHalo.visible = !mask.has(backSeat);
+      sunPool.visible = !mask.has(SUN_SEAT);
     },
     setOn(k) {
       on = k;

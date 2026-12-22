@@ -1038,6 +1038,15 @@ function beamEndGeometry(): THREE.BufferGeometry {
   s.lineTo(0, 0);
   const g = new THREE.ExtrudeGeometry(s, { depth: 0.56, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2, curveSegments: 24 });
   g.translate(0, 0, -0.28);
+  // 卷首的轮廓收口处挤出来二十几个零面积的三角形，法线是零向量，着色器里一归一化就是 NaN，
+  // 被泛光抹成半屏黑块（第八关冷玩看到「闪过一整块纯黑」，第六、七关钟架入画时一样会出）。零法线补成朝外的 +Z
+  const N = g.attributes.normal;
+  for (let i = 0; i < N.count; i++) {
+    const x = N.getX(i);
+    const y = N.getY(i);
+    const z = N.getZ(i);
+    if (!(x * x + y * y + z * z > 1e-12)) N.setXYZ(i, 0, 0, 1);
+  }
   return g;
 }
 

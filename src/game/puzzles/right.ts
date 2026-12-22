@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { angleAround, rayOnPlane } from '../../engine/interact';
+import { angleAround, rayOnPlane, type Interactable } from '../../engine/interact';
 import { clamp, ease, tween, wrapPi } from '../../engine/tween';
 import { addSubView, makeFacePanel, makePickup, makeSealDoor } from '../box';
 import type { Ctx } from '../ctx';
@@ -153,7 +153,7 @@ export function buildRight(ctx: Ctx): void {
         m.position.x = clamp(tmp.x, -1.4, 1.4);
         m.position.y = clamp(tmp.y, -1.1, 0.4);
       },
-      onDragEnd: () => {
+      onDragEnd: (c) => {
         if (from === null) return;
         // 找最近的、放得下的桩
         let best: PegId | null = null;
@@ -166,7 +166,7 @@ export function buildRight(ctx: Ctx): void {
           }
         }
         let to = from;
-        if (best && best !== from) {
+        if (!c.cancelled && best && best !== from) {
           if (fits(g, best, place)) to = best;
           else {
             sfx.deny();
@@ -334,11 +334,15 @@ export function buildRight(ctx: Ctx): void {
     let warned = false;
     const AX = new THREE.Vector3(0, 0, 1);
     const REF = new THREE.Vector3(1, 0, 0);
-    const NEED = Math.PI * 2 * 1.6;
-    input.add(crank, {
+    const NEED = Math.PI * 2 * 1.15;
+    const ia: Interactable = {
       views: ['right'],
       cursor: 'grab',
-      enabled: () => crankIn,
+      enabled: () => crankIn && !solved,
+      onClick: () => {
+        if (ctx.rig.current.id === 'right') return void ctx.rig.go('gears');
+        hud.say('握住曲柄绕轴摇动，接上的轮子会跟着转。', 3);
+      },
       onDragStart: (c) => {
         last = angleAround(c.ray, crank, AX, REF) ?? 0;
       },
@@ -365,6 +369,20 @@ export function buildRight(ctx: Ctx): void {
           warned = true;
           hud.say('轮子在转，可力道没有传到右边那枚大轮上。', 5);
         }
+      },
+    };
+    input.add(crank, ia);
+    // 柄臂细、柄头小，差一点没拖准就成了转镜头，近观被拖歪（冷玩 #12）：沿柄垫一块看不见的宽抓手，跟着柄转。
+    // 兜底点区——射线上有齿轮、轴桩、「复」钮时仍归它们，不抢
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.26, 0.34), hitMat());
+    pad.position.set(0.2, 0, 0.2);
+    crank.add(pad);
+    input.add(pad, {
+      ...ia,
+      fallback: true,
+      // 白虎面全景里点到这块抓手：照旧凑近到轮系（原先这儿是轮系的点区）
+      onClick: () => {
+        if (ctx.rig.current.id === 'right') void ctx.rig.go('gears');
       },
     });
   }
@@ -400,6 +418,24 @@ export function buildRight(ctx: Ctx): void {
   door.niche.add(jade);
   makePickup(ctx, jade, 'jadeA', { views: ['right'], enabled: () => solved });
   addSubView(ctx, 'rightNiche', 'right', [0, RY, -0.3], 2.4, { zone: [0, RY, R * 2, R * 2], enabled: () => solved, label: '白虎龛' });
+  // 门是跟着曲柄一点点开的，摇到七八成时两半门已经几乎退出圆框、龛里的东西看得清清楚楚，
+  // 可要摇到头（solved）才拿得到——那时点龛口没有一点回应，像点坏了（冷玩 #5）。
+  // 龛口垫一片看不见的点区：门没开到头时点它，说一句还差什么；开到头就让开，交给龛里的物件和近观
+  const mouth = new THREE.Mesh(new THREE.CircleGeometry(R, 32), hitMat());
+  mouth.position.set(0, RY, 0.06);
+  face.add(mouth);
+  input.add(mouth, {
+    views: ['right'],
+    enabled: () => !solved,
+    // 从门上起拖照旧是环视（别的三扇门都是）：点区只接单击
+    onDrag: (c) => {
+      if (ctx.rig.current.orbit !== false) ctx.rig.orbit(c.dx, c.dy);
+    },
+    onClick: () => {
+      sfx.deny();
+      hud.say(turned > 0 ? '白虎门还没摇到头，龛里的东西够不着——接着摇。' : '白虎门闭得严实，手扳不开。', 4);
+    },
+  });
 
   layout();
   if (crankIn) crank.position.z = 0.26;

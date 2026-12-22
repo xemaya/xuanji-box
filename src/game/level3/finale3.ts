@@ -1,3 +1,4 @@
+import { closing, nextChapter } from '../passage';
 import * as THREE from 'three';
 import { ease, tween, wait } from '../../engine/tween';
 import type { Room } from '../room';
@@ -129,6 +130,7 @@ export function setupFinale(
     sunShaft.position.copy(SUN_AT).addScaledVector(d, 6.5);
   }
   const dawnFill = new THREE.DirectionalLight(0xffb070, 0);
+  dawnFill.visible = false;
   dawnFill.position.copy(SUN_FROM);
   scene.add(dawnFill);
 
@@ -140,7 +142,7 @@ export function setupFinale(
   let base: { key: number; fill: number; hemi: number; env: number; moon: number; candle: number; dust: number; wall: THREE.Color; lamps: number[] } | null = null;
   const applyDawn = (k: number) => {
     if (!base) base = { key: m.key, fill: m.fill, hemi: m.hemi, env: m.env, moon: m.moon, candle: m.candle, dust: m.dust, wall: m.wall.clone(), lamps: parts.lamps.map((l) => l.intensity) };
-    sunSpot.visible = sunShaft.visible = k > 0.01;
+    sunSpot.visible = sunShaft.visible = dawnFill.visible = k > 0.01;
     sunSpot.intensity = 22 * k;
     dawnFill.intensity = 1.5 * k;
     (sunShaft.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.16 * k;
@@ -161,7 +163,7 @@ export function setupFinale(
     if (sunShaft.visible) (sunShaft.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
   });
 
-  const nextLevel = { label: '第四关 · 司南 ›', go: () => ctx.startL4?.() };
+  const nextLevel = nextChapter(ctx, 4);
   const ready = () => has(L3_FLAG.sync) && has(L3_FLAG.xiaoxi) && has(L3_FLAG.date);
   const finale = async () => {
     state.set(L3_FLAG.finale);
@@ -197,11 +199,7 @@ export function setupFinale(
     await tween(10, (k) => applyDawn(k), ease.inOutSine);
     sfx.finale();
     await wait(2.2);
-    const pick = await hud.ending(
-      // 一行别太长：1024×768 下长行贴着左边缘被裁（冷玩第二轮）
-      ['机轮走到「寅」，木人举起一块小牌：地天泰。', '一阳来复，三阳开泰。', '师父在冬至的夜半做成它，插上止轮签，', '让它等到今天才走。', '烛早就短了。窗棂发白，', '第一缕晨光照上案面。'],
-      { title: '天 枢', stay: '留 在 这 个 清 晨', next: '第 四 关 · 司 南' },
-    );
+    const pick = await closing(ctx, 3, '留在晨光里');
     hud.setEnded(nextLevel);
     input.locked = false;
     busy.on = false;
@@ -247,9 +245,18 @@ export function setupFinale(
       rig.snap('dawnStay3');
       hud.setEnded(nextLevel);
     },
+    /**
+     * 读档时后面的关已经接手（l4_start 立了）：晨光、镜头、结局按钮都不摆，但小样自己要是走完以后的样子——
+     * 签抽掉了、机轮停在寅、木人举着泰牌（不读档直接进第四关时就是这样；第八关的 chime 也当木人是举着的）
+     */
+    settle: () => {
+      parts.pin.visible = false;
+      parts.setRun(2);
+      parts.setRaised();
+    },
     /** 第四关接手：第三关的晨光（日斑、光柱）收掉，第四关自己有窗下的晨光 */
     dormant: () => {
-      sunSpot.visible = sunShaft.visible = false;
+      sunSpot.visible = sunShaft.visible = dawnFill.visible = false;
       sunSpot.intensity = 0;
       dawnFill.intensity = 0;
       stage.grade.uniforms.uWarm.value = 0;

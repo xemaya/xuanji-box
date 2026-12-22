@@ -14,6 +14,19 @@ const SEAL_COLOR: Record<Exclude<FaceId, 'top'>, number> = {
 export class Seals {
   private mats = {} as Record<string, THREE.MeshStandardMaterial>;
   lit: Record<string, boolean> = {};
+  private closers = new Map<string, (openness: number) => void>();
+  register(face: string, close: (openness: number) => void) {
+    this.closers.set(face, close);
+  }
+
+  /** 原先通关的旗标照留。最后一夜只把四扇门和错金光脉收回。 */
+  reseal(fraction: number): void {
+    ['back', 'right', 'left', 'front'].forEach((face, i) => {
+      const k = THREE.MathUtils.smoothstep(fraction, i * .18, i * .18 + .46);
+      this.closers.get(face)?.(1 - k);
+      this.mats[face].emissiveIntensity = (1 - k) * 1.5;
+    });
+  }
   onAll: ((instant: boolean) => void) | null = null;
 
   constructor(private ctx: Ctx) {
@@ -106,13 +119,14 @@ export function makeSealDoor(ctx: Ctx, face: FaceId, x: number, y: number, R: nu
     72,
   );
   group.add(bezel);
-  // 门环外一圈小乳钉
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    const s = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), mats.gold);
-    s.position.set(Math.cos(a) * (R + 0.062), Math.sin(a) * (R + 0.062), 0.045);
-    group.add(s);
+  // 门环外一圈小乳钉共用一份球面。
+  const studs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.014, 8, 6), mats.gold, 24);
+  const at = new THREE.Matrix4();
+  for (let i = 0; i < studs.count; i++) {
+    const a = (i / studs.count) * Math.PI * 2;
+    studs.setMatrixAt(i, at.makeTranslation(Math.cos(a) * (R + 0.062), Math.sin(a) * (R + 0.062), 0.045));
   }
+  group.add(studs);
 
   const tex = mats.tex[texName];
   const mat = new THREE.MeshStandardMaterial({
@@ -204,6 +218,7 @@ export function makeSealDoor(ctx: Ctx, face: FaceId, x: number, y: number, R: nu
       ctx.sfx.clunk(0.7);
     },
   };
+  ctx.seals.register(face, openness => door.setAmount(openness));
   return door;
 }
 
@@ -326,8 +341,8 @@ export function makeFaces(ctx: Ctx): void {
 
 export function makeViews(ctx: Ctx): void {
   const { rig, input } = ctx;
-  const c = new THREE.Vector3(0, YC + 0.1, 0);
-  rig.add({ id: 'overview', parent: null, target: c, yaw: 0.5, pitch: 0.36, dist: 12.5, yawRange: Infinity, pitchMin: 0.1, pitchMax: 1.2, distMin: 8.5, distMax: 15 });
+  const c = new THREE.Vector3(0.55, 1.34, 0.38);
+  rig.add({ id: 'overview', parent: null, target: c, yaw: 0.34, pitch: 0.34, dist: 13.8, yawRange: Infinity, pitchMin: 0.1, pitchMax: 1.2, distMin: 8.5, distMax: 15 });
   const fv = (id: FaceId, yaw: number, dist: number, label: string) => {
     const t = ctx.faces[id].getWorldPosition(new THREE.Vector3());
     rig.add({ id, parent: 'overview', target: t, yaw, pitch: 0.1, dist, yawRange: 0.5, pitchMin: -0.06, pitchMax: 0.5, distMin: dist * 0.62, label });
@@ -381,6 +396,10 @@ export function fitL1Views(ctx: Ctx): void {
   const w = window.innerWidth;
   const cam = stage.camera;
   const tH = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect;
+  const overview = rig.views.get('overview')!;
+  overview.target.set(cam.aspect < .7 ? .45 : .55, 1.34, .38);
+  overview.dist = cam.aspect < .7 ? 15 : 13.8;
+  rig.refit(overview);
   // 物品格宽 + 右边距 + 一点余量（style.css：.inv 的 right 与 --slot）
   const reserve = (w <= 720 ? 58 : 74) + 18 + 8;
   const left = 8;
@@ -456,6 +475,14 @@ export function makePickup(
   if (ctx.state.has(flag)) {
     obj.visible = false;
     return;
+  }
+  // 小轮的轴眼、半珏的缺口、星钥的柄环都是自然落点。补到眼内，避免点穿去换机位。
+  if (['gear', 'jadeA', 'jadeB', 'key', 'crank'].includes(itemId)) {
+    obj.updateWorldMatrix(true, true);
+    const centre = obj.worldToLocal(new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3()));
+    const grip = new THREE.Mesh(new THREE.SphereGeometry(itemId === 'gear' ? .19 : .2, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    grip.position.copy(centre);
+    obj.add(grip);
   }
   ctx.input.add(obj, {
     views: opts.views,

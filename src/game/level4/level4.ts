@@ -1,5 +1,7 @@
+import { drivePad } from './drivePad';
+import { passage, closing, nextChapter } from '../passage';
 import * as THREE from 'three';
-import { ease, tween, wait, wrapPi } from '../../engine/tween';
+import { ease, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
 import { hitMat } from '../mats';
 import type { Room } from '../room';
@@ -25,6 +27,8 @@ import {
   DRUM_CART,
   figureDir,
   hintsL4,
+  instruction,
+  savedPose,
   isArc,
   isPivot,
   L4_DOCK,
@@ -40,7 +44,6 @@ import {
   plateOpens,
   type Pose,
   SHED_START,
-  WU,
   XIANG24,
   XIAONAN,
 } from './logic';
@@ -61,7 +64,12 @@ const DRIVE_VIEWS = ['yard4', 'dock4'];
 const TURN_VIEWS = DRIVE_VIEWS;
 
 export function hints4(ctx: Ctx): string[] {
-  return hintsL4((f) => ctx.state.has(f));
+  const hints = hintsL4(f => ctx.state.has(f));
+  const dock = ctx.state.has(L4_FLAG.lu);
+  if (!ctx.state.has(L4_FLAG.gua) || !ctx.state.has(L4_FLAG.pin) || !hints.length) return hints;
+  const pose = savedPose(ctx.state.get(dock ? L4_SAVE.dock : L4_SAVE.yard, null), dock ? L4_DOCK : L4_YARD_HITCHED);
+  if (pose) hints[2] = instruction(pose, dock);
+  return hints;
 }
 
 export function buildLevel4(ctx: Ctx, room: Room): void {
@@ -125,8 +133,9 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   })();
   // 台西边再一支（入台时沙、石、台口都要看得清；窗光只照台那一角）
   const lamp4w = (() => {
-    const p = toWorld(-11.2, 7.5);
-    const g = room.addCandle(p.x, p.z, 1.1, 75);
+    // 榻西沿在 -8 格，原先这支烛悬在榻外。
+    const p = toWorld(-6.65, 11.7);
+    const g = room.addCandle(p.x, p.z, 1.1, 43);
     g.position.y = TOP - PLINTH_H - 0.12;
     g.scale.setScalar(0.8);
     g.visible = false;
@@ -215,7 +224,8 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   // 工具架：棚北栏上一块挂板，挂着锉、小锤和一只十齿的细齿小轮（记里鼓车缺的小平轮）
   const RACK = toWorld(-1.6, -6.05, 0);
   const rackGear = smallGear(10, polishedBronze());
-  const rackHit = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), hitMat());
+  // 点区是整块挂板（冷玩评测：点牌子本体没反应，非得点中那只小轮）
+  const rackHit = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.36, 0.14), hitMat());
   {
     const lac = lacquerMat(0.45, true);
     const rack = new THREE.Group();
@@ -250,7 +260,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     rackGear.scale.setScalar(CELL * 1.25);
     rackGear.position.set(0.14, 0.63, -0.03);
     rack.add(rackGear);
-    rackHit.position.copy(rackGear.position);
+    rackHit.position.set(0, 0.62, -0.02);
     rack.add(rackHit);
     // 挂板朝南（车场里看得见的那面）
     rack.rotation.y = Math.PI;
@@ -268,7 +278,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   // 车场总机位（第二批：玩家主要待在这里；原来的车、校南处、车路几个机位并进来，镜头按阶段自己取景，见 autoFrame）
   const yardView = rig.add({ id: 'yard4', parent: null, target: toWorld(-0.6, -10.4, 0), yaw: 0.75, pitch: 0.5, dist: 4.5, orbit: false, yawRange: Infinity, pitchMin: 0.28, pitchMax: 1.25, distMin: 1.6, distMax: 19 });
   // 两处玩家点进去的近观：指南车车厢（后门对开）、记里鼓车（下层箱后板）
-  const cabinView = rig.add({ id: 'cabin4', parent: 'yard4', target: new THREE.Vector3(), yaw: 0, pitch: 0.12, dist: 1.6, yawRange: 0.6, pitchMin: 0.0, pitchMax: 0.6, distMin: 0.9, distMax: 2.4, label: '指南车车厢' });
+  const cabinView = rig.add({ id: 'cabin4', parent: 'yard4', target: new THREE.Vector3(), yaw: 0, pitch: 0.2, dist: 1.6, yawRange: 0.6, pitchMin: 0.0, pitchMax: 0.6, distMin: 0.9, distMax: 2.4, label: '指南车车厢' });
   const guView = rig.add({ id: 'gu4', parent: 'yard4', target: new THREE.Vector3(), yaw: 0, pitch: 0.2, dist: 0.62, yawRange: 0.5, pitchMin: 0.05, pitchMax: 0.8, distMin: 0.6, distMax: 1.5, label: '记里鼓车' });
   // 入台的规划机位：一个画面里看得见车、整片沙、东边石板、台口和外沿；不跟车（规划时画面要稳）
   rig.add({ id: 'dock4', parent: 'yard4', target: toWorld(4.6, 4.6, 0.1), yaw: 1.2, pitch: 0.86, dist: 8.8, orbit: false, yawRange: 1.2, pitchMin: 0.45, pitchMax: 1.4, distMin: 5.5, distMax: 11, label: '台' });
@@ -307,6 +317,12 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   const guLamp = new THREE.PointLight(0xffc890, 0, 1.2, 1.6);
   guLamp.position.set(0.12, 1.15 * 0.4, -1.5 * 0.4);
   drum.root.add(guLamp);
+  // 亮度为零的点光仍会参与全屋的材质计算。只在本章保留这四个灯位，
+  // 开合车厢时只调亮度，避免拖动中途编译另一套着色器。
+  const setLamps = (on: boolean) => {
+    kicker.visible = cabinLamp.visible = guLamp.visible = yard.socketFlash.visible = on;
+  };
+  setLamps(false);
 
   // ---- 总机位自己取景（第二批：原来车、校南处、车路几个机位并成一个）。
   // 主 session 评审定的规矩：只在换阶段、一个动作做完时取一次景；玩家悬停、拖拽时不动；过渡不短于 0.8 秒、缓进缓出；
@@ -357,6 +373,26 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     pts.push(...drv.framePoints());
     return pts;
   };
+  // 右边那只转镜头的箭头原来钉在屏幕右边正中，物品栏有四件时正压在第四格上（冷玩评测）。
+  // 现在挪到物品栏最后一格的下面（还在右边）；格子多到排到镜钮跟前了，就退到物品栏左边。物品栏是共用 HUD 的，这里只量它、不动它
+  let arrowAt = { key: '', right: 14, top: -1, safe: 80 };
+  let overlays: Element[] | null = null;
+  function arrowSpot(): { right: number; top: number; safe: number } {
+    const key = `${state.items.length}|${window.innerWidth}|${window.innerHeight}|${hud.chromeShown}`;
+    if (key !== arrowAt.key) {
+      const rects = [...document.querySelectorAll('.inv .slot')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+      const w = stage.canvas.getBoundingClientRect();
+      if (!rects.length) arrowAt = { key, right: 14, top: -1, safe: 80 };
+      else {
+        const invW = Math.round(w.right - Math.min(...rects.map((r) => r.left)));
+        const top = Math.round(Math.max(w.top + w.height / 2 - 32, Math.max(...rects.map((r) => r.bottom)) + 14));
+        // 下面要让开镜钮（右下角，约 104 px 高）
+        if (top + 64 <= w.bottom - 118) arrowAt = { key, right: 14, top: top - Math.round(w.top), safe: Math.max(80, invW + 14) };
+        else arrowAt = { key, right: invW + 10, top: -1, safe: invW + 76 };
+      }
+    }
+    return arrowAt;
+  }
   const fitCam = new THREE.PerspectiveCamera();
   const fitV = new THREE.Vector3();
   /** 一组点在 yaw、pitch 下放进安全框（让开两侧箭头、左下按钮）的最近距离 */
@@ -371,7 +407,10 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     fitCam.far = cam.far;
     fitCam.updateProjectionMatrix();
     const r = stage.canvas.getBoundingClientRect();
-    const mxL = -1 + (2 * 80) / r.width, mxR = 1 - (2 * 80) / r.width;
+    // 右边让开物品栏和它左边那只转镜头的箭头
+    const portrait = r.width < r.height;
+    const mxL = -1 + (2 * (portrait ? 25 : 80)) / r.width;
+    const mxR = 1 - (2 * (portrait ? 30 : arrowSpot().safe)) / r.width;
     const myB = -1 + (2 * 96) / r.height, myT = 1 - (2 * 76) / r.height;
     const fits = (d: number) => {
       const cp = Math.cos(pitch);
@@ -465,6 +504,18 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     const y0 = rig.yaw;
     anim = { k: 0, dur: Math.max(0.8, dur), t0: rig.target.clone(), t1: g.target, y0, y1: y0, p0: rig.pitch, p1: c.pitch, d0: rig.dist, d1: g.dist };
   }
+  const fitCourt = () => {
+    const v = rig.views.get('dock4')!;
+    const half = Math.tan(THREE.MathUtils.degToRad(stage.camera.fov / 2)) * stage.camera.aspect;
+    v.dist = Math.max(8.8, 3.35 / half);
+    v.distMax = v.dist * 1.35;
+    rig.refit(v);
+    if (!active() || has(L4_FLAG.lu)) return;
+    userCam = false;
+    frameWant = .01;
+  };
+  fitCourt();
+  window.addEventListener('resize', fitCourt);
   // 从近观退回总机位：一下落到位，不再落位后又挪一次（冷玩代理：退出来朝向变了、又挪，看丢方向）。
   // 这一阶段没变 → 回到离开时玩家看的那个角度；离开期间换了阶段（插了辖、修好了鼓车）→ 直接落到新阶段的取景。
   // 总机位是自由环绕的（go 回来时保留近观的朝向），这一趟临时给它一个有限的 yawRange，让 go 转到要的朝向
@@ -477,6 +528,18 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     }
     // 只管 go() 的过渡（进关、读档用 snap 落位，那时 busy 是 false，交给 autoFrame 第一次取景）
     if (v !== yardView || !prev || prev === yardView || !active() || !rig.busy) return;
+    if (has(L4_FLAG.lu)) {
+      // 台门开了以后退回总机位：对着台场、绕着台转（冷玩评测：原来还停在开路那一程的取景上，绕车场中心转，车和台转到画边、出画）。
+      // 朝向照眼下的，不转
+      yardView.target.copy(toWorld(4.6, 3.8, 0.1));
+      yardView.yaw = rig.yaw;
+      yardView.pitch = 0.82;
+      yardView.dist = 12.5;
+      yardView.yawRange = 99;
+      yardFree = true;
+      frameWant = 0;
+      return;
+    }
     const ph = phase();
     let goal = leftYard;
     if (ph !== phaseSeen || !goal) {
@@ -523,7 +586,8 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       fieldName: () => (has(L4_FLAG.lu) ? 'dock' : 'yard'),
       hitched: () => has(L4_FLAG.gua) && !has(L4_FLAG.lu),
       can: () => {
-        if (!active()) return 'off';
+        // 台口近观只是看一眼（入台途中点台凑近）：在那儿不抓辕、不垫轫
+        if (!active() || rig.current.id === 'mouth4') return 'off';
         if (doorsOpen) return '车厢后门还开着。先关上。';
         if (!has(L4_FLAG.chu)) return null;
         if (has(L4_FLAG.lu)) return null;
@@ -534,6 +598,8 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       onStep: (m, from, to) => onStep(m, from, to),
       // 绳还交叉着：一转弯就绞住、弹回（直走不受影响）
       say: (t, d) => sayHold(t, d),
+      minor: (t, d) => sayMinor(t, d),
+      quiet: (s) => atDock(s),
       veto: (m) => (!has(L4_FLAG.hang) && cords === 'X' && (isArc(m) || isPivot(m)) ? 'bind' : null),
       onVeto: () => {
         const first = !has('l4_bind');
@@ -553,21 +619,48 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
 
   function initialPose(): Pose {
     if (has(L4_FLAG.finale)) return [5, 9, 2, 0];
-    if (has(L4_FLAG.lu)) return DOCK_START;
+    if (has(L4_FLAG.lu)) return savedPose(state.get(L4_SAVE.dock, null), L4_DOCK) ?? DOCK_START;
     if (has(L4_FLAG.chu)) {
       const p = state.get<number[] | null>(L4_SAVE.yard, null);
-      return p && p.length === 4 ? (p as unknown as Pose) : [XIAONAN[0], XIAONAN[1], XIAONAN[2], 1];
+      return savedPose(p, field()) ?? [...XIAONAN, has(L4_FLAG.pin) ? 0 : 1];
     }
     return SHED_START;
   }
 
   const told = { lens: false, lensEarly: false, arrival: 0 };
+  /** 台门门框的不透明度（入台时从南面看就淡出） */
+  let gateFade = 1;
   /** 每走一步前的鼓钉数：「悔一步」连鼓数一起退（G5 第五轮：悔一步不退鼓数） */
   const nailHist: number[] = [];
   /** 开路这一程：每段直走的鼓数（折一次分一段）、弧过几次；悔一步跟着退 */
   const road = (state.get<{ legs: number[]; arcs: number } | null>('l4_road', null) as { legs: number[]; arcs: number } | null) ?? { legs: [0], arcs: 0 };
   const saveRoad = () => state.set('l4_road', { legs: [...road.legs], arcs: road.arcs });
   const roadHist: { legs: number[]; arcs: number }[] = [];
+  // 「车在哪」和「这段从哪开始」不能混用。存最近的 48 步，防止刷新之后连回起点都回不去。
+  const saveTrail = () => {
+    if (!has(L4_FLAG.gua)) return;
+    const dock = has(L4_FLAG.lu);
+    state.set(dock ? L4_SAVE.dock : L4_SAVE.yard, [...drv.pose]);
+    state.set('l4_track', {
+      dock, poses: drv.hist.slice(-48), nails: dock ? [] : nailHist.slice(-48),
+      traces: dock ? [] : roadHist.slice(-48),
+    });
+  };
+  const loadTrail = () => {
+    const dock = has(L4_FLAG.lu);
+    if (!has(L4_FLAG.gua) || has(L4_FLAG.finale)) return;
+    drv.start = dock ? DOCK_START : [...XIAONAN, 0];
+    if (!dock) drum.setNails(road.legs.at(-1) ?? 0);
+    const rec = state.get<{ dock: boolean; poses: Pose[]; nails: number[]; traces: typeof roadHist } | null>('l4_track', null);
+    if (!rec || rec.dock !== dock || !Array.isArray(rec.poses) || rec.poses.length > 48 || rec.poses.some(p => !savedPose(p, field()))) return;
+    if (!dock) {
+      if (!Array.isArray(rec.nails) || !Array.isArray(rec.traces) || rec.nails.length !== rec.poses.length || rec.traces.length !== rec.poses.length) return;
+      if (!rec.nails.every(Number.isSafeInteger) || !rec.traces.every(t => Array.isArray(t?.legs) && t.legs.every(Number.isSafeInteger))) return;
+      nailHist.push(...rec.nails);
+      roadHist.push(...rec.traces);
+    }
+    drv.hist = rec.poses;
+  };
   function onStep(m: Move, from: Pose, to: Pose): void {
     void from;
     reframe();
@@ -604,6 +697,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
         road.arcs++;
       }
       saveRoad();
+      saveTrail();
       // 车头朝向报一声（G5 第三轮：透视里看不出车头朝哪，两次判反）。只报朝向，「辕右」要自己对
       if (has(L4_FLAG.gua)) {
         const n = drum.count();
@@ -621,6 +715,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       return;
     }
     // 台上
+    saveTrail();
     if (dockSolved(to)) return void finale();
     if (atDock(to)) {
       const a = dockArrival(to);
@@ -645,6 +740,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     await tween(dur, (k) => car.doors.forEach((d, i) => (d.rotation.y = a0[i] + ((open ? (i === 0 ? 2.1 : -2.1) : 0) - a0[i]) * k)), ease.inOutSine);
   };
   input.add(car.doorHit, {
+    name: '车厢后门',
     views: ['yard4'],
     enabled: () => active() && !drv.busy && !doorsOpen && !has(L4_FLAG.lu),
     onClick: () => {
@@ -782,6 +878,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   // 右扇备件槽里那只三齿轮
   car.spare.visible = !state.has('l4_took3');
   input.add(car.spareHit, {
+    name: '备件槽',
     views: ['cabin4'],
     enabled: () => active() && doorsOpen && !state.has('l4_took3'),
     onClick: () => {
@@ -795,6 +892,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   // 棚北栏工具架上那只十齿轮
   rackGear.visible = !state.has('l4_took10');
   input.add(rackHit, {
+    name: '工具架',
     views: ['yard4'],
     enabled: () => active() && !state.has('l4_took10'),
     onClick: () => {
@@ -812,6 +910,8 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   const pinned = () => has(L4_FLAG.pin);
   car.pin.visible = pinned();
   drv.dial = !pinned() && has(L4_FLAG.chu) ? state.get<number | null>(L4_SAVE.dial, null) : null;
+  let roseHint = 0;
+  let roseTold = false;
   const dialStep = (d: number) => {
     const cur = drv.dial ?? figureDir(drv.pose[2], drv.pose[3]);
     drv.dial = (((cur + d) % 24) + 24) % 24;
@@ -822,7 +922,16 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       sfx.latch();
       if (!has(L4_FLAG.jiao)) state.set(L4_FLAG.jiao);
       hud.say('「咔」——轴套上的辖孔对上了。', 3);
-    } else hud.say(`木仙人指着「${XIANG24[drv.dial]}」。`, 1.5);
+    } else {
+      // 头一回拨、还没举过镜：提一句车前地上有刻痕（冷玩评测：二十四向只在字幕里一格格报，画面上没处对照——
+      // 其实刻在地上，要举镜才显，可关里没有一处引到它）。只说看得见的东西，不说举镜；连着拨的几下里这半句一直带着
+      if (!has(L4_FLAG.mirror) && !roseTold) {
+        roseTold = true; // 只记在这一次会话里，不往存档里添标记
+        roseHint = performance.now() + 6000;
+      }
+      const tail = !has(L4_FLAG.mirror) && performance.now() < roseHint ? '车前头的石板上有一圈浅浅的刻痕，正面看不清。' : '';
+      hud.say(`木仙人指着「${XIANG24[drv.dial]}」。${tail}`, tail ? 5 : 1.5);
+    }
   };
   // 辖孔对上时，轴套侧面那个孔透出一点亮（看得见「对上了」，不只是听见）
   const holeGlow = new THREE.Mesh(
@@ -911,12 +1020,14 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   let dragBase = 0;
   let dragStepped = 0;
   input.add(car.figureHit, {
+    name: '木仙人',
     views: ['yard4', 'dock4'],
     // 开路、入台时让给地上的路（G5 第六轮：直路的终点圈叠在木人身上，两次误点拔了辖、入台整段作废）
     get fallback() {
       return has(L4_FLAG.gua);
     },
-    enabled: () => active() && !drv.busy && !doorsOpen,
+    // 台口近观只是看一眼：在那儿点木仙人不拔辖（入台途中一拔，这一程就作废）
+    enabled: () => active() && !drv.busy && !doorsOpen && rig.current.id !== 'mouth4',
     onDragStart: () => {
       figDrag = 0;
       dragStepped = 0;
@@ -951,7 +1062,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     get fallback() {
       return has(L4_FLAG.gua);
     },
-    enabled: () => active() && !drv.busy && pinned(),
+    enabled: () => active() && !drv.busy && pinned() && rig.current.id !== 'mouth4',
     onClick: () => pullPin(),
   });
   // 插辖的近镜：凑到轴套上看铜辖滑进去
@@ -989,12 +1100,11 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     hud.say('铜辖插进贯心轴。木仙人锁死了，指着正南。', 5);
   }
   function pullPin(): void {
-    if (has(L4_FLAG.lu)) {
-      // 入台途中拔辖：车复回台门口（诚实条件 4）
-      sfx.slide(0.4, 0.6);
-      drv.reset();
-      void dropSocket(-1);
-      return void hud.say('一拔辖，木仙人就松了——这一程不作数。车回到台门口，辖又插上。', 6);
+    if (has(L4_FLAG.gua)) {
+      const dir = XIANG24[figureDir(drv.pose[2], drv.pose[3])];
+      sfx.tick();
+      hud.say(`木仙人指「${dir}」。行车时铜辖锁住了，可悔一步，也可回到这一程的起点。`, 4);
+      return;
     }
     state.set(L4_FLAG.pin, false);
     car.pin.visible = false;
@@ -1012,6 +1122,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     hit.position.copy(SHELF).setY(TOP + 0.7);
     scene.add(hit);
     input.add(hit, {
+      name: '试车记',
       views: ['yard4'],
       enabled: () => active() && !has(L4_FLAG.scroll),
       onClick: () => {
@@ -1033,7 +1144,10 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   stage.onUpdate((dt) => {
     const on = shown();
     st.couch.visible = yard.root.visible = car.root.visible = drum.root.visible = on;
-    lamp4.visible = lamp4w.visible = started();
+    const lit = started() && !has('l5_start') && !has('l6_start');
+    // 台场低角度时，西侧近烛会挡住转向的车辕。
+    lamp4.visible = lit && rig.current.id !== 'dock4';
+    lamp4w.visible = lit && rig.current.id !== 'dock4';
     // 远机位（入台、总览）主体离得远：灯跟着放远、加亮，主体受光和近机位差不多
     const kd = Math.max(1, (rig.camera.position.distanceTo(rig.target) + 3) / 6.6);
     kicker.distance = 9 * kd;
@@ -1068,6 +1182,20 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     }
     autoFrame(dt);
     updateButtons();
+    // 入台时镜头转到台门南边：门柱、门楣正横在车和路前面（冷玩评测：从正南看起点，横梁把车身和车前的路挡住）。
+    // 这时把门框淡出去（只在台、总机位这两个自己转镜头的机位；开门、台口、结局的过场照旧是实的）
+    {
+      const south = rig.camera.position.z - yard.gate.position.z;
+      const k = Math.min(1, Math.max(0, south / 1.1));
+      // 总览里只在车还在台门跟前（门正挡着车）时淡：车走远了，门留着认方位
+      const on = active() && has(L4_FLAG.lu) && (rig.current.id === 'dock4' || (rig.current === yardView && drv.pose[1] <= 3));
+      const want = on ? 1 - 0.84 * k * k * (3 - 2 * k) : 1;
+      gateFade += (want - gateFade) * Math.min(1, dt * 6);
+      if (Math.abs(want - gateFade) < 0.004) gateFade = want;
+      yard.gateMat.opacity = gateFade;
+      yard.gateMat.depthWrite = gateFade > 0.97;
+      (yard.wu.material as THREE.MeshStandardMaterial).opacity = gateFade;
+    }
     // 轫那一格的标记隔着车身画（depthTest 关着）：进了车厢、鼓车近观就别画，否则一块方斑盖在近观上
     yard.cellMark.visible = rig.current === yardView || rig.current.id === 'dock4';
     // 开路时轮下没垫轫：两只轫微微亮（「右轮落，折」要垫轫；入台里沙上垫不住，不亮）
@@ -1111,6 +1239,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     } else if (lack) sayHold(lack, 5);
   };
   input.add(drum.hit, {
+    name: '鼓车',
     views: ['yard4'],
     enabled: () => active() && !has(L4_FLAG.gua) && !drv.busy,
     onClick: async () => {
@@ -1224,6 +1353,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   //  车撑：停在台门前的机括石板上下撑
   // =====================================================================
   input.add(car.standHit, {
+    name: '车撑',
     views: ['yard4'],
     enabled: () => active() && has(L4_FLAG.chu) && !has(L4_FLAG.lu) && !drv.busy,
     onClick: async () => {
@@ -1252,6 +1382,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   // 开门那一下：镜头退到车后，看着台门沉下去、车开进去
   rig.add({ id: 'gate4', parent: 'yard4', target: toWorld(PLATE[0], PLATE[1] + 2.6, 0.5), yaw: 0.35, pitch: 0.48, dist: 4.6, yawRange: 0.4, pitchMin: 0.3, pitchMax: 0.8, distMin: 3.5, distMax: 6 });
   async function gateOpen(): Promise<void> {
+    toldGoal = true; // 这一趟自己会在台口说目标，读档那句就不用了
     await rig.go('gate4', 1.0);
     sfx.rumble(1.6);
     const g0 = yard.gate.position.y;
@@ -1265,17 +1396,57 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     await drv.glide(drv.pose, DOCK_START, 2.2);
     drv.start = DOCK_START;
     drv.setPose(DOCK_START);
+    saveTrail();
     await tween(1.0, (k) => (yard.gate.position.y = g0 - 0.44 * (1 - k)), ease.inOutSine);
     sfx.stone(0.8);
     hud.say('台门开了。车开进台场，门在车后合上。北边就是台：三面矮墙，口朝南，台前一片细沙。', 8);
     // 先在台口、承口上停一下：车要倒进这道窄口，木仙人的手要落进那只铜承口（G5 评审：入台的目标看不出来）
     input.locked = true;
     await rig.go('mouth4', 1.6);
-    await wait(0.6);
-    hud.say('台口里，圭梁头上吊着一只铜承口。车要倒进这道窄口，让木仙人的手落进承口里。', 7);
-    await wait(3.4);
+    await wait(1.6);
+    // 目标说全：落进去时木仙人还得指正南（冷玩评测：这半句原来只写在提示第一档里）。走法不说
+    sayHold(GOAL_LINE, 9);
+    toldGoal = true;
+    await wait(4.2);
     await rig.go('dock4', 1.4);
     input.locked = false;
+  }
+
+  // 入台的目标（台口那一眼、再点台口近观、读档回来，说的都是这一句）
+  const GOAL_LINE = '倒车入台，车辕朝南。木仙人的手也要指南，才能落入承口。';
+  let toldGoal = false;
+  // 入台途中想再看一眼台口：点台（台墙、圭梁）凑近，目标再说一遍
+  {
+    // 只盖台墙本身和梁头（承口）：台口里的地面不盖——那儿是倒车的路，点偏了不该把镜头带走
+    const zones: THREE.Mesh[] = [];
+    for (const [x, y, w, d] of [
+      [3, 10, 1, 3], // 西墙
+      [7, 10, 1, 3], // 东墙
+      [5, 11, 3, 1], // 后墙
+    ] as const) {
+      const z = new THREE.Mesh(new THREE.BoxGeometry(w * CELL, 0.6, d * CELL), new THREE.MeshBasicMaterial());
+      z.position.copy(toWorld(x, y, 0.36));
+      zones.push(z);
+    }
+    {
+      // 梁头、承口：从承口吊点往上、往北（梁身）一块
+      const z = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, 1.3), new THREE.MeshBasicMaterial());
+      z.position.copy(yard.tip).add(new THREE.Vector3(0, 0.25, -0.45));
+      zones.push(z);
+    }
+    for (const z of zones) {
+      scene.add(z);
+      input.addZone(z, 'mouth4', 'dock4', () => active() && has(L4_FLAG.lu) && !has(L4_FLAG.finale));
+    }
+    rig.onChange.push((v, prev) => {
+      if (v.id === 'mouth4' && prev?.id === 'dock4' && !input.locked && active()) sayHold(GOAL_LINE, 9);
+    });
+    // 读档回到台场（车回到台门口，这一程走过的不留）：目标说一遍
+    stage.onUpdate(() => {
+      if (toldGoal || !active() || !has(L4_FLAG.lu) || has(L4_FLAG.finale) || rig.current.id !== 'dock4' || rig.busy || input.locked || !hud.chromeShown) return;
+      toldGoal = true;
+      sayHold(GOAL_LINE, 7);
+    });
   }
 
   // 承口：车到位时从梁头落下（k = 0 落到引臂高、0.55 搭在边上、-1 收回）
@@ -1290,13 +1461,13 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   //  悔一步、复（只在开车时出现）
   // =====================================================================
   const bar = document.createElement('div');
-  bar.style.cssText = 'position:absolute;left:22px;bottom:22px;display:none;gap:10px;z-index:15';
+  bar.hidden = true;
   const mk = (t: string, f: () => void) => {
     const b = document.createElement('button');
     b.className = 'btn';
     b.textContent = t;
     b.onclick = () => {
-      if (!input.locked) f();
+      if (!input.locked && !drv.busy && !rig.busy) f();
     };
     bar.append(b);
     return b;
@@ -1313,9 +1484,9 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     }
     reframe();
     void dropSocket(-1);
-    if (!has(L4_FLAG.lu) && has(L4_FLAG.chu)) state.set(L4_SAVE.yard, [...drv.pose]);
+    saveTrail();
   });
-  let resetArm = 0;
+  let resetArm = -Infinity;
   mk('回起点', () => {
     // 点两下才回（第一下只说要回哪儿）；回了也能「悔一步」救回来
     const now = performance.now();
@@ -1323,7 +1494,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       resetArm = now;
       return void hud.say('再点一次「回起点」：车回到这一程的起点，走过的都不算（按错了还能「悔一步」）。', 4);
     }
-    resetArm = 0;
+    resetArm = -Infinity;
     if (!has(L4_FLAG.lu)) {
       nailHist.splice(0, nailHist.length, drum.count());
       roadHist.splice(0, roadHist.length, { legs: [...road.legs], arcs: road.arcs });
@@ -1332,14 +1503,18 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       saveRoad();
     }
     drv.reset(true);
+    saveTrail();
     reframe();
     void dropSocket(-1);
     if (has(L4_FLAG.lu)) return;
     state.set(L4_SAVE.yard, [...drv.pose]);
     drum.setNails(0);
   });
-  document.body.append(bar);
+  bar.className = 'drive-bar';
+  const updatePad = drivePad(ctx, drv, bar, () => drum.count());
+  document.querySelector('.chrome')!.append(bar);
   // 车场机位左键不转镜头（留给点路、拖辕），转镜头用两侧的箭头或键盘 ← →（G5 评审）
+  const driveTray = bar.querySelector<HTMLElement>('.drive-pad')!;
   const turnBar: HTMLButtonElement[] = [];
   const turn = (dir: number) => {
     const v = rig.current;
@@ -1355,11 +1530,11 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     b.onclick = () => {
       if (!input.locked) turn(dir);
     };
-    document.body.append(b);
+    document.querySelector('.chrome')!.append(b);
     turnBar.push(b);
   }
   window.addEventListener('keydown', (e) => {
-    if (!active() || input.locked || !TURN_VIEWS.includes(rig.current.id)) return;
+    if (!active() || stage.paused || hud.noteOpen || inv.isExamining || input.locked || !TURN_VIEWS.includes(rig.current.id)) return;
     if (e.key === 'ArrowLeft') turn(1);
     else if (e.key === 'ArrowRight') turn(-1);
   });
@@ -1373,17 +1548,29 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   }
   function updateButtons(): void {
     const show = active() && hud.chromeShown && DRIVE_VIEWS.includes(rig.current.id) && (has(L4_FLAG.lu) || (has(L4_FLAG.chu) && has(L4_FLAG.pin) && has(L4_FLAG.gua)));
-    bar.style.display = show ? 'flex' : 'none';
+    bar.hidden = !show;
+    updatePad(show && !hud.noteOpen && !inv.isExamining && !input.locked);
     // 按钮固定在左下：路由 framePaths 框在安全框里，不再让按钮挪来挪去（用户试玩：挪到左上后被切掉、只剩「…点」）
-    const turnOn = active() && hud.chromeShown && TURN_VIEWS.includes(rig.current.id);
+    // 细看、信笺铺开时收起（浏览器里看：两只箭头浮在细看层上面）
+    overlays ??= [...document.querySelectorAll('.examine, .note')];
+    const turnOn = active() && hud.chromeShown && TURN_VIEWS.includes(rig.current.id) && !overlays.some((e) => !e.classList.contains('hidden'));
     // 路的终点圈落在两侧转镜头的按钮底下：那只按钮先让开（键盘 ← → 照用）
     const rings = turnOn ? ringScreen() : [];
     for (const b of turnBar) {
       b.style.display = turnOn ? 'block' : 'none';
       if (!turnOn) continue;
+      if (b === turnBar[1]) {
+        const sp = arrowSpot();
+        b.style.right = `${sp.right}px`;
+        b.style.top = sp.top < 0 ? '50%' : `${sp.top}px`;
+        b.style.transform = sp.top < 0 ? 'translateY(-50%)' : 'none';
+      }
       const r = b.getBoundingClientRect();
-      const hit = rings.some(([x, y]) => x > r.left - 30 && x < r.right + 30 && y > r.top - 30 && y < r.bottom + 30);
-      b.style.visibility = hit ? 'hidden' : '';
+      const overPlan = b === turnBar[0] && !driveTray.hidden && r.bottom > driveTray.getBoundingClientRect().top;
+      const hit = overPlan || rings.some(([x, y]) => x > r.left - 30 && x < r.right + 30 && y > r.top - 30 && y < r.bottom + 30);
+      // 让开时不整只藏掉，淡成一个影子、点击穿过去（冷玩评测：箭头「转到头会消失」，以为转不动了）
+      b.style.opacity = overPlan ? '0' : hit ? '0.22' : '0.75';
+      b.style.pointerEvents = hit ? 'none' : '';
     }
     undoBtn.disabled = drv.hist.length === 0;
     undoBtn.style.opacity = drv.hist.length ? '1' : '0.45';
@@ -1393,7 +1580,9 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   //  结局（G3 有形：承口落下、鼓车重敲、台座的字）
   // =====================================================================
   async function finale(): Promise<void> {
+    if (ctx.lensOn) hud.onLens?.();
     state.set(L4_FLAG.finale);
+    window.clearTimeout(minorTimer);
     input.locked = true;
     await wait(0.4);
     // 1. 镜头从西侧平看：木人、引臂、承口一个画面，晨光那一束从右上斜进来落在承口上（G5：原来贴脸 0.78，承口吹爆、看不出引臂落进去）
@@ -1462,9 +1651,10 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     await wait(1.6);
     hud.setChrome(false);
     sfx.finale();
-    await hud.ending(['引臂落进圭梁头的承口，「嗒」一声。', '晨光收成一束，落在圭梁上，顺着刻度亮起一线。', '鼓车自己走进台来，重敲八下。圭梁侧面露出一行刻字：', '「车行有偏，正之以午。」', '「待日正午，再举吾镜。」'], { title: '司 南', stay: '留 在 这 个 清 晨' });
+    const pick = await closing(ctx, 4, '留在台前');
     input.locked = false;
-    hud.setEnded();
+    hud.setEnded(nextChapter(ctx, 5));
+    if (pick === 'next') ctx.startL5?.();
   }
 
   // =====================================================================
@@ -1478,6 +1668,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     inv.refresh();
   };
   const begin = () => {
+    setLamps(true);
     st.setDawn(1);
     // 清晨：书斋还是暗的，烛低了，窗那一角亮（第一关的暗调，晨光只照榻面）
     const m = room.mood;
@@ -1494,31 +1685,14 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     stage.grade.uniforms.uVignette.value = 1;
     stage.grade.uniforms.uLensMask.value = 1;
   };
-  const fadeTo = (v: number, dur: number) => {
-    const u = stage.grade.uniforms.uFade;
-    const from = u.value as number;
-    return tween(dur, (k) => (u.value = from + (v - from) * k), ease.inOutSine);
-  };
 
-  ctx.startL4 = () => {
-    if (started() || input.locked) return;
-    input.locked = true;
-    void (async () => {
-      await fadeTo(0, 1.2);
-      state.set(L4_FLAG.start);
-      hud.clearEnded();
-      hud.setChrome(true);
-      ctx.l3?.dormant();
-      begin();
-      carry();
-      rig.snap('yard4');
-      await wait(0.5);
-      await fadeTo(1, 1.6);
-      input.locked = false;
-      sfx.pluck(880, 0.1, 0.2);
-      hud.say('天亮了。东南窗下那张矮榻上，一道小车棚的门框，里面停着两辆小车。门外一片石板地，北边一件石台。', 9);
-    })();
-  };
+  ctx.startL4 = passage(ctx, 4, 'yard4', () => {
+    ctx.l3?.dormant();
+    begin();
+    carry();
+  }, () => {
+    sfx.pluck(880, 0.1, 0.2);
+  });
 
   // 读档：只看 flag 落到该在的样子
   if (has(L4_FLAG.gua)) {
@@ -1526,6 +1700,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     if (has(L4_FLAG.lu)) place(drum.root, DRUM_PARK);
   }
   drv.setPose(initialPose());
+  loadTrail();
   if (has(L4_FLAG.finale)) {
     yard.socket.position.y = (yard.socket.userData.up as number) - 0.32;
     yard.beamGlow.scale.y = 1;
@@ -1542,14 +1717,15 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     place(drum.root, DRUM_FIN);
     yard.gate.position.y -= 0.44;
   }
-  if (started()) {
+  const handedOff = has('l5_start') || has('l6_start');
+  if (started() && !handedOff) {
     begin();
     carry();
   }
-  if (has(L4_FLAG.finale)) {
+  if (has(L4_FLAG.finale) && !handedOff) {
     hud.setChrome(false);
     rig.snap('fin4w');
-    hud.setEnded();
+    hud.setEnded(nextChapter(ctx, 5));
   }
   // 近观（车厢、鼓车）挂在总机位底下，引擎会把总机位的点区也当成活的：鼓车整只的点区盖在轴头前面，近观里点什么都落到它上。
   // 所以只属于总机位的点区，到了近观一律不响应（冷玩代理在鼓车近观里点了六十下没反应）。
@@ -1638,7 +1814,12 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     dormant() {
       stage.grade.uniforms.uLensMask.value = 0;
       st.setDawn(0);
-      bar.style.display = 'none';
+      setLamps(false);
+      st.windowPane.visible = false;
+      kick.i = 0;
+      shaft.visible = false;
+      yard.beamGlow.visible = false;
+      bar.hidden = true;
     },
     // 第八关夜里关掉本关结局留下的那道金光：圭表石梁上的光带、照指南车的斜阳和它的光路、跟镜头走的暖补光。
     // 只由第八关在 l8_start 以后调；本关的玩法、读档、结局都不走它（主 session 2026-12-10 准的，只加不改）。

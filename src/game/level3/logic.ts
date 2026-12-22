@@ -85,7 +85,8 @@ export function potLevel(s: readonly number[], i: number): number {
 
 /**
  * 在 i、j 两壶之间挂渴乌：水从水面高的流向低的（不管壶底谁高——高处的壶水少时水会往上流），
- * 两水面差不足一格（齐平）、源壶空、或目标壶满就停。一格也流不动返回 null（渴乌挂上去没动静）。
+ * 一格一格地流：两水面差不到两格（齐平，或只差一格——再挪一格就反过来了）、源壶空、或目标壶满就停。
+ * 一格也流不动返回 null（渴乌挂上去没动静；是哪一类原因见 siphonBlock）。
  */
 export function siphon(s: readonly number[], i: number, j: number): number[] | null {
   const t = s.slice();
@@ -99,6 +100,22 @@ export function siphon(s: readonly number[], i: number, j: number): number[] | n
     moved++;
   }
   return moved ? t : null;
+}
+
+/**
+ * 渴乌挂上去水不动，是哪一类原因（只给字幕说「为什么不动」用，不参与判定）：
+ * level = 两边水面齐着或只差一格；empty = 水面高的那只是空壶；full = 要进水的那只已经满了。pot 是说的那只壶。
+ * 会流就返回 null。
+ */
+export function siphonBlock(s: readonly number[], i: number, j: number): { why: 'level' | 'empty' | 'full'; pot: number; gap: number } | null {
+  if (siphon(s, i, j)) return null;
+  let a = i;
+  let b = j;
+  if (potLevel(s, a) < potLevel(s, b)) [a, b] = [j, i];
+  const gap = potLevel(s, a) - potLevel(s, b);
+  if (gap < 2) return { why: 'level', pot: a, gap };
+  if (s[a] === 0) return { why: 'empty', pot: a, gap };
+  return { why: 'full', pot: b, gap };
 }
 
 /** 泄星壶：整壶泄进退水壶；空的就没动静 */
@@ -346,10 +363,17 @@ export function sceneFromFlags(has: Has): L3Scene {
  * 措辞是 G2 的骨架，G3 冷玩之后再改；第三档给到答案为止，前两档只指方向（METHOD：提示只降摩擦）。
  * 前两档不替玩家做思考步：gua 不说「复」，xiaoxi 不说「长消」，date 不说「十四」。
  */
-export function hintsL3(has: Has): string[] {
+export function hintsL3(has: Has, view = '', current?: { water: readonly number[]; wheels: Sync }): string[] {
   if (has(L3_FLAG.finale)) return [];
 
-  if (!has(L3_FLAG.gua)) {
+  // 时牌可以独立推，牌架在开闸取牌后就能排。近观时优先回答玩家手上的事。
+  const date = view === 'shipai' && !has(L3_FLAG.date);
+  const tiles = view === 'men' && has(L3_FLAG.tiles) && !has(L3_FLAG.xiaoxi);
+  const pots = ['pots','esc'].includes(view) && has(L3_FLAG.gua) && !has(L3_FLAG.pots);
+  if ((date || tiles) && !has(L3_FLAG.book))
+    return ['师父把这架小样的事记在钞本里。', '回到西侧条案，砚屏旁边有一本蓝皮的历日钞。'];
+
+  if (!date && !has(L3_FLAG.gua)) {
     if (!has(L3_FLAG.poem))
       return [
         '小样停着：天池闸锁着，闸上两只卦轮。木阁的楹柱上像是什么都没刻——透光镜照过吗？',
@@ -363,25 +387,24 @@ export function hintsL3(has: Has): string[] {
     ];
   }
 
-  if (!has(L3_FLAG.tiles)) return ['天池的水落下去了，池底露出一些东西。取出来。'];
+  if (!date && !pots && !has(L3_FLAG.tiles)) return ['天池的水落下去了，池底露出一些东西。取出来。'];
 
-  if (!has(L3_FLAG.pots))
+  if (!date && !tiles && !has(L3_FLAG.pots))
     return [
-      '龙口不滴，因为星壶（最下面那只）的水面不在准线上。三只壶共用一把刻度。手边能用的：渴乌（接两只壶）、星壶左下的「泄」嘴、右边的「升水」轮（重来）。',
-      '渴乌只认水面高低，不认壶底高低：上面那只壶水少时，水会往上流。先在月壶里凑出正好两格，再想办法让它进到空的星壶。',
-      // 看到这一档的人多半已经试过几次，壶里早不是开局的水了：先复原，下面这串才走得通
-      '先摇一下右边的「升水」轮，三壶回到开局（日三格、月五格、星四格）。渴乌：先点一只壶、再点一只壶，就挂在这两只之间。再依次：泄星壶；日、星之间；日、月之间（月往上流进日）；泄星壶；月、星之间；日、月之间；泄星壶；月、星之间。',
+      '龙口不滴，因为星壶（最下面那只）的水面不在准线上——刻度上刻着数，准线在「二」。手边能用的：渴乌（接两只壶）、星壶左下的「泄」嘴、右边的「升水」轮（重来）。',
+      '渴乌上刻着「通水则平」：接上两壶，两壶水面就拉平到同一把刻度上；高处那壶水少时，水会往上流。先在月壶里凑出正好两格，再想办法让它进到空的星壶。',
+      `从当前水位起，按这个次序试。每次接两壶，等水停下再接下一对。
+${waterPath(current?.water ?? POT_START).join(' → ')}`,
     ];
 
-  if (!has(L3_FLAG.sync))
+  if (!date && !tiles && !has(L3_FLAG.sync))
     return [
       '首斗（朱漆的那只）要对着龙口，机轮的「子」要对着阁门。两只轮子都只能往前走。',
       '天梯挂着，两只轮子一起走；摘了，只有枢轮走。不挂枢权，一放冲两斗。',
-      // 以目标为准，不报绝对次数：空放过一斗的人照数就对不上，枢轮又不能倒转
-      '挂上天梯、挂上枢权，一斗一斗地放，放到机轮的「子」对着阁门；摘下天梯，再一斗一斗地放，放到首斗对着龙口；挂回天梯。（从开局算，是先放三斗、再放四斗。）',
+      `从眼前这一步起，${syncPlan(current?.wheels ?? SYNC_START).plan.join('，')}。按住天关可连放，过头可撤回这次试放。`,
     ];
 
-  if (!has(L3_FLAG.xiaoxi)) {
+  if (!date && !has(L3_FLAG.xiaoxi)) {
     if (!has(L3_FLAG.diary))
       return [
         '阁门前有只漆盘：拿着卦牌点它，牌就摆开了，再一块块放进机轮的十二个牌座。牌上只有卦名——师父的钞本里有没有被墨盖住的地方？',
@@ -389,27 +412,60 @@ export function hintsL3(has: Has): string[] {
         '日录说「一阳来复，待其走到平旦，当见开泰」。复在哪一辰，泰在哪一辰？',
       ];
     return [
-      '日录：从「来复」走到平旦的「开泰」。卦名里的「地」「天」「雷」……砚屏上都有对应的卦。',
-      '照砚屏把每块牌的名字换成六爻（自下而上）。从复到泰，阳爻是怎么变的？过了乾之后呢？',
+      '钞本里有一页「十二消息卦」：子复、丑临、寅泰……照那一页把牌放进牌座。',
+      '牌上只刻卦名，牌座上刻着地支和别名（寅 · 平旦）。名单和牌座一一对上；放错了拿起来重放。',
       '子复、丑临、寅泰、卯大壮、辰夬、巳乾、午姤、未遁、申否、酉观、戌剥、亥坤。扣上门槛上的门闩，合上阁门。',
     ];
   }
 
   if (!has(L3_FLAG.date)) {
     // 那一夜的日子是日录里的隐墨：司辰可以不走日录那条线解掉，这时翻开日录正文里找不到它
-    const night = has(L3_FLAG.diary) ? '日录写了那一夜是几月几日。' : '那一夜是几月几日，写在日录冬至那一条被墨盖住的地方：像第一关的信那样，举透光镜照一照钞本的日录。';
+    const night = has(L3_FLAG.diary) ? '日录写了那一夜是几月几日。' : '那一夜是几月几日，写在日录冬至那一条被墨盖住的地方：像重读师父的信那样，举透光镜照一照钞本的日录。';
     if (!has(L3_FLAG.calendar))
       return [
         `顶层时牌刻着「是夜」：要报出那一夜的日子和时辰的干支。${night}`,
-        '师父的历日在钞本前半，每个月都记着初一是什么日子。翻到那个月。',
-        '历日「十一月 癸酉朔」：癸酉是初一。',
+        '那一夜的日子，抄在师父的钞本里。翻开钞本翻到日录。',
+        '日录镜下写着「是夜丁亥，时加庚子」。',
       ];
     return [
-      has(L3_FLAG.diary) ? '历日给了十一月初一的干支，日录给了是十五日。' : `历日给了十一月初一的干支。${night}`,
-      '初一是癸酉，十五是初一往后第几天？顺着六十甲子数过去。时干那一盘，按「报」钮看它卡不卡。',
-      '日柱拨到「丁亥」，时干拨到「庚」（五鼠遁：丁壬庚子居）。按右边的「报」钮。',
+      has(L3_FLAG.diary) ? '日录把那一夜写全了：是夜丁亥，时加庚子。' : `日录里写着那一夜的日子。${night}`,
+      '顶层时牌两块：日柱一盤、时干一盘。把翻板翻到日录写的字。',
+      '日柱翻到「丁亥」，时干翻到「庚」。按右边的「报」钮。',
     ];
   }
 
-  return ['三处都对上了。天衡上插着一根师父的止轮签——抽出来。'];
+  return ['三处都对上了。天衡上插着一根师父的止轮签（系红穗的竹签，在「枢轮天衡」那一处）——抽出来。'];
+}
+
+/** 从当前三壶出发，先找不用升水的走法。水放得太空了才建议复原。 */
+export function waterPath(start: readonly number[]): string[] {
+  const todo: [readonly number[], string[]][] = [[start, []]];
+  const seen = new Set<string>();
+  for (const [current, path] of todo) {
+    const key = current.join();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (potsSolved(current)) return path;
+    const drained = drainStar(current);
+    if (drained) todo.push([drained, [...path, '泄星壶']]);
+    for (const [a,b] of POT_PAIRS) {
+      const next = siphon(current, a, b);
+      if (next) todo.push([next, [...path, `${POT_NAME[a]}接${POT_NAME[b]}`]]);
+    }
+  }
+  if (start === POT_START) throw new Error('平水开局无解');
+  return ['摇升水轮', ...waterPath(POT_START)];
+}
+
+/** 枢权挂上后每斗一格。天梯可以在两种走法之间切换，先走需要独转的部分也成立。 */
+export function syncPlan(s: Sync) {
+  const together = s[1], alone = (s[0] - together + SYNC_K) % SYNC_K;
+  const plan: string[] = [];
+  if (!s[3]) plan.push('挂上枢权');
+  const coupled = () => { if (together) plan.push(`天梯挂着放 ${together} 斗`); };
+  const free = () => { if (alone) plan.push(`天梯摘开放 ${alone} 斗`); };
+  if (s[2]) { coupled(); free(); }
+  else { free(); coupled(); }
+  if (s[2] ? alone : !together) plan.push('挂回天梯');
+  return { together, alone, plan };
 }

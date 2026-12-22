@@ -1,7 +1,9 @@
-import { SAVE_KEY, SAVE_VERSION, State } from './ctx';
+import { CHAPTERS } from './chapters';
+import { L4_FLAG, L4_SAVE, DRUM_RIGHT, DOCK_GOAL } from './level4/logic';
+import { SAVE_KEY, SAVE_VERSION, State, saveStore } from './ctx';
 import { CLOCK_TARGET, isLevel, L2_FLAG, L2_SAVE, luoshuSolved } from './level2/logic';
 import { DATE_TARGET, GUA_TARGET, L3_FLAG, L3_SAVE, potsSolved, syncSolved, xiaoxiSolved } from './level3/logic';
-import { BI, BI_ANSWER, done as l5Done, L5_FLAG, L5_SAVE, MEN } from './level5/logic';
+import { BI, BI_ANSWER, done as l5Done, L5_FLAG, L5_SAVE, MEN, MEN_ANSWER } from './level5/logic';
 import { L6_FLAG, L6_SAVE } from './level6/logic';
 import { L7_FLAG, L7_ITEM } from './level7/logic';
 import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles/logic';
@@ -16,16 +18,7 @@ import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles
  * 免得跳进来看到「门开了、机关还乱着」，或龛里还摆着早该拿走的东西。
  */
 
-export const LEVELS = [
-  { n: 1, label: '第一关', name: '启椟' },
-  { n: 2, label: '第二关', name: '玉衡' },
-  { n: 3, label: '第三关', name: '天枢' },
-  { n: 4, label: '第四关', name: '司南' },
-  { n: 5, label: '第五关', name: '昭明' },
-  { n: 6, label: '第六关', name: '律吕' },
-  { n: 7, label: '第七关', name: '机心' },
-  { n: 8, label: '第八关', name: '尘封' },
-] as const;
+export const LEVELS = CHAPTERS;
 
 /** ?level= 的值 → 关号；不认识的当没给 */
 export function levelParam(v: string | null): number | null {
@@ -143,26 +136,32 @@ const L3_DONE: Save = {
   items: ['lens', 'chaoben'],
 };
 
-/**
- * 第六关测试用：第五关还没做、第四关的通关存档还没写进这里，先用「第三关通关 + 第四关开过、通了」顶一下
- * （第四关读档按 l4_finale 摆它的终幕，第六关开关时 ctx.l4.dormant() 收掉）。第四、五关的通关存档写好以后换掉。
- */
-const L4_DONE_STUB: Save = { flags: { ...L3_DONE.flags, l4_start: true, l4_finale: true }, items: ['lens'] };
+/** 试车记、离合、鼓车、铜辖、入台都完成，备用轮不能再留在原处。 */
+const L4_DONE: Save = {
+  flags: {
+    ...L3_DONE.flags,
+    ...Object.fromEntries(Object.values(L4_FLAG).map(k => [k, true])),
+    [L4_SAVE.cords]: 'ok',
+    [L4_SAVE.drumFit]: { ...DRUM_RIGHT },
+    [L4_SAVE.dock]: [...DOCK_GOAL, 0],
+    [L4_SAVE.yard]: [7, -4, 0, 0],
+    l4_road: { legs: [4, 4], arcs: 0 },
+    l4_took3: true, l4_took10: true, l4_told_paths: 1,
+  },
+  items: ['lens', 'shiche'],
+};
 
-/** 第五关通关：屏门开、合璧、读过师父那一条、收回透光镜；师父的两面镜子留在镜台上，手里只有透光镜（第六关测试用；第四关那段还是上面的替身） */
-const L5_MEN_ST: [number, number][] = [
-  [5, 2],
-  [0, 0],
-];
+/** 第五关通关：屏门开、合璧、读过师父那一条、收回透光镜。 */
 const L5_DONE: Save = {
   flags: {
-    ...L4_DONE_STUB.flags,
+    ...L4_DONE.flags,
     [L5_FLAG.start]: true,
     [L5_FLAG.tou]: true,
-    [L5_SAVE.men]: L5_MEN_ST,
+    [L5_SAVE.men]: MEN_ANSWER,
     [L5_FLAG.men]: true,
     [L5_FLAG.zhao]: true,
     [L5_SAVE.bi]: BI_ANSWER.map(([seat, f]) => [seat, f]),
+    l5_light: true, l5_focused: true,
     [L5_FLAG.bi]: true,
     [L5_FLAG.note]: true,
     [L5_FLAG.finale]: true,
@@ -172,7 +171,7 @@ const L5_DONE: Save = {
 
 /**
  * 第六关通关：谱牍还回几上、特磬挂在架上、黄钟管立在案心；手里只有透光镜（第七关测试用）。
- * 从第五关通关展开（2026-12-10 主 session 定）：真玩家一路玩过来，存档里有第五关，师父那两面镜子还留在镜台上；原来从第四关替身展开，第六到八关的测试都没走过这条路。第四关那段还是上面的替身
+ * 从第五关通关展开（2026-12-10 主 session 定）：真玩家一路玩过来，存档里有第五关，师父那两面镜子还留在镜台上；原来从第四关替身展开，第六到八关的测试都没走过这条路。
  */
 const L6_DONE: Save = {
   flags: {
@@ -208,9 +207,9 @@ const L7_DONE: Save = {
 /** 把存档写成「第 n 关开局前」：第一关清档，后面的关写上一关刚通关的存档 */
 export function writeLevelSave(n: number): void {
   if (n <= 1) return State.clear();
-  const s = n === 2 ? L1_DONE : n === 3 ? L2_DONE : n === 5 ? L4_DONE_STUB : n === 6 ? L5_DONE : n === 7 ? L6_DONE : n === 8 ? L7_DONE : L3_DONE;
+  const s = n === 2 ? L1_DONE : n === 3 ? L2_DONE : n === 5 ? L4_DONE : n === 6 ? L5_DONE : n === 7 ? L6_DONE : n === 8 ? L7_DONE : L3_DONE;
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, flags: s.flags, items: s.items }));
+    saveStore().setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, flags: s.flags, items: s.items }));
   } catch {
     /* 存不了就照旧读档 */
   }
@@ -226,7 +225,7 @@ if (import.meta.env.DEV) {
     !potsSolved(POTS) && '星壶',
     !syncSolved(SYNC) && '对时',
     !xiaoxiSolved(SEATS) && '卦牌',
-    !l5Done(MEN, L5_MEN_ST) && '屏门',
+    !l5Done(MEN, MEN_ANSWER) && '屏门',
     !l5Done(BI, BI_ANSWER) && '合璧',
   ].filter(Boolean);
   if (bad.length) console.error(`levelSaves：通关存档里的${bad.join('、')}不再是解，照 logic.ts 改`);

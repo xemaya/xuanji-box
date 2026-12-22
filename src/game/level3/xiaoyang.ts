@@ -35,6 +35,12 @@ export const WY = PL + 1.3;
 export const WZ = 0.22;
 export const WR = 1.0;
 export const BUCKETS = 36;
+/**
+ * 卦轮上卦名的排法：-1 = 窗里自上而下是先天次序（上邻是前一卦、下邻是后一卦，和竖着读字的方向一致）；
+ * 1 = 旧排法（后一卦在上，窗里自上而下读出来是倒的——「卦轮往卦序的反方向转」就是这么来的，见 L3 reviews/coldplay-2026-12-12-fixes.md）。
+ * level3.ts 的转角和点 / 拖的方向都跟着它走，改回旧排法只改这一个数。
+ */
+export const DRUM_READ: 1 | -1 = -1;
 // ---- 三壶（一格的高）
 export const U = 0.1;
 export const B0 = 2.55; // 星壶壶底
@@ -630,6 +636,9 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   wheel.position.set(WX, WY, WZ);
   root.add(wheel);
   const RZ = 0.17; // 两片轮辋的半距
+  const spokes = new THREE.InstancedMesh(new THREE.BoxGeometry(WR - 0.14, 0.045, 0.045), strapMat, 24);
+  const partAt = new THREE.Matrix4();
+  wheel.add(shadowed(spokes));
   for (const sz of [-1, 1]) {
     const rim = new THREE.Mesh(new THREE.TorusGeometry(WR - 0.12, 0.03, 10, 96), mats.bronze);
     rim.position.z = sz * RZ;
@@ -639,10 +648,8 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
     wheel.add(shadowed(rim2));
     for (let i = 0; i < 12; i++) {
       const a = (i * Math.PI * 2) / 12;
-      const spoke = box(WR - 0.14, 0.045, 0.045, strapMat);
-      spoke.position.set(Math.cos(a) * (WR - 0.14) * 0.5, Math.sin(a) * (WR - 0.14) * 0.5, sz * RZ);
-      spoke.rotation.z = a;
-      wheel.add(spoke);
+      partAt.makeRotationZ(a).setPosition(Math.cos(a) * (WR - 0.14) * 0.5, Math.sin(a) * (WR - 0.14) * 0.5, sz * RZ);
+      spokes.setMatrixAt(i + (sz > 0 ? 12 : 0), partAt);
     }
   }
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, RZ * 2 + 0.12, 24).rotateX(Math.PI / 2), mats.bronze);
@@ -664,20 +671,17 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   }
   // 36 只水斗：铜包木，开口朝外；首斗朱漆
   const bucketGeo = new THREE.BoxGeometry(0.14, 0.12, RZ * 2 + 0.06);
-  const lipGeo = new THREE.PlaneGeometry(0.11, RZ * 2);
+  const lipGeo = new THREE.PlaneGeometry(0.11, RZ * 2).rotateX(-Math.PI / 2).translate(0, 0.0605, 0);
+  const buckets = new THREE.InstancedMesh(bucketGeo, bucketMat, BUCKETS - 1);
+  const lips = new THREE.InstancedMesh(lipGeo, darkInside, BUCKETS);
+  const firstBucket = new THREE.Mesh(bucketGeo, lacquer);
+  wheel.add(shadowed(firstBucket), shadowed(buckets), lips);
   for (let i = 0; i < BUCKETS; i++) {
     const a = (i * Math.PI * 2) / BUCKETS;
-    const b = new THREE.Group();
-    b.position.set(Math.cos(a) * (WR - 0.04), Math.sin(a) * (WR - 0.04), 0);
-    b.rotation.z = a - Math.PI / 2;
-    const body = new THREE.Mesh(bucketGeo, i === 0 ? lacquer : bucketMat);
-    b.add(shadowed(body));
-    // 斗口（朝外的那一面是暗的口）
-    const mouth = new THREE.Mesh(lipGeo, darkInside);
-    mouth.rotation.x = -Math.PI / 2;
-    mouth.position.y = 0.0605;
-    b.add(mouth);
-    wheel.add(b);
+    partAt.makeRotationZ(a - Math.PI / 2).setPosition(Math.cos(a) * (WR - 0.04), Math.sin(a) * (WR - 0.04), 0);
+    if (i === 0) firstBucket.applyMatrix4(partAt);
+    else buckets.setMatrixAt(i - 1, partAt);
+    lips.setMatrixAt(i, partAt);
   }
   // 轴、轴后的链轮
   const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.95, 12).rotateX(Math.PI / 2), mats.iron);
@@ -897,6 +901,15 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
       const y = ny(B0 + k * U);
       const big = k % 2 === 0;
       g.fillRect(0, y - (big ? 3 : 1.5), c.width, big ? 6 : 3);
+    }
+    // 格数：2026-12-21 用户定，把数字刻在刻度上（准线在第几格、各壶几格，不用数线也不用猜）
+    g.fillStyle = '#fff';
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    g.font = `600 ${Math.round(0.062 * ppu)}px ${FONT_SEAL}`;
+    const CN = ['〇', '二', '四', '六', '八', '十', '十二'];
+    for (let k = 0; k <= n; k += 2) {
+      g.fillText(CN[k / 2] ?? String(k), 12, ny(B0 + k * U) - Math.round(0.042 * ppu));
     }
     const tex = glyphMat(c, 0xb08a48, 0.28);
     const lines = new THREE.Mesh(new THREE.PlaneGeometry(1.62, boardH), tex);
@@ -1202,7 +1215,7 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
       d.add(boss);
     }
     BAGUA.forEach((name, k) => {
-      const th = (k * Math.PI) / 4;
+      const th = (DRUM_READ * k * Math.PI) / 4;
       // 楷书：隶书的「离」小了像「高」，卦名要一眼认得
       const g = glyph(name, 0.12, 0.12, { font: FONT_KAI, weight: '700' }, 0xf0cc80, 0.75);
       g.position.set(0, (AP + 0.002) * Math.sin(th), (AP + 0.002) * Math.cos(th));
@@ -1276,6 +1289,13 @@ export function buildXiaoyang(ctx: Ctx): Xiaoyang {
   const zone = zbox(4.8, 4.7, 3.0, 0.1, 2.35, -0.1);
   const zoneWater = zbox(1.9, 2.1, 1.3, 1.55, 3.55, -0.75);
   const zoneEsc = zbox(2.6, 2.45, 1.0, WX + 0.1, WY + 0.05, WZ + 0.05);
+  // 止轮签插在天衡上，高出上面这只盒子：对上了时以后红穗一明一暗地招人，在全景里点它却进不了「枢轮天衡」
+  // （浏览器验证 2026-12-12）。只在签那一小块往上补一只盒子，不往右伸，免得抢了后面壶架的点击
+  {
+    const pinZone = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.95, 0.5), new THREE.MeshBasicMaterial());
+    pinZone.position.set(0.06 - zoneEsc.position.x, 3.22 - zoneEsc.position.y, -0.05 - zoneEsc.position.z);
+    zoneEsc.add(pinZone);
+  }
   const zoneGe = zbox(W1 + 0.5, Y2 + 0.5, D1 + 0.4, TX, (Y2 + 0.5) / 2, TZ);
 
   shadowed(root);

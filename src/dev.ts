@@ -1,4 +1,4 @@
-import { SAVE_KEY, SAVE_VERSION, type Ctx } from './game/ctx';
+import { SAVE_KEY, SAVE_VERSION, saveStore, type Ctx } from './game/ctx';
 
 /**
  * 验收用的工具，只在 ?play 下装上（挂在 window.__xj 上）。三件事，对应三类漏检：
@@ -11,6 +11,36 @@ import { SAVE_KEY, SAVE_VERSION, type Ctx } from './game/ctx';
  */
 
 const FIX_KEY = 'xuanji-box-fixtures';
+
+/** ?perf 只显示本机最近一秒的实际出帧，独立于验收脚本的时间加速。 */
+export function showFrameRate(stage: Ctx['stage']) {
+  const meter = document.createElement('div');
+  meter.className = 'frame-rate';
+  meter.setAttribute('aria-hidden', 'true');
+  document.body.append(meter);
+  let start = performance.now();
+  let prev = start;
+  let frames = stage.frames;
+  let worst = 0;
+  const reset = () => {
+    start = prev = performance.now();
+    frames = stage.frames;
+    worst = 0;
+  };
+  document.addEventListener('visibilitychange', reset);
+  const measure = () => {
+    requestAnimationFrame(measure);
+    if (stage.paused || document.hidden) return reset();
+    const now = performance.now();
+    worst = Math.max(worst, now - prev);
+    prev = now;
+    if (now - start < 1000) return;
+    const fps = Math.round(1000 * (stage.frames - frames) / (now - start));
+    meter.textContent = `${fps} FPS · 最慢 ${Math.round(worst)} ms · ${stage.sceneWidth}×${stage.sceneHeight}`;
+    reset();
+  };
+  requestAnimationFrame(measure);
+}
 
 interface Snap {
   flags: Record<string, unknown>;
@@ -178,7 +208,7 @@ export function installDev(ctx: Ctx, run: (sec: number) => Promise<void>) {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const { renderer, composer } = stage;
-    const swap = renderer.getPixelRatio() !== SHOT_PR;
+    const swap = renderer.getPixelRatio() !== SHOT_PR || stage.sceneWidth !== w * SHOT_PR;
     if (swap) {
       renderer.setPixelRatio(SHOT_PR);
       renderer.setSize(w, h, false);
@@ -222,7 +252,7 @@ export function installDev(ctx: Ctx, run: (sec: number) => Promise<void>) {
     /** 跳到「刚立起某个 flag」时的真实存档 */
     load: (flag: string) => {
       if (!fixtures[flag]) return `没有录过 ${flag}；已有：${Object.keys(fixtures).join(' ')}`;
-      localStorage.setItem(SAVE_KEY, JSON.stringify(fixtures[flag]));
+      saveStore().setItem(SAVE_KEY, JSON.stringify(fixtures[flag]));
       location.reload();
       return 'ok';
     },

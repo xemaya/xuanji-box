@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadChapterTexture as load } from '../chapterTextures';
 
 /**
  * 第六关自己的 AI 贴图（art/prompts.tsv 的 l6_*，art/process.py 转成 public/tex/l6_*.webp）。
@@ -23,27 +24,46 @@ export function envScale(mesh: THREE.Mesh, k: number): void {
   };
 }
 
-const loader = new THREE.TextureLoader();
-const cache = new Map<L6Tex, Promise<THREE.Texture | null>>();
-
-function load(name: L6Tex): Promise<THREE.Texture | null> {
-  let p = cache.get(name);
-  if (!p) {
-    p = new Promise((resolve) =>
-      loader.load(
-        `./tex/${name}.webp`,
-        (t) => {
-          t.colorSpace = THREE.SRGBColorSpace;
-          t.anisotropy = 8;
-          resolve(t);
-        },
-        undefined,
-        () => resolve(null),
-      ),
-    );
-    cache.set(name, p);
-  }
-  return p;
+/**
+ * 一种材质上，把某一盏平行光的高光封顶（这盏灯的漫反射、别的灯、环境反射都不动）。
+ * 用在平的漆面上：平行光照平面，镜头一转到反射方向，整面一起亮成灯的颜色（2026-12-12 冷玩：候气案面泛成一片灰蓝白）。
+ * 平时这盏灯在这种面上的高光远在 cap 以下，画面不变；只有对着反射方向时被压住。
+ * 认灯靠方向（片元着色器里拿不到灯的序号）；three 的着色器片段换了写法、对不上时不打补丁，画面照旧。
+ */
+export function capDirSpecular(mat: THREE.MeshStandardMaterial, light: THREE.DirectionalLight, cap: number): void {
+  const dir = { value: new THREE.Vector3(0, 1, 0) };
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  mat.onBeforeCompile = (sh) => {
+    let chunk = THREE.ShaderChunk.lights_fragment_begin;
+    const i = chunk.indexOf('NUM_DIR_LIGHTS > 0');
+    const j = i < 0 ? -1 : chunk.indexOf(call, i);
+    if (j < 0) return;
+    // 灯不动：编译时量一次世界方向（和 three 自己算平行光方向同一个式子）
+    dir.value.copy(light.getWorldPosition(a)).sub(light.target.getWorldPosition(b)).normalize();
+    const capped = `{
+      vec3 l6S0 = reflectedLight.directSpecular;
+      #ifdef USE_CLEARCOAT
+        vec3 l6C0 = clearcoatSpecularDirect;
+      #endif
+      ${call}
+      if ( dot( directLight.direction, normalize( ( viewMatrix * vec4( l6CapDir, 0.0 ) ).xyz ) ) > 0.999 ) {
+        vec3 l6d = reflectedLight.directSpecular - l6S0;
+        reflectedLight.directSpecular = l6S0 + l6d * min( 1.0, l6Cap / max( max( l6d.r, l6d.g ), max( l6d.b, 1e-5 ) ) );
+        #ifdef USE_CLEARCOAT
+          vec3 l6c = clearcoatSpecularDirect - l6C0;
+          clearcoatSpecularDirect = l6C0 + l6c * min( 1.0, l6Cap / max( max( l6c.r, l6c.g ), max( l6c.b, 1e-5 ) ) );
+        #endif
+      }
+    }`;
+    chunk = chunk.slice(0, j) + capped + chunk.slice(j + call.length);
+    sh.uniforms.l6CapDir = dir;
+    sh.uniforms.l6Cap = { value: cap };
+    sh.fragmentShader = 'uniform vec3 l6CapDir;\nuniform float l6Cap;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', chunk);
+  };
+  mat.customProgramCacheKey = () => 'l6-cap-dir-spec';
+  mat.needsUpdate = true;
 }
 
 export interface TexUse {

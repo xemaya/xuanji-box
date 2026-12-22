@@ -1,10 +1,12 @@
+import { instrument } from '../../ui/instrument';
+import { passage, nextChapter, closing } from '../passage';
 import * as THREE from 'three';
 import { ease, lerp, tween, wait } from '../../engine/tween';
 import type { DragCtx } from '../../engine/interact';
 import type { Ctx } from '../ctx';
 import { hitMat } from '../mats';
 import type { Room } from '../room';
-import { L6_FLAG, LUSHU } from '../level6/logic';
+import { LUSHU } from '../level6/logic';
 import { ANG, buildFigure } from './figure7';
 import {
   ALL_ORGANS,
@@ -287,16 +289,36 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     for (const [z, r] of ZONES) z.scale.setScalar(aspect < 1 ? Math.max(1, 22 / (r * pxPerUnit)) : 1);
   };
   /** 合会：盘和敞开的胸腹同框（诚实条件 6） */
+  // 偏航原来 ±0.35（冷玩 2026-12-12 D8）：往一边转过 0.2，镜头正落在两道冷平行光（本关身后的 st.rim、第六关钟架后的 sky）打在座面、漆盘上的反光方向里，
+  // 座面和盘沿糊成一片纯白、盘里的脏器看不见（转到 +0.28 已经全白）。收到 ±0.16，转不进那个角度；灯和漆面不动
+  const XIONG_YAW = 0.16;
   // 合会：胸腔和座前漆盘同框，头也在画里（第二轮美术评审：头被裁到眼睛）；再远盘里的脏器就太小、不好拖
-  const xiong7 = rig.add({ id: 'xiong7', parent: 'ren7', target: F.clone().add(yawF(STAND_YAW, 0.9)).setY(2.6), yaw: STAND_YAW + 0.05, pitch: 0.3, dist: 11.3, yawRange: 0.35, pitchMin: 0.05, pitchMax: 0.6, distMin: 7, distMax: 13, label: '胸腹' });
+  const xiong7 = rig.add({ id: 'xiong7', parent: 'ren7', target: F.clone().add(yawF(STAND_YAW, 0.9)).setY(2.6), yaw: STAND_YAW + 0.05, pitch: 0.3, dist: 11.3, yawRange: XIONG_YAW, pitchMin: 0.05, pitchMax: 0.6, distMin: 7, distMax: 13, label: '胸腹' });
   /**
    * 竖屏的合会机位（G5 第 3 道：竖屏下盘里的脏器、槽口只有 15–28 像素）：推近到 8.5（头顶还在画里），
    * 盘里的脏器各套一个隐形的抓取面（往盘的纵深和上方放大，左右不超过两件的间距），槽口的点区放大 1.35 倍。横屏不动
    */
   const XIONG_DIST = 11.3;
+  const XIONG_Y = 2.6;
+  /**
+   * 拿着一件时推近（冷玩 2026-12-12 D2；浏览器里量过）：盘和胸腹同框时槽板在 1280×800 里只有 100 像素宽、一个槽口三十来个像素，
+   * 「对的槽口亮」看不出来，只能挨个试。拿起一件（这时用不着盘）镜头推到上半身：槽板约 145 像素宽，幞头两只展脚还在画里；
+   * 放进去、放回盘里就退回同框（诚实条件 6 没变：挑哪一件、放回去都在同框里）。[横屏退到多远, 目标点多高]，竖屏另一组
+   */
+  const XIONG_NEAR = { wide: [7.6, 3.3], tall: [7.0, 3.1] };
+  /** 推近了几成（0 同框，1 推到头） */
+  let holdK = 0;
+  /** 合会机位照推近的成数摆（只改机位定义；镜头由每帧那一段跟上） */
+  const xiongCam = () => {
+    const portrait = aspectNow() < 1;
+    const [nd, ny] = portrait ? XIONG_NEAR.tall : XIONG_NEAR.wide;
+    const e = holdK * holdK * (3 - 2 * holdK);
+    xiong7.dist = lerp(portrait ? 8.5 : XIONG_DIST, nd, e);
+    xiong7.target.y = lerp(XIONG_Y, ny, e);
+  };
   const xiongFit = () => {
     const portrait = aspectNow() < 1;
-    xiong7.dist = portrait ? 8.5 : XIONG_DIST;
+    xiongCam();
     xiong7.distMax = portrait ? 10.5 : 13;
     for (const o of ORGANS) {
       fig.slots[o].zone.scale.setScalar(portrait ? 1.35 : 1);
@@ -355,6 +377,14 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   zoneChest.rotation.y = STAND_YAW;
   st.root.add(zoneChest);
   input.addZone(zoneChest, 'xiong7', 'ren7', () => !has(L7_FLAG.hehui));
+  // 舞罢胸扇又开、等取心的时候：点胸口 → 心的近观。原来只有舞完那一下镜头自己推过去，从近观退出来、或者这时候读档（读档停在交互机位），
+  // 就再也回不去，心点不到，卡死（2026-12-12 浏览器验证读档时撞到的）
+  // 材质 visible:false、noShadow：它挂在铜人身上，不这样的话 checkClicks、checkFrame、影子都会把它当成铜人的一块（镜被它「挡」）
+  const zoneHeart = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.0, 1.3), new THREE.MeshBasicMaterial({ visible: false }));
+  zoneHeart.userData.noShadow = true;
+  zoneHeart.position.set(0, 3.75, 0.2);
+  fig.torso.add(zoneHeart);
+  input.addZone(zoneHeart, 'xin7', 'ren7', () => has(L7_FLAG.wu) && !has(L7_FLAG.xin));
 
   // =====================================================================
   //  状态
@@ -420,25 +450,40 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   // =====================================================================
   let held: Organ | null = null;
   const holdAt = new THREE.Vector3();
+  /**
+   * 拿着的那一件停稳在 holdAt 了（冷玩 2026-12-12 D3：拎起来的脏器悬在腰带前一动不动，像已经装在腰上）：
+   * 停稳以后轻轻上下浮着，看得出是拿在手里；飞过来、被顶回、拖着走的时候不浮。holdTk 认是不是最新的那一次拿起
+   */
+  let holdRest = false;
+  let holdTk = 0;
+  /** 正拖着一件（拖着走的时候镜头不推近：脚下的画面不该在拖的中途挪动） */
+  let dragging = false;
+  const swayQ = new THREE.Quaternion();
+  const UP = new THREE.Vector3(0, 1, 0);
   const torsoQ = new THREE.Quaternion();
   const pickUp = (o: Organ) => {
     if (held && held !== o) putBack(held);
     held = o;
+    holdRest = false;
+    const tk = ++holdTk;
     const g = fig.organs[o];
     // 拎到胸前一点、竖起来，和槽口一个朝向：形状对得上对不上，一眼比得出
     fig.torso.getWorldQuaternion(torsoQ);
     const from = g.getWorldPosition(new THREE.Vector3());
     const q0 = g.getWorldQuaternion(new THREE.Quaternion());
     st.root.attach(g);
-    holdAt.copy(fig.torso.localToWorld(V(fig.slots[o].at.x * 0.5, 3.3, 0.95)));
+    // 再往外、往下一点（原来 y 3.3、z 0.95 正贴在腰带前）。正面看过去，停在哪儿都叠在袍身上、单看一帧总像装在身上；
+    // 靠动来分：镜头推近时它和袍身有视差，停稳以后上下浮、左右微微转（每帧那一段）
+    holdAt.copy(fig.torso.localToWorld(V(fig.slots[o].at.x * 0.5, 3.1, 1.6)));
     sfx.pickup();
     void tween(0.35, (k) => {
       g.position.lerpVectors(from, holdAt, k);
       g.quaternion.slerpQuaternions(q0, torsoQ, k);
-    }, ease.out);
+    }, ease.out).then(() => void (tk === holdTk && held === o && (holdRest = true)));
   };
   const putBack = (o: Organ) => {
     const g = fig.organs[o];
+    if (held === o) (holdRest = false), holdTk++;
     held = held === o ? null : held;
     const from = g.getWorldPosition(new THREE.Vector3());
     inTray(o);
@@ -449,14 +494,19 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   const tryPlace = async (o: Organ, slot: Organ) => {
     const next = place(organs, o, slot);
     const g = fig.organs[o];
+    holdRest = false;
+    const tk = ++holdTk;
     if (next === null) {
       // 放不进：槽口一顶，弹回手上；对的那个槽口亮一阵（G5 冷玩：静音下只看见它「稍微挪了一下」，不知道是放错了）
+      // 冷玩 2026-12-12 D2：一顶一弹不到半秒，没看见就是「没有任何反馈」——说一句错在哪一类（形状），不说该放哪
       sfx.deny();
+      hud.say('槽口的形状不对，放不进。', 2.8);
       cueT = 1.4;
       const from = g.position.clone();
       const at = fig.torso.localToWorld(fig.slots[slot].at.clone().add(V(0, 0, 0.3)));
       await tween(0.14, (k) => g.position.lerpVectors(from, at, k), ease.out);
       await tween(0.24, (k) => g.position.lerpVectors(at, holdAt, k), ease.outBack);
+      if (tk === holdTk && held === o) holdRest = true;
       return;
     }
     held = null;
@@ -482,7 +532,9 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   };
   /** 每装回一件，那件本事当场回来（DESIGN「合会」表） */
   const organBack = async (o: Organ) => {
-    hud.say(ORGAN_SAY[o], o === '心' ? 5 : 3.5);
+    // 字幕条在盘的正上方（冷玩 2026-12-12 D9，量过：字幕下半压着盘里的脏器）：留的时间收短（原来 3.5 秒、心 5 秒），
+    // 那一件的回应演完字就快收了，不挡着挑下一件
+    hud.say(ORGAN_SAY[o], o === '心' ? 3.6 : 2.6);
     const s = ORGAN_SEG[o];
     if (s >= 0) void segJoin(s);
     if (o === '肺') {
@@ -528,10 +580,11 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     void rig.go('ren7', 2.4);
     sfx.rumble(2.6);
     await tween(2.8, (k) => (fig.turn.rotation.y = lerp(START_FACE, FACE_WINDOW, k)), ease.inOutSine);
+    hud.say('铜人先演了一息。看帽翅的珠子，再看胸前的护心镜。', 6);
     await demo();
     input.locked = false;
     busy = false;
-    hud.say('巧夫顉其頤，则歌合律；捧其手，则舞应节。', 8);
+    hud.say('扳帽翅，按护心镜。让影子与漆屏上的银纹合在一处。', 6);
     // 能扳的地方再亮一遍（G5 冷玩：护心镜、展脚看着像装饰，不知道哪儿能动）。只指地方，不说怎么动
     introT = 0;
   };
@@ -578,6 +631,9 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       },
       onDrag: (d) => {
         if (!inTrayNow()) return;
+        holdRest = false;
+        holdTk++;
+        dragging = true;
         if (held !== o) {
           // 拖起来就是拿起来：不走补间，直接跟着指针
           if (held) putBack(held);
@@ -593,7 +649,9 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
         if (d.ray.intersectPlane(plane, p)) g.position.copy(p);
       },
       onDragEnd: (d) => {
+        dragging = false;
         if (d.click || held !== o) return;
+        if (d.cancelled) return putBack(o);
         // 落在哪个槽口上
         const rc = new THREE.Raycaster(d.ray.origin, d.ray.direction);
         const hit = rc.intersectObjects(ORGANS.map((s) => fig.slots[s].zone), false)[0];
@@ -610,14 +668,79 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       onClick: () => held && void tryPlace(held, o),
     });
   }
+  // 拿着一件点到空处（背景、袍身、座、盘里的空地）：放回盘里，它自己飞回去就是回应，不另说话。
+  // 共用的那一层（main.ts）只管物品栏里选中的东西，脏器不是物品栏的，轮不到它；点在胸腹上另有一句、不放下（下面）
+  {
+    const prevBg = input.onBackground;
+    input.onBackground = () => {
+      if (held && started() && !busy && !has('l8_start') && rig.current === xiong7) {
+        sfx.tick();
+        return putBack(held);
+      }
+      prevBg?.();
+    };
+  }
+  // 拿着一件，点在胸腹上不是空槽口的地方（已经装上的槽口、槽板、肚子）：原来一点回应都没有（冷玩 2026-12-12 D2：
+  // 拿着肺点正中、点腹部「都没有任何反馈」）。说一句、对的那个槽口亮一阵。兜底点区，不挡槽口；按住拖照旧是转镜头
+  {
+    const chestMiss = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.7, 0.9), new THREE.MeshBasicMaterial({ visible: false }));
+    chestMiss.position.set(0, 3.75, 0.2);
+    fig.torso.add(chestMiss);
+    input.add(chestMiss, {
+      views: ['xiong7'],
+      fallback: true,
+      enabled: () => started() && !busy && held !== null,
+      onDrag: (d) => rig.orbit(d.dx, d.dy),
+      onClick: (d) => {
+        const rc = new THREE.Raycaster(d.ray.origin, d.ray.direction);
+        const hit = rc.intersectObjects(ORGANS.map((s) => fig.slots[s].zone), false)[0];
+        const slot = hit ? ORGANS.find((s) => fig.slots[s].zone === hit.object) : undefined;
+        hud.say(slot && organs & organBit(slot) ? '这个槽口已经装上了。' : '得放进胸腹里的槽口。', 2.8);
+        cueT = 1.4;
+      },
+    });
+  }
 
   // =====================================================================
   //  顉其颐：扳头、吸气（排队）
   // =====================================================================
   const queue: Move[] = [];
   let running = false;
+  const poses: Pose[] = [];
+  const recall = instrument(ctx, 'breath', () => rig.current.id === 'ren7' && leading());
+  const undo = recall.button('退一手', () => {
+    if (running || !poses.length) return;
+    const prev = poses.pop()!;
+    pose = prev;
+    state.set(L7_SAVE.pose, [...prev]);
+    cur = angOf(prev);
+    show();
+    segIdle();
+    sfx.tick();
+    if (guide) point();
+  });
+  recall.button('重看示范', async () => {
+    if (running || busy) return;
+    const keep = pose;
+    busy = input.locked = true;
+    cur = angOf(POSE_ASLEEP);
+    show();
+    hud.say('看这一次，头的姿态怎样传到手臂。', 5);
+    await demo();
+    pose = keep;
+    cur = angOf(keep);
+    show();
+    segIdle();
+    busy = input.locked = false;
+    hud.say('回到刚才的姿态。', 2);
+  });
+  recall.watch(() => {
+    undo.disabled = running || !poses.length;
+    recall.show(`银纹 ${lit(pose).filter(Boolean).length} / 4` + (queue.length ? `　待动 ${queue.length}` : ''));
+  });
   const push = (m: Move) => {
-    if (queue.length < 4) queue.push(m);
+    if (queue.length >= 4) return hud.say('机括还没跟上，稍候一息。', 2);
+    queue.push(m);
     if (!running) void pump();
   };
   const pump = async () => {
@@ -638,6 +761,8 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     if (!n) return bounce(m === '抬' ? 1 : -1);
     const prev = pose;
     const litBefore = lit(prev).filter(Boolean).length;
+    poses.push(prev);
+    if (poses.length > 32) poses.shift();
     pose = n;
     state.set(L7_SAVE.pose, [...pose]);
     if (m === '息') await breathe(prev, n);
@@ -688,15 +813,20 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     sfx.click(0.9);
     const a0 = { ...cur, levers: [...cur.levers] };
     const a1 = angOf(next);
-    await tween(0.26, (k) => {
+    // 冷玩 2026-12-12 D4：接到的样子和原来一样的那一节（比如三处都是「平」）原来纹丝不动，整口气只剩「一息」两个字，像没反应。
+    // 气走到、样子没变的那几节：拨舌照样「咔」地一弹、臂（扇）跟着一颤，再回原位——看得出气到了哪几节、只是没变样。
+    // 没走到的不动；到位的时间不变（整口还在 0.8 秒以内，诚实条件 1）
+    const same = [false, next[1] === prev[1], next[2] === prev[2], next[3] === prev[3]];
+    await tween(0.26, (t) => {
+      const k = ease.outBack(t);
+      const b = Math.sin(Math.PI * t);
       // 气走到的那几节同时到位
-      if (n >= 1) (cur.LA = lerp(a0.LA, a1.LA, k)), (cur.levers[1] = lerp(a0.levers[1], a1.levers[1], k));
-      if (n >= 2) (cur.RA = lerp(a0.RA, a1.RA, k)), (cur.levers[2] = lerp(a0.levers[2], a1.levers[2], k));
-      if (n >= 3) (cur.fan = lerp(a0.fan, a1.fan, k)), (cur.levers[3] = lerp(a0.levers[3], a1.levers[3], k));
+      if (n >= 1) (cur.LA = lerp(a0.LA, a1.LA, k) + (same[1] ? 0.07 * b : 0)), (cur.levers[1] = lerp(a0.levers[1], a1.levers[1], k) + (same[1] ? 0.26 * b : 0));
+      if (n >= 2) (cur.RA = lerp(a0.RA, a1.RA, k) + (same[2] ? 0.07 * b : 0)), (cur.levers[2] = lerp(a0.levers[2], a1.levers[2], k) + (same[2] ? 0.26 * b : 0));
+      if (n >= 3) (cur.fan = lerp(a0.fan, a1.fan, k) + (same[3] ? 0.1 * b : 0)), (cur.levers[3] = lerp(a0.levers[3], a1.levers[3], k) + (same[3] ? 0.26 * b : 0));
       show();
-    }, ease.outBack);
+    }, ease.linear);
     segIdle();
-    void prev;
   };
 
   const clickFoot = (m: Move, side: 'L' | 'R') => {
@@ -712,7 +842,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
    * （捏合时第一指收尾不填，不算）
    */
   const SLOP = 24;
-  const sloppyTap = (d: DragCtx) => d.click === false && Math.hypot(d.totalDx, d.totalDy) < SLOP;
+  const sloppyTap = (d: DragCtx) => !d.cancelled && d.click === false && Math.hypot(d.totalDx, d.totalDy) < SLOP;
   // 点它右边那只展脚（画面左边）是抬，左边那只是压（logic 的「抬」「压」指幞头左脚的高低）。
   // 按住往下扳＝点这只；往上扳＝点另一只（往上抬这头，头就往那头歪）（G5 冷玩：拖展脚原来没反应、转了镜头）。
   // 每只四个点区：珠、杆各一个跟着瞥转的、一个停在摆正位置的（G4 第 5 条；杆是 G5 加的）
@@ -725,7 +855,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
         enabled: () => started() && !busy,
         onClick: () => clickFoot(m, side),
         onDragEnd: (d) => {
-          if (d.click !== false) return;
+          if (d.cancelled || d.click !== false) return;
           if (sloppyTap(d)) return clickFoot(m, side);
           if (Math.abs(d.totalDy) >= 12 && Math.abs(d.totalDy) >= Math.abs(d.totalDx) * 0.5) clickFoot(d.totalDy > 0 ? m : other, side);
         },
@@ -746,23 +876,43 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   });
   // 点头、点下巴（G5 冷玩第二轮：「顉其頤」把人引到下巴上，点了三下没反应）：把合会以后那一遍依次亮重放一遍
   // （左珠、右珠、护心镜），只指地方。兜底点区，不挡展脚
-  const headZone = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
-  headZone.position.set(0, 0.3, 0.05);
-  fig.look.add(headZone);
-  input.add(headZone, {
-    views: ['ren7'],
-    fallback: true,
-    enabled: () => leading(),
-    onClick: () => void (introT < 0 && (introT = 0.3)),
-  });
-  // 两臂、扇：够不着（诚实条件 3）；兜底点区，不挡展脚和护心镜
-  for (const z of fig.limbZones)
+  // 冷玩 2026-12-12 D1、D5（29 个动作没进展，靠第一档提示才知道能动的是展脚和护心镜）：
+  // - 点头、下巴原来只把三处亮一遍、不出字，没看见就是「没反应」——加一句「扳不动」；
+  // - 点臂、扇原来只出「手要等气来」2.4 秒——前面加上「扳不动」，说完也把能扳的三处亮一遍；
+  // - 两只手原来没有点区（只有上臂、前臂、扇有），点手什么都没有——补上；
+  // - 在这些地方按住拖，原来这一下被点区吃掉、镜头也不转，像是「拖得动只是没拖对」——照旧转镜头，松手时说同一句。
+  // 只说这一处扳不动、指地方，不说该去扳哪儿（诚实条件 3、9）
+  const cant = (what: '头' | '手') => {
+    hud.say(
+      what === '头'
+        ? '它的头扳不动。「顉其頤」说的是它唱的时候抬下巴，不是扳手。'
+        : '它的手扳不动：手要等气来。',
+      4.2,
+    );
+    if (introT < 0) introT = 0.3;
+  };
+  const cantZone = (z: THREE.Object3D, what: '头' | '手') =>
     input.add(z, {
       views: ['ren7'],
       fallback: true,
       enabled: () => leading(),
-      onClick: () => hud.say('手要等气来。', 2.4),
+      onClick: () => cant(what),
+      onDrag: (d) => rig.orbit(d.dx, d.dy),
+      onDragEnd: (d) => void (d.click === false && cant(what)),
     });
+  const headZone = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  headZone.position.set(0, 0.3, 0.05);
+  fig.look.add(headZone);
+  cantZone(headZone, '头');
+  // 两臂、扇：够不着（诚实条件 3）；兜底点区，不挡展脚和护心镜
+  for (const z of fig.limbZones) cantZone(z, '手');
+  // 两只手（右手另有捧手的点区，那是唱了以后的事；这里的只在流注时有、又是兜底，不和它抢）
+  for (const a of [fig.arms.L, fig.arms.R]) {
+    const z = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    z.position.y = -0.15;
+    a.hand.add(z);
+    cantZone(z, '手');
+  }
 
   /** 第三档：要点的那颗铜珠、或者护心镜闪着 */
   let pointAt: keyof typeof halos | null = null;
@@ -798,7 +948,8 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     if (lu === 7) ctx.l6?.qing(i === SONG.length - 1);
     else ctx.l6?.strike(lu, side);
     sfx.bell(freqOf(lu) / 2, 0.05, 0.05, 1.2);
-    hud.say(SONG_CH.slice(0, i + 1).join(' '), 2.4);
+    // 唱完的那一整句多留一会儿（冷玩 2026-12-12 Q2：整句只留 2.4 秒就没了）：留到镜头回到铜人身上
+    hud.say(SONG_CH.slice(0, i + 1).join(' '), i === SONG.length - 1 ? 3.4 : 2.4);
   };
   const song = async () => {
     busy = true;
@@ -835,6 +986,7 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   // =====================================================================
   let lift = 0;
   input.add(fig.handZone, {
+    name: '捧手',
     views: ['ren7'],
     enabled: () => started() && !busy && sc().handWaiting,
     onDragStart: () => (lift = 0),
@@ -904,31 +1056,49 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  废其心（灰盒）：取出木心，歌断、眼暗、光退，转向西窗伸手，日落
   // =====================================================================
+  /**
+   * 结局等物品细看收起（冷玩 2026-12-12 D6）：木心一进物品栏，就有人马上拿到眼前看；原来结局照演，眼暗、转身、日落全在浮层后面，
+   * 收起浮层时已经是结局画面，机位标签也在细看时换成了「西窗」。每一段开演前先等浮层收起。
+   * 等的时候把输入放开（不然浮层里的物件转不动）：浮层开着，输入全归它；本关的东西有 busy 挡着
+   */
+  const settle = async () => {
+    if (!inv.isExamining) return;
+    input.locked = false;
+    while (inv.isExamining) await wait(0.05);
+    input.locked = true;
+    // 收起的那一下浮层还要淡出四分之一秒
+    await wait(0.3);
+  };
   const takeHeart = async () => {
     if (busy || !sc().singing || !sc().chestOpen || !has(L7_FLAG.wu)) return;
     busy = true;
     input.locked = true;
     state.set(L7_FLAG.xin);
+    if (ctx.lensOn) hud.onLens?.();
     fig.organs['心'].visible = false;
     fig.heartLight.intensity = 0;
     inv.add(L7_ITEM.xin);
     hud.say('废其心，则口不能言。', 5);
     void tween(2.0, (k) => (faceLight.intensity = FACE_SING * (1 - k)), ease.inOut);
     await wait(0.8);
+    await settle();
     for (const e of fig.eyes) {
       const m = e.material as THREE.MeshStandardMaterial;
       await tween(0.7, (k) => (m.emissiveIntensity = EYE_ON * (1 - k)), ease.inOut);
     }
+    await settle();
     // 金线上的光从扇尖往回退到颈
     for (let i = SEGS - 1; i >= 0; i--) {
       const s = fig.segs[i];
       await tween(0.6, (k) => s.set(s.len * (1 - k) + 0.1, 0.16 * (1 - k), 1.1, 0), ease.inOut);
       s.set(0, 0, 0, 0);
     }
+    await settle();
     void rig.go('ren7', 1.6);
     sfx.slide(1, 0.6);
     await tween(1.0, (k) => fig.setDoors(1 - k), ease.inOut);
     sfx.latch();
+    await settle();
     // 慢慢转正对着西窗，伸出右手，停在那里（指南车上引臂的木人）
     sfx.rumble(3);
     const a0 = { ...cur, levers: [...cur.levers] };
@@ -941,20 +1111,19 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       show();
       fig.arms.R.swing.rotation.x = -1.4 * k;
     }, ease.inOutSine);
+    await settle();
     // 窗外日落；镜头绕到它侧面，看它伸着手
     void rig.go('mo7', 4);
     const sun = ctx.l6?.sun();
     if (sun) await tween(5, (k) => applySun(sun, k), ease.inOutSine);
+    await settle();
     state.set(L7_FLAG.finale);
     sfx.finale();
-    hud.setEnded(next8());
+    const pick = await closing(ctx, 7, '留在西窗');
+    hud.setEnded(nextChapter(ctx, 8));
     input.locked = false;
     busy = false;
-  };
-  /** 第八关的入口：第八关装好了 startL8 才给按钮（照第六关给第七关的做法） */
-  const next8 = () => {
-    const go = ctx.startL8;
-    return go ? { label: '第八关 · 尘封 ›', go } : undefined;
+    if (pick === 'next') await ctx.startL8?.();
   };
 
   // =====================================================================
@@ -1001,6 +1170,9 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     organs = s.organs;
     pose = s.pose;
     held = null;
+    holdRest = dragging = false;
+    holdK = 0;
+    xiongCam();
     for (const o of ORGANS) (organs & organBit(o) ? inSlot : inTray)(o);
     fig.organs['心'].visible = s.heartIn;
     fig.turn.rotation.y = s.facingWindow ? FACE_WINDOW : START_FACE;
@@ -1027,36 +1199,19 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     handLight.intensity = 0;
     pointAt = null;
   };
-  const fadeTo = (v: number, dur: number) => {
-    const u = stage.grade.uniforms.uFade;
-    const from = u.value as number;
-    return tween(dur, (k) => (u.value = from + (v - from) * k), ease.inOutSine);
-  };
 
-  ctx.startL7 = () => {
-    if (started() || input.locked) return;
-    input.locked = true;
-    void (async () => {
-      await fadeTo(0, 1.2);
-      state.set(L7_FLAG.start);
-      hud.clearEnded();
-      hud.setChrome(true);
-      begin();
-      carry();
-      restore();
-      rig.snap('hall7');
-      await wait(0.5);
-      await fadeTo(1, 1.6);
-      input.locked = false;
-      hud.say('仪象台上报时的木人，指南车上引臂的木人，都是它的小辈。师父照偃师的倡者，借天圣铜人的样子铸了它；偃师把它拆开给穆王看过，又装了回去。', 12);
-    })();
-  };
+  ctx.startL7 = passage(ctx, 7, 'hall7', () => {
+    begin();
+    carry();
+    restore();
+  });
 
   ctx.l7 = {
     dormant() {
       busy = true;
       st.fill.intensity = 0;
       handLight.intensity = 0;
+      st.fill.visible = handLight.visible = false;
     },
     // 第八关的把手（只在 l8_start 以后由第八关用；第七关自己不用）：铜人和它站的那一角交给第八关摆
     figure: () => ({ fig, root: st.root, fill: st.fill, rim: st.rim }),
@@ -1069,6 +1224,14 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   let humT = 0;
   let lensSaid = false;
   let lensWas = false;
+  /**
+   * 读档后头一帧，把铜人照本关的姿态再摆一遍（冷玩 2026-12-12 B1）。
+   * 第八关排在本关后面建，建的时候为了量「左手托镜」的挂点，拿它自己的姿态（头正、两臂垂、扇合）调了一次 fig.apply，
+   * 量完只把转座的朝向放回来（level8.ts「托镜」那一块）。本关 restore() 刚摆好的姿态就这样被盖掉：
+   * 逻辑上的姿态、屏上的银片是存档里的，铜人和影子却是两臂垂着，再扳一格才跳回来。
+   * 第八关开始以后铜人归它摆，这里不动
+   */
+  let reshow = false;
   /** 眼瞥的最大角：合会以前往右瞥、合会以后（朝西窗）往左瞥屏上的影子；checkClicks 照这两个角查 */
   const GLANCE = { start: 0.35, window: -0.5 };
   const glance = async (a: number) => {
@@ -1080,6 +1243,10 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
   const L7_VIEWS = ['hall7', 'ren7', 'xiong7', 'xin7'];
   stage.onUpdate((dt, t) => {
     if (!started() || !st.root.visible) return;
+    if (reshow) {
+      reshow = false;
+      if (!has('l8_start')) show();
+    }
     // 银片：对了那片亮（暖金），错了暗回银
     const g = silverGoal();
     const edge = sc().facingWindow && !has(L7_FLAG.xin) ? EDGE_BASE : 0;
@@ -1091,6 +1258,20 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     // G5：亮一些（冷玩截图里没看出来槽口在亮）；放错以后对的那个槽口再亮一阵
     cueT = Math.max(0, cueT - dt);
     for (const o of ORGANS) fig.slots[o].glow.emissiveIntensity = held === o ? 0.8 + 0.4 * Math.sin(t * 4) + 1.2 * Math.min(1, cueT) : 0;
+    // 拿在手上的那一件轻轻浮着、左右微微转（见 holdRest）
+    if (held && holdRest) {
+      const g = fig.organs[held];
+      g.position.y = holdAt.y + 0.045 * Math.sin(t * 3);
+      g.quaternion.copy(torsoQ).multiply(swayQ.setFromAxisAngle(UP, 0.2 * Math.sin(t * 1.7)));
+    }
+    // 拿着一件（点起来的；拖着走的时候不动镜头）：合会机位推近到胸腹，放进去、放回盘里再退回来（见 XIONG_NEAR）
+    const wantK = held && !dragging && rig.current === xiong7 ? 1 : 0;
+    if (holdK !== wantK) {
+      holdK = wantK > holdK ? Math.min(1, holdK + dt / 0.7) : Math.max(0, holdK - dt / 0.9);
+      xiongCam();
+    }
+    // 机位定义变了、镜头还没跟上（换机位的过渡里 refit 不动镜头）：停稳以后补一下
+    if (rig.current === xiong7 && !rig.busy && Math.abs(rig.target.y - xiong7.target.y) > 1e-4) rig.refit(xiong7);
     // 竖屏的抓取面只在盘里、没拿起来时有（拿在胸前时会挡住后面的槽口）
     for (const o of ORGANS) grabs[o].visible = held !== o && fig.organs[o].parent === st.tray;
     // 第三档：打开过一次，就一路带下去
@@ -1108,7 +1289,9 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
       const pointing = pointAt === k && leading() && !running ? 0.35 + 0.35 * Math.sin(pointT * 5) : 0;
       // 没用过的那一处一呼一吸（周期约 2.6 秒，左右两珠和护心镜错开）；示范、开场那一遍亮完才起
       const unused = k === '息' ? !used.breath : !used.tilt;
-      const idle = unused && introT < 0 && leading() && !running ? 0.2 + 0.16 * Math.sin(t * 2.4 + (k === 'L' ? 0 : k === 'R' ? 2.1 : 4.2)) : 0;
+      // 冷玩 2026-12-12 D1：展脚珠上这一圈（0.2±0.16）和各关节的金珠分不出来，没人看出它在指地方——两珠提到 0.34±0.22；护心镜照旧
+      const [ib, ia] = k === '息' ? [0.2, 0.16] : [0.34, 0.22];
+      const idle = unused && introT < 0 && leading() && !running ? ib + ia * Math.sin(t * 2.4 + (k === 'L' ? 0 : k === 'R' ? 2.1 : 4.2)) : 0;
       (h.material as THREE.MeshBasicMaterial).opacity = Math.max(pointing, flash[k], intro, idle);
     }
     // 玉眼隔一阵瞥一眼屏上的影子（它是活的：诚实条件 13）
@@ -1161,14 +1344,12 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     carry();
     if (has(L7_FLAG.xin) && !has(L7_FLAG.finale)) state.set(L7_FLAG.finale);
     rig.snap(has(L7_FLAG.finale) ? 'mo7' : has(L7_FLAG.hehui) ? 'ren7' : 'hall7');
+    // 后面建的关（第八关）会动铜人的姿态：头一帧再摆一遍（见 reshow）
+    reshow = true;
   }
   if (has(L7_FLAG.finale) && !l8) {
     hud.setChrome(false);
-    hud.setEnded(next8());
-  } else if (has(L6_FLAG.finale) && !started()) {
-    // 读档停在第六关的结局：第六关建的时候第七关还没挂上 startL7，结局按钮里没有「下一关」，这里补上
-    hud.clearEnded();
-    hud.setEnded({ label: '第七关 · 机心 ›', go: () => ctx.startL7?.() });
+    hud.setEnded(nextChapter(ctx, 8));
   }
 
   // 验收用的把手（只在开发版）
@@ -1555,6 +1736,15 @@ export function buildLevel7(ctx: Ctx, room: Room): void {
     const checkLoad = () => {
       if (!started()) return ['第七关没开始'];
       const bad: string[] = [];
+      // 铜人身上摆着的角度就是本关眼下的姿态（冷玩 2026-12-12 B1：读档后被后面建的关盖成两臂垂着）。过场、吸气中途不查
+      if (!busy && !running && !has('l8_start')) {
+        const on = [fig.head.rotation.z, fig.arms.L.swing.rotation.z, fig.arms.R.swing.rotation.z, ...fig.levers.map((lv) => lv.arm.rotation.z)];
+        const want = [cur.head, cur.LA, cur.RA, ...cur.levers];
+        const names = ['头', '左臂', '右臂', '颈上的小展脚', '左肩的小展脚', '右肩的小展脚', '右腕的小展脚'];
+        on.forEach((v, i) => {
+          if (Math.abs(v - want[i]) > 1e-3) bad.push(`铜人的${names[i]}摆的是 ${v.toFixed(2)}，照存档的姿态应为 ${want[i].toFixed(2)}`);
+        });
+      }
       if (Math.abs(stage.renderer.toneMappingExposure - L7_EXPOSURE) > 1e-6) bad.push(`曝光是 ${stage.renderer.toneMappingExposure}，应为 ${L7_EXPOSURE}`);
       if (room.moonShown()) bad.push('全景图窗里的月亮还亮着（申时、日落都该关掉）');
       const sun = ctx.l6?.sun();

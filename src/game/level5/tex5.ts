@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadChapterTexture as load } from '../chapterTextures';
 
 /**
  * 第五关自己的 AI 贴图（art/prompts.tsv 的 l5_*，art/process.py 转成 public/tex/l5_*.webp）。
@@ -23,29 +24,6 @@ export function envScale(mesh: THREE.Mesh, k: number): void {
     }
     m.envMapIntensity = scene.environmentIntensity * k;
   };
-}
-
-const loader = new THREE.TextureLoader();
-const cache = new Map<L5Tex, Promise<THREE.Texture | null>>();
-
-function load(name: L5Tex): Promise<THREE.Texture | null> {
-  let p = cache.get(name);
-  if (!p) {
-    p = new Promise((resolve) =>
-      loader.load(
-        `./tex/${name}.webp`,
-        (t) => {
-          t.colorSpace = THREE.SRGBColorSpace;
-          t.anisotropy = 8;
-          resolve(t);
-        },
-        undefined,
-        () => resolve(null),
-      ),
-    );
-    cache.set(name, p);
-  }
-  return p;
 }
 
 export interface TexUse {

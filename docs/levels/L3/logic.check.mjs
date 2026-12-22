@@ -22,6 +22,12 @@ seats=L.placeTile(seats,0,1); ok(!L.xiaoxiSolved(seats)&&seats[0]===null&&seats[
 let s=[...L.POT_START]; const seq=[['d'],[0,2],[0,1],['d'],[1,2],[0,1],['d'],[1,2]];
 for(const m of seq){ s = m[0]==='d'? L.drainStar(s) : L.siphon(s,m[0],m[1]); if(!s) break; }
 ok(s&&L.potsSolved(s),'平水提示序列可解 → '+s);
+// 渴乌不动的三类原因（字幕用）：会流的不报；齐平 / 只差一格、源壶空、目标满
+ok(L.siphonBlock([3,5,0],0,2)===null,'会流的不报原因');
+ok(L.siphonBlock(L.POT_START,0,1)?.why==='level'&&L.siphonBlock(L.POT_START,0,1).gap===1,'日三月五：水面只差一格，不动');
+ok(L.siphonBlock([0,5,2],0,2)?.why==='empty'&&L.siphonBlock([0,5,2],0,2).pot===0,'日壶空、够不着星壶：源壶空');
+ok(L.siphonBlock([3,5,4],1,2)?.why==='full'&&L.siphonBlock([3,5,4],1,2).pot===2,'星壶满：目标满');
+{ let all=true; for(let a=0;a<=6;a++)for(let b=0;b<=5;b++)for(let c=0;c<=4;c++)for(const [i,j] of L.POT_PAIRS){ const st=[a,b,c]; if((L.siphon(st,i,j)===null)!==(L.siphonBlock(st,i,j)!==null)) all=false; } ok(all,'siphonBlock 和 siphon 处处一致'); }
 // sync 提示第三档
 let y=L.SYNC_START; y=L.toggleLadder(y); y=L.toggleWeight(y); for(let i=0;i<3;i++) y=L.releaseOne(y);
 ok(L.wheelChen(y)===0,'放三斗机轮到子'); y=L.toggleLadder(y); for(let i=0;i<4;i++) y=L.releaseOne(y); y=L.toggleLadder(y);

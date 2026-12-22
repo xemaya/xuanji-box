@@ -218,11 +218,10 @@ const SPOT_AT: { at: V3; r: number }[] = [
 /** 月光聚光灯离落点多远（窗看不见，光照落点摆，方向照真天象） */
 const MOON_D = 60;
 
-export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart): Moon8 {
-  const scene = ctx.stage.scene;
+export function buildMoon8(ctx: Ctx, room: Room, chart: Chart, ceilChart: Chart, parent: THREE.Group): Moon8 {
   const root = new THREE.Group();
   root.name = 'l8-moon';
-  scene.add(root);
+  parent.add(root);
 
   // ---------------------------------------------------------------- 月光
   const cookie = latticeCookie();
@@ -653,9 +652,10 @@ void main() {
       // 月低的时候光斜着铺开、看着淡：低处加一点
       // 亥时落在第四关浅色的石台上，同样的光亮一倍多：压一点（G3 截图 p95 0.82）
       moon.intensity = 26 * Math.max(0, env) * (i === ZI ? 0.8 : i === 2 ? 0.42 : 1) * (1 + 0.9 * (1 - d[1]));
-      moon.visible = moon.intensity > 0.01;
+      // 走夜全程保留月光、月柱的灯位。改变灯的数量会让全屋材质在换时辰时重新编译。
+      if (moon.intensity <= 0.01) moon.intensity = 0;
       // 光路：从落点往月那边退 PATH_LEN，粗细和光斑一样
-      path.visible = moon.visible;
+      path.visible = moon.intensity > 0;
       if (path.visible) {
         const dir = tmp.set(d[0], d[1], d[2]).normalize();
         path.position.copy(moon.target.position).addScaledVector(dir, PATH_LEN / 2);
@@ -665,8 +665,7 @@ void main() {
       }
     },
     setColumn(k) {
-      col.intensity = 140 * k;
-      col.visible = k > 0.001;
+      col.intensity = k > 0.001 ? 140 * k : 0;
       colMat.opacity = 0.1 * k * (0.6 + 0.4 * ashK);
       haloMat.opacity = 0.035 * k * (0.6 + 0.4 * ashK);
       colMesh.visible = k > 0.001;
@@ -712,7 +711,6 @@ void main() {
       const spread = Math.max(1.5, Math.min(front, CEIL_R + 6));
       upLight.angle = Math.min(1.35, Math.atan(spread / L));
       upLight.intensity = on ? 7 * k : 0;
-      upLight.visible = on;
       upBeam.visible = on;
       upBeam.position.copy(upLight.position).add(upAim).multiplyScalar(0.5);
       upBeam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tmp.copy(upAim).sub(upLight.position).normalize());

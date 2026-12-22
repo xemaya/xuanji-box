@@ -46,7 +46,14 @@ export interface Yard {
   cellMark: THREE.Mesh;
   /** 接触点 */
   hitMark: THREE.Mesh;
-  flashCell(key: string | null, rim?: { field: 'yard' | 'dock'; side: 'N' | 'E' | 'S' | 'W' } | null): void;
+  /** 撞上的那一处亮起来；hold 秒内一直亮着（看得清是哪儿），过后才慢慢暗下去 */
+  flashCell(key: string | null, rim?: { field: 'yard' | 'dock'; side: 'N' | 'E' | 'S' | 'W' } | null, hold?: number): void;
+  /** 几处一起亮（垫了轫两头都折不过去） */
+  flashMany(list: { key?: string | null; rim?: { field: 'yard' | 'dock'; side: 'N' | 'E' | 'S' | 'W' } | null }[], hold?: number): void;
+  /** 收掉亮着的那一处（now：立刻灭，不等它暗下去） */
+  flashOff(now?: boolean): void;
+  /** 台门的门柱、门楣（一份材质）：入台时从南面看会横在车和路前面，关卡把它淡出 */
+  gateMat: THREE.MeshStandardMaterial;
   update(dt: number): void;
   /** 车轮（0 左 1 右）走到这里：在沙上压辙 */
   rut(i: number, p: THREE.Vector3): void;
@@ -159,6 +166,20 @@ function glowStrip(): THREE.CanvasTexture {
     g.fillRect(0, y, 64, 1);
   }
   return canvasTex(c);
+}
+
+/** 轮下那一格的标记：一圈细框亮、框里淡（alphaMap 只取绿通道，画成灰度） */
+function cellFrameTex(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  // 框里几乎全透（浏览器里看：框里有 18% 时，隔着车身画出来还是一块白片）
+  g.fillStyle = 'rgb(8,8,8)';
+  g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgb(255,255,255)';
+  g.lineWidth = 4;
+  g.strokeRect(3, 3, 58, 58);
+  return new THREE.CanvasTexture(c);
 }
 
 export function buildYard(ctx: Ctx, f: { yard: Field }): Yard {
@@ -505,6 +526,8 @@ export function buildYard(ctx: Ctx, f: { yard: Field }): Yard {
   root.add(gate);
   const postMat = lacquerMat(0.62);
   postMat.userData.wuv = 0.9; // 旧漆（磨穿处露黑），按世界尺寸铺
+  // 一直走透明那一遍（不透明度 1 时看着一样）：入台时关卡要把它淡出，中途切 transparent 会重编着色器、卡一下
+  postMat.transparent = true;
   for (const gx of GATE) {
     const p = toWorld(gx, dy0);
     const post = box(0.16, LINTEL_H + 0.1, 0.16, postMat, 0.02);
@@ -614,11 +637,15 @@ export function buildYard(ctx: Ctx, f: { yard: Field }): Yard {
   root.add(roseGlow);
 
   // ---- 高亮：轮下那一格、接触点
-  const cellMark = new THREE.Mesh(new THREE.PlaneGeometry(U * 0.96, U * 0.96), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, depthWrite: false, toneMapped: false }));
+  // 一圈细框、框里很淡（冷玩评测：原来整格平涂的一块半透明白片，像没做完的占位物，还被当成了轫本身）
+  const cellMark = new THREE.Mesh(
+    new THREE.PlaneGeometry(U * 0.96, U * 0.96),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, alphaMap: cellFrameTex(), transparent: true, opacity: 0.0, depthWrite: false, toneMapped: false }),
+  );
   cellMark.rotation.x = -Math.PI / 2;
   cellMark.renderOrder = 4;
   root.add(cellMark);
-  const hitMark = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff7a40, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+  const hitMark = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff7a40, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
   hitMark.renderOrder = 6;
   root.add(hitMark);
 
@@ -626,7 +653,23 @@ export function buildYard(ctx: Ctx, f: { yard: Field }): Yard {
   rose.castShadow = roseGlow.castShadow = cellMark.castShadow = hitMark.castShadow = false;
 
   let flash = 0;
+  let flashHold = 0;
+  let flashT = 0;
   let flashed: THREE.Mesh[] = [];
+  const flashMany: Yard['flashMany'] = (list, hold = 0) => {
+    for (const m of flashed) ((m.material as THREE.MeshStandardMaterial).emissive ?? new THREE.Color()).set(0);
+    flashed = [];
+    for (const { key, rim } of list) {
+      if (key) {
+        const m = cellMesh.get(key);
+        if (m && !flashed.includes(m)) flashed.push(m);
+      }
+      if (rim) for (const m of (rim.field === 'yard' ? yardRims : dockRims)[rim.side]) if (!flashed.includes(m)) flashed.push(m);
+    }
+    flash = 1;
+    flashHold = hold;
+    flashT = 0;
+  };
   // 栏杆、门柱、压顶、圭柱：按世界尺寸铺贴图（见 worldUV）
   root.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -649,16 +692,13 @@ export function buildYard(ctx: Ctx, f: { yard: Field }): Yard {
     plate,
     cellMark,
     hitMark,
-    flashCell(key, rim) {
-      for (const m of flashed) ((m.material as THREE.MeshStandardMaterial).emissive ?? new THREE.Color()).set(0);
-      flashed = [];
-      if (key) {
-        const m = cellMesh.get(key);
-        if (m) flashed.push(m);
-      }
-      if (rim) flashed.push(...(rim.field === 'yard' ? yardRims : dockRims)[rim.side]);
-      flash = 1;
+    flashCell: (key, rim, hold = 0) => flashMany([{ key, rim }], hold),
+    flashMany,
+    flashOff(now = false) {
+      flashHold = 0;
+      if (now) flash = 0;
     },
+    gateMat: postMat,
     rut,
     rutBreak() {
       rutLast[0] = rutLast[1] = null;
@@ -669,14 +709,19 @@ export function buildYard(ctx: Ctx, f: { yard: Field }): Yard {
         SF.map.needsUpdate = true;
         SF.bump.needsUpdate = true;
       }
-      flash = Math.max(0, flash - dt * 1.2);
+      // 先亮着不动（hold 秒），再暗下去；亮着的时候缓缓地一明一暗，远机位里也找得到（冷玩评测：一闪即逝，看不清是哪一处）
+      if (flashHold > 0) flashHold -= dt;
+      else flash = Math.max(0, flash - dt * 1.2);
+      flashT += dt;
+      const pulse = flash * (0.78 + 0.22 * Math.sin(flashT * 5.2));
       for (const m of flashed) {
         const mat = m.material as THREE.MeshStandardMaterial;
-        mat.emissive?.setRGB(0.55 * flash, 0.22 * flash, 0.08 * flash);
+        // 浏览器里看：0.8 时整段矮沿、整块墙烧成一条白，压到暖橙
+        mat.emissive?.setRGB(0.42 * pulse, 0.15 * pulse, 0.04 * pulse);
       }
       const hm = hitMark.material as THREE.MeshBasicMaterial;
-      hm.opacity = Math.min(1, flash * 1.4);
-      hitMark.scale.setScalar(1 + (1 - flash) * 0.8);
+      hm.opacity = Math.min(0.85, flash * 1.4);
+      hitMark.scale.setScalar(1 + (1 - flash) * 0.8 + 0.12 * Math.sin(flashT * 5.2) * flash);
     },
   };
 }

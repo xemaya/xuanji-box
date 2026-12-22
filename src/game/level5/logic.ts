@@ -323,7 +323,9 @@ export function moves(target: Target, st: St, cw = false): [Move, St][] {
   return o;
 }
 
-const key = (st: St) => st.map(([s, f]) => `${s},${f}`).join(';');
+// 一面镜子的状态有 9 个位置（含手里）× 4 个方向。手里的方向也保留。
+const RADIX = (SEATS.length + 1) * 4;
+const key = (st: St) => st.reduce((n, [seat, f]) => n * RADIX + (seat + 1) * 4 + f, 0);
 
 /**
  * 第三档提示用的走法：求解器那一套（只用顺时针转），再加「挪」——把案上一面镜子直接拖到空镜台上（游戏里拖过去就是一下）。
@@ -341,66 +343,63 @@ function hintMoves(target: Target, st: St): [Move, St][] {
   return o;
 }
 
-/** 每一段的解（唯一解；第三档排先后用：已经在自己座上的镜子，能不动就不动） */
-const answerOf = new Map<Target, St>();
-function answer(target: Target): St | null {
-  if (answerOf.has(target)) return answerOf.get(target)!;
-  const seen = new Set<string>([key(target.start)]);
-  let q: St[] = [target.start];
-  while (q.length) {
-    const nq: St[] = [];
-    for (const x of q) {
-      if (done(target, x)) {
-        answerOf.set(target, x);
-        return x;
+/** 从唯一解反向找所有前态，每段只算一次。不能直接把正向边当作双向：
+ * 第三档只用顺时针转，且面朝南的镜子移到铜座会自动改朝北。
+ * 两段距离表合计约 47 KiB，不为每次打开提示重新搜索三万个摆法。 */
+const distances = new WeakMap<Target, Uint8Array>();
+function distanceTable(t: Target, goal: St) {
+  const memo = distances.get(t);
+  if (memo) return memo;
+  const d = new Uint8Array(RADIX ** goal.length).fill(255);
+  const queue: St[] = [goal];
+  d[key(goal)] = 0;
+  for (let head = 0; head < queue.length; head++) {
+    const st = queue[head];
+    const cost = d[key(st)] + 1;
+    const prev = (i: number, pos: Seat, j = -1) => {
+      const back = st.slice();
+      if (j !== -1) back[j] = st[i];
+      back[i] = pos;
+      const code = key(back);
+      if (d[code] !== 255) return;
+      d[code] = cost;
+      queue.push(back);
+    };
+    st.forEach(([seat, f], i) => {
+      if (seat >= 0) {
+        prev(i, [seat, turn(seat, f, -1)]);
+        for (let j = 0; j < i; j++) if (st[j][0] >= 0) prev(i, st[j], j);
+        prev(i, [-1, f]);
+        if (seat === SUN_SEAT && f === 0) prev(i, [-1, 2]);
       }
-      for (const [, n] of moves(target, x, true)) {
-        const k = key(n);
-        if (seen.has(k)) continue;
-        seen.add(k);
-        nq.push(n);
+      for (let from = 0; from < SEATS.length; from++) {
+        if (st.some(p => p[0] === from)) continue;
+        // 从原座取下，或从原座直接移过来。
+        if (from !== SUN_SEAT || f !== 2) prev(i, [from, f]);
+        if (seat === SUN_SEAT && f === 0) prev(i, [from, 2]);
       }
-    }
-    q = nq;
+    });
   }
-  return null;
+  distances.set(t, d);
+  return d;
 }
 
 /** 第三档提示：按当前摆法现算最短解的第一手，和还差几手；已经对了返回 [null, 0] */
 export function nextMoveN(target: Target, st: St): [Move | null, number] {
   if (done(target, st)) return [null, 0];
-  const ans = answer(target);
+  const ans = target.mirrors.length === 2 ? MEN_ANSWER : BI_ANSWER;
+  const distances = distanceTable(target, ans);
+  const depth = distances[key(st)];
+  if (depth === 255) return [null, 0];
   // 同样短的几条路里，先挑不碰「已经在答案那只座上」的镜子的（第一层的次序决定挑哪条）
   const touches = (mv: Move) => {
-    if (!ans) return 0;
     const m = Number(mv.match(/\d/)![0]);
     const ks = mv.startsWith('换') ? [m, Number(mv[2])] : [m];
     return ks.some((k) => st[k][0] >= 0 && st[k][0] === ans[k][0]) && !mv.startsWith('右转') ? 1 : 0;
   };
   const first = hintMoves(target, st).sort((a, b) => touches(a[0]) - touches(b[0]));
-  const seen = new Set<string>([key(st)]);
-  let q: [St, Move][] = [];
-  for (const [m, n] of first) {
-    if (seen.has(key(n))) continue;
-    seen.add(key(n));
-    q.push([n, m]);
-  }
-  let depth = 1;
-  while (q.length) {
-    const nq: [St, Move][] = [];
-    for (const [x, f] of q) {
-      if (done(target, x)) return [f, depth];
-      for (const [, n] of hintMoves(target, x)) {
-        const k = key(n);
-        if (seen.has(k)) continue;
-        seen.add(k);
-        nq.push([n, f]);
-      }
-    }
-    q = nq;
-    depth++;
-  }
-  return [null, 0];
+  const next = first.find(([, n]) => distances[key(n)] === depth - 1);
+  return next ? [next[0], depth] : [null, 0];
 }
 export function nextMove(target: Target, st: St): Move | null {
   return nextMoveN(target, st)[0];
@@ -497,8 +496,7 @@ export const L5_ITEM = { tong: 'l5_tongjing', zhao: 'l5_zhaoming' } as const;
 export const L5_KEEP = ['lens'];
 
 /** 结局字卡和师父那一条 */
-export const MASTER_NOTE = '自非亭午夜分';
-export const END_LINE = '日影过了正午，南窗的光退回窗台。';
+export const MASTER_NOTE = '自非亭午夜分，\n不见曦月。\n午以日照璧，夜以月照匣。\n若忘其时，试问黄钟。';
 
 type Has = (f: string) => boolean;
 type Get = <T>(k: string, def: T) => T;
@@ -564,6 +562,7 @@ export function sceneFromFlags(has: Has, get: Get): L5Scene {
   };
 }
 
+export const MEN_ANSWER: St = [[5, 2], [0, 0]];
 /** 合璧的答案（唯一，logic.check 验）：透光镜在铜座往东送，铜镜在中窗下，昭明镜在案后 */
 export const BI_ANSWER: St = [
   [0, 1],
@@ -607,5 +606,49 @@ export function hintsL5(has: Has, get: Get): string[] {
     sc.zhaoInDrawer ? `屏座的抽屉退出来了，里面是一面镜子，先拿起来。${first}` : first,
     '花走得越远越大；字反了，再照一次会怎样？（臨鑑而立，景到）',
     sc.zhaoInDrawer ? '点屏座抽屉里的昭明镜，拿起来。' : third,
+  ];
+}
+
+// ---- 合影。日、月两圈都照满时，三个调焦滑块从璧缘露出来。
+// 模拟三处等距支承的偏移。差动使星影平移，同动改变影的大小。刻孔不动。
+export type Focus5 = readonly [number, number, number];
+export const FOCUS_START: Focus5 = [1, 4, 2];
+export const FOCUS_TRUE: Focus5 = [4, 1, 5];
+export const FOCUS_KEY = 'l5_focus';
+export const FOCUS_LOCK = 'l5_focused';
+export const focusAxis = (i: number) => Math.PI / 2 + i * Math.PI * 2 / 3;
+export function readFocus(value: unknown): Focus5 {
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(x => Number.isInteger(x) && x >= 0 && x <= 6)) return FOCUS_START;
+  return [value[0], value[1], value[2]];
+}
+export function adjustFocus(s: Focus5, i: number, stop: number): Focus5 {
+  const n: [number, number, number] = [...s];
+  n[i] = Math.max(0, Math.min(6, Math.round(stop)));
+  return n;
+}
+export function imageShift(s: Focus5) {
+  let x = 0, y = 0, scale = 1;
+  s.forEach((v, i) => {
+    const d = v - FOCUS_TRUE[i];
+    x += .084 * d * Math.cos(focusAxis(i));
+    y += .084 * d * Math.sin(focusAxis(i));
+    scale += .065 * d;
+  });
+  return { x, y, scale };
+}
+export function focused(s: Focus5): boolean {
+  const v = imageShift(s);
+  return Math.hypot(v.x, v.y, v.scale - 1) < .001;
+}
+export function focusHints(s: Focus5) {
+  const v = imageShift(s);
+  const offset = Math.hypot(v.x, v.y);
+  const direction = Math.abs(v.x) > Math.abs(v.y) ? v.x > 0 ? '右' : '左' : v.y > 0 ? '上' : '下';
+  return [
+    '璧上的七处镶口与七点光，是同一把斗。看准一颗星，再看看斗柄的长短。',
+    offset > .03
+      ? `星影偏${direction}。滑钮往外推，光就往那枚钮靠。三枚一起往外，斗会变大。`
+      : `斗心已合。影子偏${v.scale > 1 ? '大' : '小'}，让三枚钮一起往${v.scale > 1 ? '里收' : '外推'}。`,
+    '从靠近璧心的第一道刻痕起数。上钮到第五道，左下到第二道，右下到第六道。',
   ];
 }

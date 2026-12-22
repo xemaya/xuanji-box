@@ -5,6 +5,9 @@ import { buildQing, FONT_LI } from './bells6';
 import { buildHuangzhong, HZ_LEN } from './huangzhong6';
 import { L6_ITEM, SHENG_TEXT, SHU_TEXT } from './logic';
 
+/** 黄钟管细看：包围盒往下垫到这么低（管子斜放时自己的包围盒下沿在 -1.0） */
+const HZ_PAD = 1.97;
+
 /** 谱牍两面的字（物品栏里翻开读；背面一页翻到就记 l6_back） */
 export const PUDU_FRONT = `${SHU_TEXT.split(' · ').join('\n')}\n\n余音在背`;
 export const PUDU_BACK = SHENG_TEXT.replace('。以磬为宫，', '\n\n以磬为宫，').split(' · ').join('\n');
@@ -77,7 +80,7 @@ export const ITEMS6: Record<string, ItemDef> = {
   [L6_ITEM.slip]: {
     id: L6_ITEM.slip,
     name: '谱牍',
-    desc: '钟磬架旁小几上的一枚木牍。一行数，像是师父记的曲谱。',
+    desc: '钟磬架旁小几上的一枚木牍。正面一行数（十二律之数，各律一数），像是师父记的曲谱。',
     build: (m) => {
       const s = buildSlip(m);
       s.rotation.set(Math.PI / 2, 0, 0.3);
@@ -104,10 +107,17 @@ export const ITEMS6: Record<string, ItemDef> = {
       // 一盏暖的补光，把奖励物捧出来（第四轮：全组最暗的一张，管子自己没被照亮）
       // 金属只在灯靠近视线时亮：灯放在管前方、偏镜头那一侧
       // 管身糙了以后（第五轮：上半截像抛光新黄铜）高光散开、整根暗了，灯提到 115；G5 关口本关曝光提到 1.5 以后「黄钟」两字炸白，回到 75
-      const fill = new THREE.PointLight(0xffdcb0, 75, 0, 2);
+      // 下面垫了一截（见下）以后整根缩到原来的 0.78，灯离管子也跟着近了：强度按平方降，亮度和原来一样
+      const fill = new THREE.PointLight(0xffdcb0, 46, 0, 2);
       fill.position.set(0.2, 0.3, 2.4);
       g.add(fill);
-      return g;
+      // 细看时物件按包围盒居中，说明在画面下面三分之一：整根居中时管脚伸进说明、压着名字和头一行（2026-12-12 冷玩）。
+      // 包围盒往下垫一个看不见的点：管子整体上移、略缩，管脚停在说明上沿
+      const out = new THREE.Group();
+      const pad = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -HZ_PAD, 0)]));
+      pad.visible = false;
+      out.add(g, pad);
+      return out;
     },
   },
   [L6_ITEM.qing]: {

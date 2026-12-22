@@ -60,7 +60,7 @@ t('提示：每一处三档，顺序对', () => {
   const F = ['l2_water','l2_level','l2_luoshu','got_yuheng','got_page','l2_core','l2_tube'];
   assert.match(run(F)[0], /先正其极/);
   assert.match(run([...F, 'l2_pole'])[2], /黄钟/);
-  assert.match(run([...F, 'l2_pole', 'l2_time'])[2], /百一度/);
+  assert.match(run([...F, 'l2_pole', 'l2_time'])[2], /明暗/);
   assert.deepEqual(run(['l2_found']), []);
 });
 console.log(`${n} 组全过`);

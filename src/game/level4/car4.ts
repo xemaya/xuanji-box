@@ -523,6 +523,26 @@ function shapeHead(x: number, y: number, z: number, s: number, out: THREE.Vector
   const jaw = y < 0 ? 1 - 0.22 * Math.pow(-y, 1.6) : 1 - 0.06 * y;
   return out.set(x * 0.8 * jaw * s, y * 1.15 * s, z * (z > 0 ? 0.9 : 0.95) * s);
 }
+/**
+ * 球改出来的形（头、手）：两极那一圈点叠在一起，极点所在的三角形面积是零，computeVertexNormals 给它们的法线是零向量，
+ * 着色器里归一化成 NaN，被泛光抹成一大块黑（2026-12-12 冷玩在第八关看到，查出木仙人头、手上各有两处）。
+ * 零法线补成从形心朝外
+ */
+function mendNormals(geo: THREE.BufferGeometry): void {
+  const N = geo.attributes.normal as THREE.BufferAttribute;
+  const P = geo.attributes.position as THREE.BufferAttribute;
+  geo.computeBoundingBox();
+  const c = geo.boundingBox!.getCenter(new THREE.Vector3());
+  const v = new THREE.Vector3();
+  for (let i = 0; i < N.count; i++) {
+    const x = N.getX(i), y = N.getY(i), z = N.getZ(i);
+    if (x * x + y * y + z * z > 1e-12) continue;
+    v.set(P.getX(i), P.getY(i), P.getZ(i)).sub(c);
+    if (v.lengthSq() < 1e-12) v.set(0, 1, 0);
+    v.normalize();
+    N.setXYZ(i, v.x, v.y, v.z);
+  }
+}
 function headGeometry(): THREE.BufferGeometry {
   const geo = new THREE.SphereGeometry(1, 80, 60);
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -536,6 +556,7 @@ function headGeometry(): THREE.BufferGeometry {
     uv.setXY(i, 0.5 + x / 2, 0.5 + y / 2);
   }
   geo.computeVertexNormals();
+  mendNormals(geo);
   return geo;
 }
 /** 发：同一个头型放大一点，只盖发际线以上（前额高、两鬓压耳、后脑直到颈）；按方位角逐列铺到发际线，边是顺的 */
@@ -683,6 +704,7 @@ function pointingHand(mat: THREE.Material): THREE.Group {
       pos.setXYZ(i, v.x, v.y + 0.0, v.z + hz);
     }
     geo.computeVertexNormals();
+    mendNormals(geo);
     h.add(new THREE.Mesh(geo, mat));
   }
   // 大鱼际
@@ -732,6 +754,7 @@ function petalGeometry(): THREE.BufferGeometry {
     pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
+  mendNormals(geo);
   return geo;
 }
 
@@ -1046,7 +1069,8 @@ export function buildCar(ctx: Ctx): CarParts {
   axle.position.y = AXLE_Y;
   body.add(axle);
   const wheelHits = [-1, 1].map((sx) => {
-    const h = new THREE.Mesh(new THREE.CylinderGeometry(WHEEL_R + 0.1, WHEEL_R + 0.1, 0.5, 20), hitMat());
+    // 点区照轮子本身的大小（冷玩评测：想点车身，常点到轮子垫上了轫——原来比轮子大一圈、厚一倍多）
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(WHEEL_R + 0.02, WHEEL_R + 0.02, 0.34, 20), hitMat());
     h.rotation.z = Math.PI / 2;
     h.position.set(sx * 1.05, AXLE_Y, 0);
     body.add(h);
@@ -1136,7 +1160,12 @@ export function buildCar(ctx: Ctx): CarParts {
     doors[0].add(m);
   }
   // 右扇里面：一道备件槽（一块木托、两只铜卡子），卡着一只三齿的粗齿小轮
-  const spare = smallGear(3, polishedBronze());
+  // 备件槽紧挨车厢里那盏灯：照新磨的铜（粗糙度 0.26）会烧成一团白（冷玩评测），这一只压哑一点
+  const spareMat = polishedBronze();
+  spareMat.roughness = 0.5;
+  spareMat.envMapIntensity = 1.0;
+  spareMat.color.multiplyScalar(0.72);
+  const spare = smallGear(3, spareMat);
   const spareHit = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), hitMat());
   {
     const holder = box(0.36, 0.3, 0.05, darkWood, 0.01);
@@ -1272,7 +1301,8 @@ export function buildCar(ctx: Ctx): CarParts {
     hooks[i].set(sx * (SW_X + 0.1), pulleyY - 0.07, pulleyZ);
   }
   // 小平轮：挂在绳上，下面吊铁坠子
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd9c393, roughness: 0.9 });
+  // 麻绳色（冷玩评测：原来近乎米白，车厢灯下像两根白硬棍）
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0x5e4a2c, roughness: 1 });
   // 两只小平轮的材质各自一份（选中时各自发亮；铜的贴图异步到，不能先建再 clone）
   const small = [0, 1].map(() => {
     const g = new THREE.Group();

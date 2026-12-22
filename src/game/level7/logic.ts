@@ -232,8 +232,8 @@ export function sceneFromFlags(has: Has, get: Get): L7Scene {
 export function moveText(m: Move): string {
   if (m === '息') return '按护心镜，让它吸一口气。';
   return m === '抬'
-    ? '点它右边那只展脚（你看过去在左边），头往那边歪一格。'
-    : '点它左边那只展脚（你看过去在右边），头往那边歪一格。';
+    ? '点它右边那只帽翅（你看过去在左边），头往那边歪一格。'
+    : '点它左边那只帽翅（你看过去在右边），头往那边歪一格。';
 }
 
 export function hintsL7(has: Has, get: Get): string[] {
@@ -248,7 +248,7 @@ export function hintsL7(has: Has, get: Get): string[] {
   const p = parsePose(get<unknown>(L7_SAVE.pose, null));
   const m = nextMove(p);
   return [
-    '影子对上漆屏上平脱的舞姿，它就会唱。它的手你够不着：只扳得动幞头的展脚；按一下护心镜，它吸一口气。' +
+    '影子对上漆屏上平脱的舞姿，它就会唱。它的手你够不着：只扳得动幞头两边的帽翅；按一下护心镜，它吸一口气。' +
       (p[4] >= SEGS ? '乱了也不怕，三口气就把全身换一遍。' : ''),
     '每吸一口气，每一节都摆成它上面那一节刚才的样子：肩上、腕上的小展脚，就是那一节的样子。气是一节一节往下传的：离头最远的扇子，要最先送下去；头最后摆。',
     m ? moveText(m) : '四片银都亮了。',

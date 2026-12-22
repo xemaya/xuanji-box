@@ -1,9 +1,10 @@
+import { passage } from '../passage';
 import * as THREE from 'three';
 import { clamp, ease, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
 import { box, canvasTex, FONT_SEAL, hitMat } from '../mats';
 import type { Room } from '../room';
-import { GUA_START, guaOpens, hintsL3, L3_FLAG, L3_ITEM, L3_SAVE, POT_START, sceneFromFlags } from './logic';
+import { GUA_START, guaOpens, hintsL3, L3_FLAG, L3_ITEM, L3_SAVE, POT_START, SYNC_START, sceneFromFlags } from './logic';
 import type { L3Env } from './env3';
 import { setupPots } from './pots3';
 import { setupSync } from './sync3';
@@ -11,7 +12,7 @@ import { setupXiaoxi } from './xiaoxi3';
 import { setupDate } from './date3';
 import { setupBook } from './book3';
 import { setupFinale } from './finale3';
-import { buildFuxiScreen, buildXiaoyang, columnCanvas } from './xiaoyang';
+import { buildFuxiScreen, buildXiaoyang, columnCanvas, DRUM_READ, TANK } from './xiaoyang';
 import { buildL3Table, L3_TABLE, onTable } from './station3';
 
 /**
@@ -41,7 +42,10 @@ const POEM_NOTE = {
 };
 
 export function hints3(ctx: Ctx): string[] {
-  return hintsL3((f) => ctx.state.has(f));
+  return hintsL3(f => ctx.state.has(f), ctx.rig.current.id, {
+    water: ctx.state.get(L3_SAVE.pots, POT_START),
+    wheels: ctx.state.get(L3_SAVE.sync, SYNC_START),
+  });
 }
 
 function columnTex(text: string): THREE.CanvasTexture {
@@ -175,6 +179,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   const lamp = new THREE.SpotLight(0xffc890, 0, 22, 0.42, 0.7, 1.6);
   lamp.position.copy(W(new THREE.Vector3(1.5, 8.5, 6.5)));
   lamp.target.position.copy(W(new THREE.Vector3(0.3, 2.0, 0)));
+  lamp.visible = false;
   lamp.castShadow = true;
   lamp.shadow.mapSize.set(1024, 1024);
   lamp.shadow.bias = -0.0004;
@@ -182,6 +187,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   scene.add(lamp, lamp.target);
   // 天池那一角从背后打一道冷边（月光）
   const rim = new THREE.SpotLight(0x9fb8ff, 0, 16, 0.5, 0.8, 1.6);
+  rim.visible = false;
   rim.position.copy(W(new THREE.Vector3(-1.5, 7.5, -5.5)));
   rim.target.position.copy(W(new THREE.Vector3(1.4, 3.6, -0.8)));
   scene.add(rim, rim.target);
@@ -193,7 +199,8 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   rig.add({ id: 'xy', parent: 'desk3', target: W(xy.at.whole), yaw: XY_YAW + 0.2, pitch: 0.2, dist: 9.6, yawRange: 0.8, pitchMin: 0.02, pitchMax: 0.8, distMin: 5, distMax: 11, label: '水运仪象台' });
   rig.add({ id: 'water', parent: 'xy', target: W(xy.at.water), yaw: XY_YAW + 0.16, pitch: 0.52, dist: 4.9, yawRange: 0.6, pitchMin: 0.05, pitchMax: 0.9, distMin: 2.6, distMax: 6, label: '水路' });
   rig.add({ id: 'gate', parent: 'water', target: W(xy.at.gate), yaw: XY_YAW + 0.04, pitch: 0.06, dist: 2.3, yawRange: 0.45, pitchMin: -0.15, pitchMax: 0.5, distMin: 1.4, distMax: 3, label: '天池闸' });
-  rig.add({ id: 'tianchi', parent: 'water', target: W(xy.at.tank).add(new THREE.Vector3(-0.25, 0.08, -0.05)), yaw: XY_YAW + 0.14, pitch: 0.88, dist: 2.4, yawRange: 0.5, pitchMin: 0.55, pitchMax: 1.3, distMin: 1.6, distMax: 3.2, label: '天池' });
+  // 俯角 1.32：原来 0.88，池底靠外那一排四块牌被天池的前沿挡住，只数得出八块；1.12 还压着半排（冷玩 2026-12-12 #15，浏览器里看过）
+  rig.add({ id: 'tianchi', parent: 'water', target: W(xy.at.tank).add(new THREE.Vector3(-0.25, 0.08, -0.05)), yaw: XY_YAW + 0.14, pitch: 1.32, dist: 2.4, yawRange: 0.5, pitchMin: 0.55, pitchMax: 1.3, distMin: 1.6, distMax: 3.2, label: '天池' });
   rig.add({ id: 'esc', parent: 'xy', target: W(xy.at.esc), yaw: XY_YAW + 0.22, pitch: 0.14, dist: 5.2, yawRange: 0.6, pitchMin: -0.05, pitchMax: 0.8, distMin: 2.8, distMax: 6.5, label: '枢轮天衡' });
   rig.add({ id: 'ge', parent: 'xy', target: W(xy.at.ge), yaw: XY_YAW + 0.02, pitch: 0.1, dist: 4.6, yawRange: 0.6, pitchMin: -0.05, pitchMax: 0.8, distMin: 2.4, distMax: 6, label: '木阁' });
   const fuxiAt = fuxi.root.localToWorld(fuxi.face.clone());
@@ -241,11 +248,6 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     input.addZone(f, 'fuxi', 'desk3', started);
   }
 
-  const fadeTo = (v: number, dur: number) => {
-    const u = stage.grade.uniforms.uFade;
-    const from = u.value as number;
-    return tween(dur, (k) => (u.value = from + (v - from) * k), ease.inOutSine);
-  };
 
   // =====================================================================
   //  一、天池闸：两只卦轮、闸钮
@@ -272,21 +274,21 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       enabled: () => active() && !has(L3_FLAG.gua) && !gateBusy,
       onDragStart: () => (acc = 0),
       onDrag: (c) => {
-        // 往下拖：上面那一面转下来（下一个卦名）
+        // 往下拖：上面那一面转下来（DRUM_READ = -1 时上面是前一个卦名）
         acc += c.dy;
         while (acc > 34) {
           acc -= 34;
-          turn(i as 0 | 1, 1);
+          turn(i as 0 | 1, DRUM_READ);
         }
         while (acc < -34) {
           acc += 34;
-          turn(i as 0 | 1, -1);
+          turn(i as 0 | 1, -DRUM_READ);
         }
       },
       onClick: (c) => {
         // 点卦轮的上半：上面那一面转下来；点下半：下面那一面转上来
         const centre = xy.drums[i].getWorldPosition(new THREE.Vector3());
-        turn(i as 0 | 1, c.point.y >= centre.y ? 1 : -1);
+        turn(i as 0 | 1, c.point.y >= centre.y ? DRUM_READ : -DRUM_READ);
       },
     });
   });
@@ -311,6 +313,8 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     sfx.latch();
     state.set(L3_FLAG.gua);
     state.set(L3_SAVE.pots, [...POT_START]);
+    // 按对了当场说一句：原来整段字幕要等水注满（五秒多）才出，中间只有画面（STATUS 已知问题）
+    hud.say('「咔」——闸钮按到了底。上坤下震，地雷复。', 5);
     await wait(0.25);
     sfx.slide(0.8);
     await tween(0.8, (k) => xy.setGate(k), ease.inOut);
@@ -320,6 +324,8 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     sfx.rumble(3.2);
     for (let i = 0; i < 6; i++) sfx.pluck(620 + ((i * 173) % 300), 0.08, 0.3 + i * 0.45);
     const target = [...POT_START];
+    // 牌从这会儿起就在池底：水面落下去才露出来（原来等水放完才突然冒出来）。闸开以前照旧看不见（诚实条件 2）
+    xy.tiles.visible = true;
     await tween(
       3.4,
       (k) => {
@@ -336,7 +342,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     await wait(0.4);
     input.locked = false;
     gateBusy = false;
-    hud.say('上坤下震——地雷复。闸板提起，天池的水哗地落下去，注进日、月、星三壶。池底露出十二块小牌。', 9);
+    hud.say('闸板提起，天池的水哗地落下去，注进日、月、星三壶。池底露出十二块小牌。', 8);
   };
 
   input.add(xy.knobHit, {
@@ -353,6 +359,19 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       told.knob = stage.time;
     },
   });
+
+  // 闸开以前点天池：回一句（原来点了没反应）。点区只罩天池靠外的大半边，不压到闸箱那边「天池闸」的凑近范围
+  {
+    const tankHit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.4, 0.7), hitMat());
+    tankHit.position.set(TANK.x + 0.14, (TANK.y0 + TANK.y1) / 2 + 0.02, TANK.z);
+    xy.root.add(tankHit);
+    input.add(tankHit, {
+      views: ['water'],
+      fallback: true,
+      enabled: () => active() && !has(L3_FLAG.gua) && !gateBusy,
+      onClick: () => hud.say('天池：满满一箱水。闸板锁着，一滴也下不去。', 4),
+    });
+  }
 
   // 池底卦牌：闸开之前看不见（诚实条件 2）
   input.add(xy.tilesHit, {
@@ -443,7 +462,11 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   input.add(fuxi.hit, {
     views: ['fuxi'],
     enabled: active,
-    onClick: () => hud.say('端石砚屏，刻着八卦，各题其名与象。屏首一行：「画卦自下而上」。', 5),
+    onClick: () => {
+      sfx.tick();
+      if (!has('l3_lines')) state.set('l3_lines');
+      hud.say('砚屏刻着「画卦自下而上」。整画为阳，断画为阴。重卦的名字，先上卦，后下卦。', 8);
+    },
   });
   input.add(bookHit, {
     views: ['desk3'],
@@ -476,7 +499,7 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       const d = to - shown[i];
       shown[i] += d * (1 - Math.exp(-dt * 14));
       if (Math.abs(d) < 1e-4) shown[i] = to;
-      xy.drums[i].rotation.x = shown[i] * STEP;
+      xy.drums[i].rotation.x = DRUM_READ * shown[i] * STEP;
     }
     // 举着镜子看木阁：第一次说一句
     if (ctx.lensOn && !told.lensHint && (rig.current.id === 'ge' || rig.current.id === 'xy') && active()) {
@@ -497,43 +520,36 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
     inv.refresh();
   };
   const begin = () => {
+    lamp.visible = rim.visible = true;
     lamp.intensity = 120;
     rim.intensity = 60;
   };
 
-  ctx.startL3 = () => {
-    if (started() || input.locked) return;
-    input.locked = true;
-    void (async () => {
-      await fadeTo(0, 1.2);
-      state.set(L3_FLAG.start);
-      hud.clearEnded();
-      ctx.l2?.dormant();
-      begin();
-      carry();
-      rig.snap('desk3');
-      await wait(0.5);
-      await fadeTo(1, 1.6);
-      input.locked = false;
-      sfx.pluck(1318.5, 0.12, 0.2);
-      hud.say('星空散去。旁边条案上那具水运仪象台小样里，「嗒」——一滴水落进了枢轮的水斗。然后，就再没有第二滴。', 9);
-    })();
-  };
+  ctx.startL3 = passage(ctx, 3, 'desk3', () => {
+    ctx.l2?.dormant();
+    begin();
+    carry();
+  }, () => {
+    sfx.pluck(1318.5, 0.12, 0.2);
+  });
 
   // 读档：只看 flag 落到该在的样子
   const sc = sceneFromFlags(has);
-  xy.drums.forEach((d, i) => (d.rotation.x = shown[i] * STEP));
+  xy.drums.forEach((d, i) => (d.rotation.x = DRUM_READ * shown[i] * STEP));
   if (sc.gateOpen) void openGate(true);
-  if (started()) {
+  if (started() && !has('l4_start')) {
     begin();
     // 后面的关卡已经接手了物品栏，就别再按这一关的清单筛了（否则在第四关里刷新会把第四关的东西筛掉）
-    if (!has('l4_start')) carry();
+    carry();
   }
   // 第四关已经开始：第三关的结局不再摆出来（和第二关一样）
   if (has(L3_FLAG.finale) && !has('l4_start')) fin.restore();
+  // 后面的关接手以后读档：结局的光和镜头不摆，小样本身落到走完以后的样子（原来签又插了回去、木人放下了牌，和不读档时不一样）
+  else if (has(L3_FLAG.finale)) fin.settle();
   /** 第三关留给第四关的把手：小样成了一件安静的陈设，第三关的补光收掉（晨光留不留由第四关定） */
   ctx.l3 = {
     dormant() {
+      lamp.visible = rim.visible = false;
       lamp.intensity = 0;
       rim.intensity = 0;
       fin.dormant();

@@ -361,9 +361,13 @@ export function buildEwer(m: Mats): THREE.Object3D {
 }
 
 /** 玉衡：八棱青玉管，两端包金；一侧的棱面上刻着字（要转过来才看得见） */
-/** 玉衡管身的刻字（不加标点，九字一行）。读给人听时用 YUHENG_READ */
-export const YUHENG_TEXT = '昏斗杓在子是夜夜半';
-export const YUHENG_READ = '昏，斗杓在子；是夜夜半';
+/**
+ * 玉衡管身的刻字（不加标点，一行到底）。读给人听时用 YUHENG_READ。
+ * 2026-12-20 用户定：把「子月配黄钟」这一步从玩家脑子里搬到器物上——刻字直接给出律名，
+ * 玩家照字拨两环即可，不再需要知道十二律与十二月的对应（DESIGN 附录「2026-12-20 简化」）。
+ */
+export const YUHENG_TEXT = '昏斗杓在子律中黄钟是夜夜半';
+export const YUHENG_READ = '昏，斗杓在子，律中黄钟；是夜夜半';
 export function buildYuheng(m: Mats): THREE.Object3D {
   const g = new THREE.Group();
   const L = 1.7;
@@ -485,6 +489,9 @@ export function buildYuheng(m: Mats): THREE.Object3D {
   x.textBaseline = 'middle';
   x.fillStyle = '#fff';
   const chars = [...YUHENG_TEXT];
+  // 字数跟着刻字多少缩：加长到十四字之后，原来的 70px 会挤在一起
+  const fs = Math.min(70, Math.round((c.width - 200) / Math.max(1, chars.length - 0.2)));
+  x.font = `600 ${fs}px ${FONT_SEAL}`;
   chars.forEach((ch, i) => x.fillText(ch, 100 + (i * (c.width - 200)) / (chars.length - 1), 52));
   const face = 2 * R * Math.sin(Math.PI / 8);
   const ins = new THREE.Mesh(
@@ -642,8 +649,9 @@ export const ITEMS: Record<string, ItemDef> = {
     note: {
       title: '璇玑',
       body: `四象既明，三环可转。
-以镜观天，连星成斗；
-斗口所指，北辰居中。
+举镜观天，连星成斗。
+外寻摇光，内循斗口，
+两星一线，直指北辰。
 双珏合璧，置于天心，
 则为师平生所见，尽付于汝。`,
       sign: '勿念',
@@ -659,7 +667,7 @@ export const ITEMS: Record<string, ItemDef> = {
   crank: {
     id: 'crank',
     name: '铜曲柄',
-    desc: '一支方榫曲柄，榫头磨得发亮。应当有一个方孔在等它。',
+    desc: '方榫磨得发亮，榫脚还沾着轮轴上的黑油。',
     build: buildCrank,
   },
   gear: {
@@ -722,14 +730,15 @@ export const ITEMS: Record<string, ItemDef> = {
     note: {
       title: '观星簿 · 残页',
       // 八行：竖持手机上正好一页放得下，不用横向拖
+      // 2026-12-20 简化：不再给度数，改成给星名和次序（用户定：按次序点星就解开）
       body: `此仪不观今夜，观所定之时之天。
 先正其极：北辰何在，问诸璇玑。
 极在其不动处。
 次定其时。两环既合，镜中有记。
-而后游衡。太史公曰「杓携龙角」，
-宿以角始，星以度志。
-所寻之星，诸图不载，
-唯镜中可见。`,
+而后游衡。太史公曰「杓携龙角」：
+顺柄认大角，过之则角宿。
+角宿之南，另有一颗，
+诸图不载，唯镜中见。`,
       sign: '观星者 记',
     },
     build: (m) => textSheet(m, ITEMS.page.note!.body),

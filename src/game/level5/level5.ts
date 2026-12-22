@@ -1,14 +1,16 @@
+import { buildFocus5 } from './focus5';
+import { FOCUS_KEY, FOCUS_LOCK, focusHints, focused, readFocus } from './logic';
+import { instrument } from '../../ui/instrument';
+import { passage, closing, nextChapter } from '../passage';
 import * as THREE from 'three';
 import type { DragCtx } from '../../engine/interact';
 import { ease, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
-import { L4_FLAG } from '../level4/logic';
 import { L6_FLAG } from '../level6/logic';
 import type { Room } from '../room';
 import {
   BI,
   done,
-  END_LINE,
   hintsL5,
   L5_DESK,
   L5_FLAG,
@@ -22,6 +24,7 @@ import {
   placeFace,
   ringState,
   sceneFromFlags,
+  SEAT_SAY,
   SUN_SEAT,
   trace,
   turn,
@@ -51,12 +54,14 @@ const L5_EXPOSURE = 1.35;
 const CHIME: Record<'door' | Pic, number> = { door: 1174.7, 日: 880, 月: 1318.5 };
 /** 拖着拧转台：横向拖多少像素算一格 */
 const TWIST_PX = 46;
-const NOTE = { title: '璧孔里的一条', body: `${MASTER_NOTE}，` };
-const ENDING = ['正午那一刻，两朵花各自落进了自己的那一圈。', '玉璧在屏心转了半格，璧孔里退出师父的半句：', `「${MASTER_NOTE}」`, END_LINE];
+const NOTE = { title: '璧中尺素', body: MASTER_NOTE, sign: '师记' };
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 export function hints5(ctx: Ctx): string[] {
+  if (ctx.state.has('l5_light') && !ctx.state.has(L5_FLAG.bi)) {
+    return focusHints(readFocus(ctx.state.get(FOCUS_KEY, null)));
+  }
   return hintsL5(
     (f) => ctx.state.has(f),
     <T>(k: string, d: T): T => ctx.state.get<T>(k, d),
@@ -85,11 +90,12 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   rig.add({ id: 'an5', parent: null, target: V(0.4, 1.2, 24.2), yaw: -1.1, pitch: 0.6, dist: 20.5, yawRange: 0.42, pitchMin: 0.4, pitchMax: 1.45, distMin: 12, distMax: 21, label: '镜案' });
   // 俯角上限放到接近正俯视（G5 冷玩第四轮：斜看判断不出光过了哪只镜台，拖到头还是斜的；原来 1.05 约 60°）
   // 斜一点看：照壁前那只镜台正对璧心，镜子立在上面时会挡住内圈（主 session G3：认作已知短板，近观机位避开它）
-  rig.add({ id: 'bi5', parent: 'an5', target: V(SCREEN_X + JADE_FACE, BH - 0.1, ZC), yaw: -Math.PI / 2 + 0.62, pitch: 0.3, dist: 8, yawRange: 0.45, pitchMin: -0.05, pitchMax: 0.55, distMin: 4.5, distMax: 9, label: '照壁' });
+  // 偏角 0.62 → 0.42（2026-12-12 冷玩：默认斜得太多，璧上的花要自己转到正面才认得出）：浏览器里量过，0.42 时照壁前那面镜子还在璧沿外面，再正（0.22）就压上璧的左下角
+  rig.add({ id: 'bi5', parent: 'an5', target: V(SCREEN_X + JADE_FACE, BH - 0.52, ZC), yaw: -Math.PI / 2 + 0.37, pitch: 0.21, dist: 9.4, yawRange: 0.45, pitchMin: -0.05, pitchMax: 0.55, distMin: 4.5, distMax: 11, label: '照壁' });
   // 竖屏：镜案西头的座出了画面（G5 竖屏截图：东北角那只镜台在画外）。按屏幕宽窄把 an5 拉远，八个座和案沿都装进来（照第六关 fitL6Views 的办法）
   const an5 = rig.views.get('an5')!;
   const an5Base = { dist: an5.dist, distMax: an5.distMax ?? an5.dist * 1.15 };
-  const fitAn5 = () => {
+  const fitAn5 = (refit = true) => {
     const cam = stage.camera;
     const tH = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect * ((window.innerWidth - 16) / window.innerWidth);
     const cp = Math.cos(an5.pitch);
@@ -109,10 +115,40 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       an5.dist = need;
       an5.distMax = Math.max(an5Base.distMax, need * 1.08);
     }
-    rig.refit(an5);
+    if (refit) rig.refit(an5);
   };
   fitAn5();
-  window.addEventListener('resize', fitAn5);
+  window.addEventListener('resize', () => fitAn5());
+  // 从近观退回镜案：回到离开时自己转好的角度（冷玩 2026-12-12：每次从照壁退回来，俯视角都被掰回默认，这一关偏偏要来回看玉璧、调镜子）。
+  // 引擎的 go() 对有摆幅的机位一律回机位定义里的基准姿态（engine/rig.ts 不动）：离开镜案时记下当时的角度，
+  // 退回来的那一下把它临时写进 an5 的定义，过渡走完再把定义改回基准（摆幅照旧按基准算）。
+  const an5Home = { yaw: an5.yaw, pitch: an5.pitch };
+  let an5Kept: { yaw: number; pitch: number; dist: number } | null = null;
+  let an5Lent = false;
+  rig.onChange.push((v, prev) => {
+    if (prev === an5 && v.parent === 'an5') {
+      // go() 先调这里、后动机位：这时读到的还是镜案上的角度
+      if (!an5Lent) an5Kept = { yaw: rig.yaw, pitch: rig.pitch, dist: rig.dist };
+    } else if (v === an5) {
+      // rig.busy：go() 过来的（snap 落位时不忙：进关、读档，照基准摆）
+      if (rig.busy && prev?.parent === 'an5' && an5Kept && !an5Lent) {
+        an5.yaw = an5Kept.yaw;
+        an5.pitch = an5Kept.pitch;
+        an5.dist = an5Kept.dist;
+        an5Lent = true;
+      } else if (!rig.busy) an5Kept = null;
+    }
+  });
+  /** 退回镜案的过渡走完了，把 an5 的定义改回基准（不挪镜头） */
+  const an5Settle = () => {
+    if (!an5Lent || rig.busy) return;
+    an5Lent = false;
+    an5.yaw = an5Home.yaw;
+    an5.pitch = an5Home.pitch;
+    fitAn5(false);
+  };
+  // 单独挂一个每帧：本关睡下以后（结局字卡上直接进了第六关）也要把定义改回去
+  stage.onUpdate(an5Settle);
   // 收镜那一下推近到铜座（结局一拍）
   const sunSeatAt = gw(3, 0, 0);
   rig.add({ id: 'zuo5', parent: 'an5', target: V(sunSeatAt.x, 1.8, sunSeatAt.z), yaw: -0.3, pitch: 0.3, dist: 5.2, yawRange: 0.3, pitchMin: 0.1, pitchMax: 0.6, distMin: 4, distMax: 7, label: '铜座' });
@@ -140,6 +176,8 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     sc = sceneFromFlags(has, get);
     const want = new Set<string>(sc.inHand);
     if (!sc.lensOnDesk) want.add('lens');
+    else if (ctx.lensOn) hud.onLens?.();
+    hud.setLens(!sc.lensOnDesk, ctx.lensOn);
     for (const id of ['lens', L5_ITEM.tong, L5_ITEM.zhao]) {
       if (want.has(id) && !inv.has(id)) inv.add(id, true);
       if (!want.has(id) && inv.has(id)) inv.remove(id);
@@ -151,10 +189,27 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   // =====================================================================
   const glow = { door: { v: 0, to: 0 }, 日: { v: 0, to: 0 }, 月: { v: 0, to: 0 } };
   let lastEnd: Trace['end'] | null = null;
+  // 冷玩 2026-12-12：眼下的样子要读得出来（全程静音的人听不见清响、闷响；玉上的花远看又小）。只说屏上已经有的事，不说规矩、不说哪面放哪（诚实条件 1）：
+  // 一圈满了（本来就各亮各的、各响一声，诚实条件 4）、光停在镜背上、光折出了窗、昭明镜头一回透出花来。
+  /** 这一下 refresh 自己说了话（后面「这只镜台上没有光」那一句就不再盖它） */
+  let spoke = false;
+  let lastOut = false;
+  let backSaid = 0;
+  let outSaid = 0;
+  let zhaoSeen = false;
+  /** 光到没到这只座上（经过它拐了弯，或者停在它的镜背上） */
+  const lit = (r: Trace, seat: number) => {
+    if (r.path.includes(seat)) return true;
+    const [lx, ly] = r.pts[r.pts.length - 1];
+    const g = L5_DESK.seats[seat].grid;
+    return r.end === 'back' && g[0] === lx && g[1] === ly;
+  };
   const refresh = (live = true) => {
     const r = trace(target.mirrors, cur);
     last = r;
     st.showLight(r);
+    spoke = false;
+    let line = '';
     if (target === MEN) {
       const full = ringState(MEN, r)[0].full;
       if (full && glow.door.to === 0 && live) sfx.bell(CHIME.door, 0.16, 0, 3.4);
@@ -162,18 +217,59 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       glow.日.to = glow.月.to = 0;
     } else {
       glow.door.to = 0;
-      for (const ring of ringState(BI, r)) {
+      const rings = ringState(BI, r);
+      for (const ring of rings) {
         const g = glow[ring.key];
-        if (ring.full && g.to === 0 && live) sfx.bell(CHIME[ring.key], 0.17, 0, 3.6);
+        if (ring.full && g.to === 0 && live) {
+          sfx.bell(CHIME[ring.key], 0.17, 0, 3.6);
+          // 只满了一圈（两圈都满就是合璧，那一拍自己演）
+          if (sc.phase === 'bi' && rings.filter((x) => x.full).length === 1)
+            line = ring.key === '日' ? '外圈那八个大字从刻槽里亮了；内圈还暗着。' : '内圈那一圈小字从刻槽里亮了；外圈还暗着。';
+        }
         // 玉璧转过半格以后刻字就不再接着光（不然花和转开的刻字两套一起亮，读成重影）
         g.to = ring.full && !sc.jadeTurned ? 1 : 0;
       }
+      // 昭明镜头一回透出花来（落在围屏或玉璧上）：和透光镜显影那一下一样说一句（冷玩：全程没看出昭明镜自己投出什么）
+      const shown = !!r.pics['月'] && (r.end === 'screen' || (r.end === 'wall' && r.dir !== 4));
+      if (live && shown && !zhaoSeen && sc.phase === 'bi') {
+        zhaoSeen = true;
+        if (!line && !done(BI, cur)) line = `昭明镜背上的连弧和那一圈小字也透了出来，落在${r.end === 'screen' ? '玉璧' : '围屏'}上。`;
+      }
     }
-    // 打在镜背上：一声闷响
-    if (live && r.end === 'back' && lastEnd !== 'back') sfx.clunk(0.35);
+    // 打在镜背上：一声闷响；头两回说一句
+    if (live && r.end === 'back' && lastEnd !== 'back') {
+      sfx.clunk(0.35);
+      if (!line && backSaid < 2) {
+        backSaid++;
+        const [lx, ly] = r.pts[r.pts.length - 1];
+        const m = seatOf(L5_DESK.seats.findIndex((q) => q.grid[0] === lx && q.grid[1] === ly));
+        line = `光打在${m >= 0 ? mirrorName(target, m) : '镜子'}的背上，停住了。`;
+      }
+    }
+    // 往南折出了窗：光柱出了案就没了，头两回说一句
+    const out = r.end === 'wall' && r.dir === 4;
+    if (live && out && !lastOut && !line && outSaid < 2) {
+      outSaid++;
+      line = '光折回南窗外去了。';
+    }
+    lastOut = out;
     lastEnd = r.end;
     if (!live) for (const g of Object.values(glow)) g.v = g.to;
+    if (line && !busy) {
+      spoke = true;
+      hud.say(line, 5);
+    }
     return r;
+  };
+
+  /** 镜子刚立上一只镜台，光却没到它身上：各说一次（冷玩 2026-12-12：以为日光也经过窗边那只镜台，白摆了十来下） */
+  const darkSaid = { none: false, off: false };
+  const darkNote = (seat: number) => {
+    if (!last || spoke || busy || seat === SUN_SEAT || seatOf(seat) < 0 || lit(last, seat)) return;
+    const k = last.end === 'none' ? 'none' : 'off';
+    if (darkSaid[k]) return;
+    darkSaid[k] = true;
+    hud.say(k === 'none' ? '窗下的铜座空着，日光没有折进案里来。' : '光没有照到这只镜台上。', 5);
   };
 
   /** 摆法变了：存档、摆模型、物品栏、光、看是不是到了下一拍 */
@@ -189,18 +285,32 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   // =====================================================================
   //  一拍一拍
   // =====================================================================
+  const focus = buildFocus5(ctx, st.root, () => void heBi());
+  const joinLight = async () => {
+    if (busy) return;
+    if (has(FOCUS_LOCK) || focused(readFocus(get(FOCUS_KEY, null)))) return heBi();
+    busy = input.locked = true;
+    state.set('l5_light');
+    inv.drop();
+    await wait(.55);
+    if (rig.current.id !== 'bi5') await rig.go('bi5', 1.15);
+    await focus.open();
+    busy = input.locked = false;
+  };
   const check = (r: Trace) => {
     if (sc.phase === 'pre' && cur[LENS][0] === SUN_SEAT && r.pics['日'] && (r.end === 'wall' || r.end === 'screen')) return void reveal();
     if (target === MEN && sc.phase === 'men' && done(MEN, cur)) return void openDoor();
-    if (target === BI && sc.phase === 'bi' && done(BI, cur)) return void heBi();
+    if (target === BI && sc.phase === 'bi' && done(BI, cur)) return void joinLight();
   };
 
   const reveal = async () => {
     state.set(L5_FLAG.tou);
     sc = sceneFromFlags(has, get);
     await wait(0.8);
+    if (busy || sc.phase !== 'men' || !onDesk(0)) return;
     hud.say('镜背的连弧和铭文透了出来，落在北边的围屏上，比镜子大了一圈。', 6);
     await wait(6.2);
+    if (busy || sc.phase !== 'men' || !onDesk(0) || hud.noteOpen || everMoved) return;
     // 回忆字幕：第一关屉中短笺（DESIGN「揭示」：这一步本来就是直给）
     hud.say('「迎光视之，背纹尽透于壁。」', 6);
   };
@@ -224,7 +334,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     st.drawerMirror.visible = true;
     // 推近到照壁：门后的玉璧、抽屉里的镜子（拿到线索这一拍）
     await rig.go('bi5', 1.6);
-    hud.say('屏门开了。门后是一块青白玉璧，阴刻一大一小两圈字；屏座的抽屉也退了出来，里面躺着一面镜子。', 8);
+    hud.say('玉上有两圈铭文。屏座的抽屉里，又露出一面镜子。', 6);
     busy = false;
   };
 
@@ -241,6 +351,13 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   const heBi = async () => {
     busy = true;
     input.locked = true;
+    state.set(FOCUS_LOCK);
+    if (focus.visible) {
+      sfx.bell(880, .15, .1, 2.7);
+      hud.say('七点合了。斗柄之外，还有细碎的光。', 5);
+      await wait(1);
+      await focus.close();
+    }
     // 推近到照壁：合璧、细点、璧孔退出那一条都在玉上，这一拍值得凑近看
     await wait(0.6);
     await rig.go('bi5', 1.6);
@@ -307,18 +424,20 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     await wait(1.4);
     hud.setChrome(false);
     sfx.finale();
-    await hud.ending(ENDING, { title: '昭 明', stay: '留 在 窗 下' });
+    // 结语压在近处那只铜座的托叉上，中间两行读不清（冷玩 2026-12-12）：字出来的时候慢慢退回镜案（读档后的结局也停在镜案）
+    void rig.go('an5', 3.2);
+    // 结局字卡上直接给下一关（照第二、三关传 next；原来只有「留在窗下」，下一关的入口要点掉它才在左上角出现）
+    const pick = await closing(ctx, 5, '留在窗下');
     input.locked = false;
     busy = false;
-    hud.setEnded(nextLevel());
+    hud.setEnded(nextChapter(ctx, 6));
+    if (pick === 'next') ctx.startL6?.();
   };
-  /** 第六关装好了才给按钮（第六关在本关后面建，这里取的时候它已经挂上） */
-  const nextLevel = () => (ctx.startL6 ? { label: '第六关 · 律吕 ›', go: () => ctx.startL6?.() } : undefined);
 
   // =====================================================================
   //  手势
   // =====================================================================
-  const playing = () => active() && !busy && (sc.phase === 'pre' || sc.phase === 'men' || sc.phase === 'bi');
+  const playing = () => active() && !busy && !focus.visible && (sc.phase === 'pre' || sc.phase === 'men' || sc.phase === 'bi');
   /** 转台转到新朝向（短动画；光当场就变） */
   const animTurn = (s: number, m: number, f0: number, f1: number) => {
     const p0 = st.pose(s, f0);
@@ -376,6 +495,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     inv.drop();
     sfx.latch();
     commit(next);
+    darkNote(s);
     return true;
   };
 
@@ -431,6 +551,49 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     return best;
   };
 
+  /**
+   * 按在镜台自己身上（底座、立柱、托钩），还是只按在它那根放大的点击柱里（柱粗 1.6、高 3.4，空镜台的柱子里大半是空的）。
+   * 照壁侧、照壁前两只镜台从镜案机位看正叠在玉璧前面：隔着柱子点玉璧，不该算成点镜台
+   * （冷玩 2026-12-12：手里还选着昭明镜，点玉璧，镜子被立到了挡在玉璧前的那只镜台上）。
+   */
+  const onStand = (ray: THREE.Ray, s: number) => {
+    const pos = st.seats[s].pos;
+    const d = ray.direction;
+    const h = Math.hypot(d.x, d.z) || 1e-6;
+    const dist = Math.abs((pos.x - ray.origin.x) * d.z - (pos.z - ray.origin.z) * d.x) / h;
+    const y = aimHeight(ray, pos);
+    // 立柱只算到托钩那么高：再往上是空的（近观里隔着淡掉的照壁侧镜台点玉璧，正落在柱子的延长线上，镜子被立了上去——浏览器验证时查出）
+    // 近观里镜台画得大，四周留的余量照实物收窄：不然淡成虚影的那只镜台四周一大片玉面都算它的
+    if (rig.current.id === 'bi5') return (y < 0.7 && dist < 0.66) || (dist < 0.14 && y < BH - 0.3) || (y > BH - 0.5 && y < BH - 0.25 && dist < 0.28);
+    return (y < 0.7 && dist < 0.75) || (dist < 0.28 && y < BH - 0.3) || (y > BH - 0.85 && y < BH - 0.35 && dist < 0.45);
+  };
+  /** 拖的不是镜子（空镜台、过午以后的镜台、照壁正面、案上的陈设）：照样环视，别把拖动吃掉（冷玩 2026-12-12：从案面中间、屏座处起拖，画面不转） */
+  const orbitThrough = (c: DragCtx) => {
+    if (rig.current.orbit !== false) rig.orbit(c.dx, c.dy);
+  };
+  /** 这条射线落在照壁的哪一样上：璧孔里退出来的那一条、抽屉里的镜子，或者照壁正面的圆玉、屏门、抽屉、玉璧（station5 的 faceAt） */
+  const tapRc = new THREE.Raycaster();
+  const screenThing = (ray: THREE.Ray) => {
+    tapRc.ray.copy(ray);
+    if (sc.phase === 'after' && !sc.pastNoon && st.note.visible && tapRc.intersectObject(st.note, true).length) return 'note' as const;
+    if (sc.zhaoInDrawer && tapRc.intersectObject(st.drawerHit, false).length) return 'zhao' as const;
+    return st.faceAt(ray);
+  };
+  /** 照壁近观里点照壁正面：屏门没开时点圆玉、门、抽屉各回一句；门开了点玉璧也回一句。只念屏上刻着的字、说眼下的样子 */
+  const screenTap = (ray: THREE.Ray) => {
+    if (!active() || busy || has(L5_FLAG.finale)) return;
+    if (focus.visible) return void rig.go('focus5');
+    const at = screenThing(ray);
+    // 射线先穿过挡在前面的空镜台的点击柱：璧孔里那一条、抽屉里的镜子照样拿得到
+    if (at === 'note') return void readNote();
+    if (at === 'zhao') return pickZhao();
+    if (at === 'yu') hud.say('门心嵌着一小块圆玉，阴刻一圈小字：见日之光，天下大明。', 6);
+    else if (at === 'men') hud.say('屏门掩着，推不开。门上只有一对铜吊环，没有锁眼。', 5);
+    else if (at === 'ti') hud.say('屏座上一只抽屉，拉环拉不动。', 4);
+    else if (at === 'bi')
+      hud.say(sc.jadeTurned ? '玉璧在屏心转过了半格。' : '青白玉璧，阴刻两圈字：外圈八个大字「见日之光，天下大明」；内圈字小而密，起头是「内清质以昭明」。', sc.jadeTurned ? 4 : 8);
+  };
+
   st.seats.forEach((seat0, s0) => {
     let mode: 'none' | 'twist' | 'move' = 'none';
     let m = -1;
@@ -463,6 +626,8 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       onDrag: (c: DragCtx) => {
         // 过午以后拖铜座上的透光镜，也算收回（G5 冷玩第三轮：镜案上拖了两下拖不动，点进去才收走）
         if (sc.phase === 'after' && sc.pastNoon && s === SUN_SEAT && !busy && !has(L5_FLAG.finale)) return void ending();
+        // 空镜台、或者眼下动不得的镜台：这一拖照样环视（原来整根点击柱把拖动吃了）
+        if (mode === 'none') return orbitThrough(c);
         if (mode === 'twist') {
           const want = Math.trunc(c.totalDx / TWIST_PX);
           while (steps < want) {
@@ -497,6 +662,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       onDragEnd: (c: DragCtx) => {
         if (mode !== 'move' || !lifted) return;
         mode = 'none';
+        if (c.cancelled) { layout(); refresh(false); return; }
         const p = c.ray.intersectPlane(plane, hitP) ? hitP.clone() : st.seats[s].pos.clone();
         // 落点先认指针压着的那只镜台（G5 冷玩第二轮：松在立杆中段、底座上都落不上，弹回原处；
         // 原来只认指针在镜子那个高度的落点，斜着看要松在镜托上方才算）
@@ -525,6 +691,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
         if (k < 0) {
           sfx.latch();
           commit(cur.map((e, j) => (j === m ? ([to, placeFace(to, e[1])] as const) : e)));
+          darkNote(to);
         } else {
           // 两面对调：各照原来那面的朝向立着
           sfx.slide(0.35);
@@ -532,22 +699,47 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
           const [sm, fm] = cur[m];
           const [sk, fk] = cur[k];
           commit(cur.map((e, j) => (j === m ? ([sk, fk] as const) : j === k ? ([sm, fm] as const) : e)));
+          darkNote(sk);
         }
       },
       onClick: (c: DragCtx) => {
         // 结局：收回铜座上的透光镜
         if (sc.phase === 'after' && sc.pastNoon && s === SUN_SEAT) return void (!busy && !has(L5_FLAG.finale) && ending());
         // 空镜台立在照壁前，点它其实是想点照壁：推近照壁（G5 冷玩第三轮：「照壁开门后，点盘大多不再推近」）
-        if (seatOf(s) < 0 && heldMirror() < 0 && !inv.held && !busy && hitsScreen(c.ray)) return void rig.go('bi5', 1.4);
+        const empty = seatOf(s) < 0;
+        if (empty && !busy) {
+          const near = rig.current.id === 'bi5';
+          if (!inv.held && !near && hitsScreen(c.ray)) return void rig.go('bi5', 1.4);
+          // 手里选着东西、或者已经在照壁近观里：按在镜台自己身上才算点镜台；隔着点击柱按到屏门、玉璧上的，算点照壁
+          if ((inv.held || near) && !onStand(c.ray, s) && screenThing(c.ray)) return near ? screenTap(c.ray) : void rig.go('bi5', 1.4);
+        }
         if (!playing()) return;
         if (heldMirror() >= 0) return void placeHeld(s);
-        if (seatOf(s) >= 0) return twist(s, 1);
+        if (!empty) return twist(s, 1);
         if (inv.held) {
           sfx.deny();
           hud.say('这面放不到镜台上。');
+          return;
         }
+        // 空座：说一句它是什么（冷玩 2026-12-12：开局点空铜座、空镜台全无回应）
+        hud.say(s === SUN_SEAT ? '窗下的铜座，托叉空着；日光正落在上面。' : `${SEAT_SAY[s]}，托钩上空着。`, 4);
       },
     });
+  });
+
+  // 光走得短，玉上的字只有几像素。照壁近观可辨认当前投影，不预报摆法。
+  const image = instrument(ctx, 'mirror-read', () => active() && !busy && !focus.visible && rig.current.id === 'bi5' && !sc.jadeTurned);
+  image.watch(() => {
+    const im = last;
+    if (!im?.hit) return image.show(sc.doorOpen ? '玉璧 · 内外两重铭带' : '屏门 · 圆玉未见光');
+    const summary = (['日','月'] as const).flatMap(k => {
+      const p = im.pics[k];
+      if (!p) return [];
+      const d = target.D[k];
+      const size = d === undefined ? '' : p.len === d ? '合圈' : p.len < d ? '小于刻圈' : '大于刻圈';
+      return [k + '纹 · ' + (p.flips % 2 ? '反字' : '正字') + ' ' + size];
+    });
+    image.show(summary.join('　') || '有光无纹');
   });
 
   // 物品栏点透光镜：第五关里是「拿在手上」（别的关照旧拿到眼前细看）
@@ -570,6 +762,26 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     cursor: 'pointer',
     onClick: () => void readNote(),
   });
+  // 照壁正面（只在照壁近观里；兜底点区，不挡镜台、抽屉、璧孔那一条）：点了回一句，拖照样环视
+  input.add(st.faceHit, {
+    views: ['bi5'],
+    fallback: true,
+    enabled: () => active() && !busy && !has(L5_FLAG.finale),
+    onDrag: orbitThrough,
+    onClick: (c: DragCtx) => screenTap(c.ray),
+  });
+  // 案上的纸和书：各一句（纸上那几行本来就写在纸面上，念出来；书只是书）
+  for (const [obj, line] of [
+    [st.props.paper, '纸上是师父的字，写了几行就搁下了：迎光视之，背纹尽透，于壁分明。日中……'],
+    [st.props.books, '几册线装书，摞在案头。'],
+  ] as const)
+    input.add(obj, {
+      views: ['an5'],
+      fallback: true,
+      enabled: () => active() && !busy && !has(L5_FLAG.finale),
+      onDrag: orbitThrough,
+      onClick: () => hud.say(line, 6),
+    });
 
   // =====================================================================
   //  进关、读档
@@ -580,29 +792,13 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     if (!sc.lensOnDesk && !items.includes('lens')) items.unshift('lens');
     items.push(...sc.inHand);
     state.items = items;
+    hud.setLens(!sc.lensOnDesk, false);
     state.save();
     inv.drop();
     inv.refresh();
   };
-  /**
-   * 第四关的纸窗（station4 的 windowPane，7 × 10.5 的一片）悬在镜案东南角上方：第四关睡下以后它是一块纯黑的板，
-   * 正挡在交互机位和照壁之间。第四关的代码不动（要改先问主 session），本关在场时把它藏起来、睡下时放回。
-   */
-  let l4Pane: THREE.Object3D | null | undefined;
-  const findL4Pane = () => {
-    if (l4Pane !== undefined) return l4Pane;
-    l4Pane = null;
-    stage.scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      const g = m.geometry as THREE.PlaneGeometry | undefined;
-      if (m.isMesh && g?.type === 'PlaneGeometry' && g.parameters.width === 7 && g.parameters.height === 10.5 && (m.material as THREE.Material).toneMapped === false) l4Pane = m;
-    });
-    return l4Pane;
-  };
   const begin = () => {
     ctx.l4?.dormant();
-    const pane = findL4Pane();
-    if (pane) pane.visible = false;
     // 正午：书斋其余地方照旧压在阴影里，烛不点；光只从南窗落在铜座上
     const m = room.mood;
     // 暗部压下去：远景原来像隔了一层雾（G3 美术评审 r2：暗部 5% 分位 0.025，第一关 0.008）
@@ -638,33 +834,15 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     refresh(false);
     if (sc.pastNoon) for (const g of Object.values(glow)) g.v = g.to = 0;
   };
-  const fadeTo = (v: number, dur: number) => {
-    const u = stage.grade.uniforms.uFade;
-    const from = u.value as number;
-    return tween(dur, (k) => (u.value = from + (v - from) * k), ease.inOutSine);
-  };
 
-  ctx.startL5 = () => {
-    if (started() || input.locked) return;
-    input.locked = true;
-    void (async () => {
-      await fadeTo(0, 1.2);
-      state.set(L5_FLAG.start);
-      hud.clearEnded();
-      hud.setChrome(true);
-      begin();
-      carry();
-      restore();
-      st.setHour(-0.6);
-      rig.snap('an5');
-      await wait(0.5);
-      await fadeTo(1, 1.6);
-      input.locked = false;
-      hud.say('将近正午。南窗的日影一寸寸挪上了窗下那只铜座；案西北头立着一架照壁，屏门掩着。', 10);
-      // 日影挪上铜座（演出几秒，不挡操作）
-      await tween(3.2, (k) => st.setHour(-0.6 * (1 - k)), ease.out);
-    })();
-  };
+  ctx.startL5 = passage(ctx, 5, 'an5', () => {
+    begin();
+    carry();
+    restore();
+    st.setHour(-0.6);
+  }, () => {
+    void tween(3.2, k => st.setHour(-0.6 * (1 - k)), ease.out);
+  });
 
   /** 第八关摆出来了：本关睡着，但镜案留在案上（每帧的 dormant 不再把它藏回去） */
   let shown8 = false;
@@ -673,8 +851,6 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       busy = true;
       st.setOn(0);
       inv.readers.delete('lens');
-      const pane = findL4Pane();
-      if (pane) pane.visible = true;
     },
     show8() {
       // 第八关夜里：镜案摆成本关结局以后的样子（L5_DESK.end），日光、窗格光、光柱、花都不亮，不收输入
@@ -707,34 +883,34 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
     carry();
     restore();
     // 一拍演到一半关了页面（屏门那一下、合璧那几秒）：续启以后接着演
-    const pend = sc.phase === 'men' && done(MEN, cur) ? openDoor : sc.phase === 'bi' && done(BI, cur) ? heBi : null;
+    const pend = sc.phase === 'men' && done(MEN, cur) ? openDoor : sc.phase === 'bi' && done(BI, cur) ? joinLight : null;
     if (pend) {
       busy = true;
       const replay = () => {
         if (input.locked) return void setTimeout(replay, 200);
         busy = false;
-        setTimeout(() => void pend(), 600);
+        void pend();
       };
       setTimeout(replay, 0);
     }
     if (has(L5_FLAG.finale)) {
       hud.setChrome(false);
       rig.snap('an5');
-      hud.setEnded(nextLevel());
+      hud.setEnded(nextChapter(ctx, 6));
     }
+    // 读完那一条、还没收镜时关了页面：续启以后过几秒再提一次（G5 r5 记下的小毛病：读档后不再说「该收回来了」）
+    if (sc.phase === 'after' && sc.pastNoon) noonAgain = 6;
   } else {
     restore();
   }
 
   // =====================================================================
-  //  每帧：圈的明灭、透光镜举不起来、第四关结局的「下一关」
+  //  每帧：合璧的明灭、光路和透光镜的状态
   // =====================================================================
-  /** 上一次说「透光镜立在镜案上」的时刻：每按一次都回，隔 5 秒以内不重复（原来只说一次，按在显影那几句字幕当中就被盖掉，以后再按就没反应了） */
-  let lensSaidAt = -99;
+
   /** 透光镜立在镜案上时按「镜」：按下那一下起了一段「举镜」的淡入，弹回时压住它，别让暗角留在画面上 */
-  let lensUnset = 0;
+
   let raiseSaid = false;
-  let doorCheck = 0;
   /** 过午以后铜座上那面透光镜的微光（点它收回） */
   const lensGlint = (() => {
     const cv = document.createElement('canvas');
@@ -783,7 +959,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
   const seatW = new THREE.Vector3();
   const fadeOccluders = () => {
     const want = new Set<number>();
-    if (rig.current?.id === 'bi5') {
+    if (rig.current?.id === 'bi5' || rig.current?.id === 'focus5') {
       const cam = stage.camera;
       pj.copy(jadeAt).project(cam);
       pr.copy(jadeAt).add(V(0, JADE_R, 0)).project(cam);
@@ -825,31 +1001,7 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       if (st.root.visible && !shown8) ctx.l5?.dormant();
       return;
     }
-    // 第四关通关、第五关还没开：结局常驻按钮里补上「第五关 · 昭明 ›」（第四关的结局没有下一关的入口；
-    // 照第七关给第六关补按钮的做法，第四关的代码不动）
-    if (!started()) {
-      doorCheck -= dt;
-      if (doorCheck <= 0 && has(L4_FLAG.finale)) {
-        doorCheck = 0.5;
-        if (document.querySelector('.again') && !document.querySelector('.again .next') && !document.querySelector('.ending')) {
-          hud.clearEnded();
-          hud.setEnded({ label: '第五关 · 昭明 ›', go: () => ctx.startL5?.() });
-        }
-      }
-      return;
-    }
-    // 读本关通关存档时第六关还没建、`ctx.startL6` 还没挂上，结局栏里少了「第六关 · 律吕 ›」：第六关挂上以后补上（G5 查出：通关后刷新进不了第六关）
-    if (has(L5_FLAG.finale)) {
-      doorCheck -= dt;
-      if (doorCheck <= 0) {
-        doorCheck = 0.5;
-        if (ctx.startL6 && document.querySelector('.again') && !document.querySelector('.again .next') && !document.querySelector('.ending')) {
-          hud.clearEnded();
-          hud.setChrome(false);
-          hud.setEnded(nextLevel());
-        }
-      }
-    }
+    if (!started()) return;
     st.update(dt, t);
     fadeOccluders();
     for (const [k, g] of Object.entries(glow)) {
@@ -864,34 +1016,15 @@ export function buildLevel5(ctx: Ctx, room: Room): void {
       st.lens.getWorldPosition(glintAt);
       lensGlint.position.copy(st.root.worldToLocal(glintAt.clone()));
       (lensGlint.material as THREE.SpriteMaterial).opacity = 0.22 + 0.18 * Math.sin(t * 2.6);
-      if (noonAgain > 0 && (noonAgain -= dt) <= 0) hud.say('透光镜还立在窗下的铜座上。点它，收回来。', 8);
+      // 标题页还盖着的时候不倒数（读档那一次）
+      if (noonAgain > 0 && !document.getElementById('title') && (noonAgain -= dt) <= 0) hud.say('透光镜还立在窗下的铜座上。点它，收回来。', 8);
     }
     // 手里拿着透光镜举起来：这一关不用照，说一次（第二轮冷玩举了镜，画面一青，看不出用处）
     if (ctx.lensOn && !sc.lensOnDesk && !raiseSaid && !has(L5_FLAG.finale) && rig.current?.id.endsWith('5')) {
       raiseSaid = true;
       hud.say('举起镜子，镜案上照不出什么。这面镜子要立到座上，迎着日光用。', 6);
     }
-    // 透光镜立在镜案上时举不起来：按了就放下，说一次
-    if (ctx.lensOn && sc.lensOnDesk && rig.current?.id.endsWith('5')) {
-      hud.onLens?.();
-      // 按下时起的淡入（0.55 秒）和这里弹回起的淡出同时跑，淡入有时最后落定，镜下的青色暗角就一直留着（G5 r5 前查出，冷玩说「屏幕出现蓝色暗角」）
-      lensUnset = 0.8;
-      // 手里选着别的镜子按「镜」：每按一次都回一句（G5 冷玩第四轮：选着昭明镜按了没反应，以为要拿在手里举）
-      const k = heldMirror();
-      if (k >= 0) hud.say(`${mirrorName(target, k)}举在手里照不出什么，也要立到镜台上用。`, 4);
-      else if (t - lensSaidAt > 5) {
-        lensSaidAt = t;
-        hud.say('透光镜立在镜案上，手里没有镜子可举。', 3);
-      }
-    }
-    if (lensUnset > 0) {
-      lensUnset -= dt;
-      if (!ctx.lensOn) {
-        ctx.lens.set(0);
-        stage.grade.uniforms.uLens.value = 0;
-        stage.bloom.strength = 0.5;
-      }
-    }
+
   });
 
   // 验收用的把手（只在开发版）：截图摆法、读光

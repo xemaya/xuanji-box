@@ -46,7 +46,7 @@ export default {
     },
   },
   steps: [
-    // ---- 看一夜（不动脑；开局字幕之后第一件能做的事。G5 冷玩 r4 以后第一夜自己演，之后各夜点小样放水）
+    // ---- 看一夜（不动脑；开局字幕之后第一件能做的事。可在仪象台或放水钮发起，不再设自动开场倒计时）
     // 小样放水：酉到寅一口气走完（每个时辰约 2 秒，子正停 3 秒），夜里什么都扳不动，走完回拨到酉（诚实条件 1）。
     {
       id: 'ye', at: 'xy', act: 'flow', gives: ['know:月路'],
@@ -76,10 +76,12 @@ export default {
     //   设计评审 r1 在 sketch-g1 的模型上只加托镜即平伸重跑：乱拨 2B 内 1% → 2%、追月又安心 5% → 7%、好奇试探 6% → 6%；姿势全扫平均 14.1 → 5.0 夜。
     {
       id: 'zhao', at: 'ren', act: 'pose', needs: ['know:照之', 'know:月路', 'open:铜人醒', 'item:lens'], consumes: ['item:lens'], mech: 'ye8', blind: 6,
-      gives: ['open:照匣'], pattern: '方位推断', flag: 'l8_zhao',
+      gives: ['open:镜影'], pattern: '方位推断', flag: 'l8_plate',
       say: '镜子放进铜人左手，转它面南、左臂平伸，再放水：子正左手托着镜伸进月柱，光从镜里照回匣顶，星图落上天盘，多出来的那颗在角宿边；铜人仰视举镜，星光爬满藻顶四壁，月过南窗又退回匣上淡去',
     },
     // ---- 递镜、封匣、点灯（不动脑的收尾，一步一下）
+    { id: 'map', at: 'an', act: 'align', needs: ['open:镜影'], gives: ['open:照匣'], flag: 'l8_zhao',
+      say: '将旧星图的金孔与月光投下的白星相合，选出旧图中未刻的客星，量度留印' },
     { id: 'di', at: 'ren', act: 'take', needs: ['open:照匣'], gives: ['item:lens'], say: '铜人放下手，把镜递还给你，开口说一句话，收在「客」字上' },
     {
       id: 'feng', at: 'an', act: 'seal', needs: ['item:lens', 'open:照匣'], consumes: ['item:lens'], gives: ['open:封匣'], flag: 'l8_feng',

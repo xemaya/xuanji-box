@@ -3,7 +3,7 @@ import { ease, tween, wait } from '../../engine/tween';
 import type { DragCtx } from '../../engine/interact';
 import type { Ctx } from '../ctx';
 import { type CarParts, type DrumCart, footprintGhost, TIP, WHEEL_R } from './car4';
-import { CAR, endPose, type Field, figureDir, forward, isArc, isPivot, type Move, onSand, pivotPoint, type Placed, type Pose, poseAt, tryMove } from './logic';
+import { CAR, endPose, type Field, figureDir, forward, isArc, isPivot, type Move, onSand, pivotPoint, PLATE, type Placed, type Pose, poseAt, type Tried, tryMove } from './logic';
 import { CELL, place, toLogic, toWorld, TOP } from './station4';
 import type { Yard } from './yard4';
 
@@ -22,6 +22,10 @@ export interface DriveCfg {
   /** 能拖车的机位 */
   /** 要紧的字幕（读完前不让小字幕顶掉）；不给就直接 hud.say */
   say?: (text: string, dur: number) => void;
+  /** 不要紧的小字幕（垫上 / 取下轫报一声）；不给就直接 hud.say */
+  minor?: (text: string, dur: number) => void;
+  /** 这一步停下以后别处另有话说（比如倒进了台口）：不报「车后的路都不通」 */
+  quiet?: (s: Pose) => boolean;
   views: string[];
   field(): Field;
   fieldName(): 'yard' | 'dock';
@@ -39,6 +43,53 @@ export interface DriveCfg {
 const ANG = (h: number) => (h * Math.PI) / 2;
 const FIG = (d24: number) => (d24 * Math.PI) / 12;
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** 撞了 / 折不过去时留着看的秒数：撞上的那一处、接触点、撞到的那个姿势一起亮这么久 */
+const HIT_HOLD = 2.6;
+
+type Hit = Extract<Tried, { why: 'hit' }>;
+/**
+ * 挡着车的那一处叫什么：撞了、折不过去，当场说清撞在哪（冷玩评测：「亮起来的那一处」一闪就没，不知道是哪儿）。
+ * 只说撞上的是什么，不说离台口近了远了（诚实条件 6）。
+ */
+export function blockName(field: 'yard' | 'dock', r: Pick<Hit, 'cell' | 'rim' | 'at'>): string {
+  const side = { N: '北', E: '东', S: '南', W: '西' } as const;
+  if (r.rim) {
+    if (field === 'dock') return `台场${side[r.rim]}边的矮沿`;
+    // 车场北沿的中段就是台门
+    return r.rim === 'N' && Math.abs(r.at[0] - PLATE[0]) < 1.5 ? '台门' : `车场${side[r.rim]}边的矮沿`;
+  }
+  if (!r.cell) return '前头';
+  const [x, y] = r.cell;
+  if (field === 'dock') return x <= 3 ? '台口西边那堵矮墙' : x >= 7 ? '台口东边那堵矮墙' : '台后墙';
+  if (x === -3 && y >= -12 && y <= -10) return '棚里那辆记里鼓车';
+  return y === -6 ? '车棚北边的矮栏' : '棚门南边的矮栏';
+}
+
+/** 贴在地上的一条带子（路的点区）：沿 pts 铺，各点半宽 w[i]。平的——从哪个角度点，点中的都是线两侧这一窄条地面 */
+function ribbon(pts: THREE.Vector3[], w: number[]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    let tx = b.x - a.x;
+    let tz = b.z - a.z;
+    const l = Math.hypot(tx, tz) || 1;
+    tx /= l;
+    tz /= l;
+    const p = pts[i];
+    pos.push(p.x - tz * w[i], p.y + 0.012, p.z + tx * w[i], p.x + tz * w[i], p.y + 0.012, p.z - tx * w[i]);
+    if (i) {
+      const k = i * 2;
+      idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
 
 export class Driver {
   pose: Pose;
@@ -62,17 +113,23 @@ export class Driver {
   private linger = 0;
   private lingerShow(ghostAt: Placed | null, fig: number): void {
     const id = ++this.linger;
-    const { yard } = this.cfg;
     if (ghostAt) {
       // 撞上的那个姿势：细轮廓、很淡，留一下就收（用户试玩：原来是一大块平涂的橙色剪影，像 bug）
       this.softGhost(ghostAt, fig, true);
-      (yard.hitMark.material as THREE.MeshBasicMaterial).opacity = 0.9;
     }
-    void wait(ghostAt ? 1.4 : 0).then(() => {
+    // 留到撞上的那一处暗下去为止（冷玩评测：1.4 秒、高亮不到一秒，看不清撞在哪）
+    void wait(ghostAt ? HIT_HOLD : 0).then(() => {
       if (id !== this.linger) return;
       this.ghost.visible = false;
-      (yard.hitMark.material as THREE.MeshBasicMaterial).opacity = 0;
     });
+  }
+  /** 小字幕（垫轫、取轫报一声） */
+  private minor(t: string, d: number): void {
+    (this.cfg.minor ?? ((x: string, y: number) => this.cfg.ctx.hud.say(x, y)))(t, d);
+  }
+  /** 要紧的字幕 */
+  private say(t: string, d: number): void {
+    (this.cfg.say ?? ((x: string, y: number) => this.cfg.ctx.hud.say(x, y)))(t, d);
   }
 
   constructor(private cfg: DriveCfg, start: Pose) {
@@ -98,21 +155,33 @@ export class Driver {
       views: cfg.views,
       enabled,
       cursor: 'grab',
-      onDragStart: (d: DragCtx) => this.dragStart(d),
+      onDragStart: (d: DragCtx) => this.dragStart(d.ray),
       onDrag: (d: DragCtx) => this.dragMove(d),
       onDragEnd: (d: DragCtx) => this.dragEnd(d),
       onHover: (on: boolean) => {
         gripMat.emissive.setRGB(on ? 0.5 : 0, on ? 0.3 : 0, on ? 0.12 : 0);
       },
     };
-    // 辕头一个小球是正经的抓点；整根辕一圈粗管是兜底的大抓取面（射线上有车撑、轮子、车盖时让给它们）
+    // 辕头一个小球是正经的抓点；整根辕一圈粗管是兜底的大抓取面（射线上有车撑、轮子、车盖时让给它们）。
+    // 辕头的球、轮子的点区都悬在地面上方：从车后、车侧看过去，它们正挡在地上的路前面，点路点成了抓辕 / 垫轫
+    // （冷玩评测：起点点正前方的直路两次，只弹教学字幕；折的路露在轮子旁边，点不中）。
+    // 所以指针这一下的射线要是也落在一条路的点区上，辕头和轮子就让给路（fallback 取实时值）
+    const self = this;
     car.handle.scale.setScalar(0.6);
-    ctx.input.add(car.handle, handleIa);
+    ctx.input.add(car.handle, {
+      ...handleIa,
+      get fallback() {
+        return self.overPath(false);
+      },
+    });
     ctx.input.add(car.handleShaft, { ...handleIa, fallback: true });
     car.wheelHits.forEach((h, i) =>
       ctx.input.add(h, {
         views: cfg.views,
         enabled,
+        get fallback() {
+          return self.overPath(true);
+        },
         onClick: () => this.toggleChock(i === 0 ? 'L' : 'R'),
       }),
     );
@@ -127,14 +196,16 @@ export class Driver {
   // 悬停 / 点过的那条加亮加粗，并画一个细轮廓的车影：走完停在哪、车头朝哪。
   private slots: {
     g: THREE.Group; move: Move | null; ok: boolean; at: Placed | null; fig: number; pts: THREE.Vector3[];
-    line: THREE.Mesh; under: THREE.Mesh; glow: THREE.Mesh; ring: THREE.Mesh; arrow: THREE.Mesh; hit: THREE.Mesh; hitEnd: THREE.Mesh;
+    /** 走不通：撞在哪（悬停、点了都亮那一处） */
+    blk: Hit | null;
+    line: THREE.Mesh; under: THREE.Mesh; glow: THREE.Mesh; ring: THREE.Mesh; arrow: THREE.Mesh; stop: THREE.Mesh; hit: THREE.Mesh; hitEnd: THREE.Mesh;
     mat: THREE.MeshBasicMaterial; endMat: THREE.MeshBasicMaterial; glowMat: THREE.MeshBasicMaterial; base: number;
   }[] = [];
   private pathKey = '';
   private hovered: (typeof this.slots)[number] | null = null;
   private initPaths(): void {
     const { ctx } = this.cfg;
-    const inv = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+    const inv = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false, side: THREE.DoubleSide });
     const dashCv = document.createElement('canvas');
     dashCv.width = 64;
     dashCv.height = 4;
@@ -150,6 +221,9 @@ export class Driver {
     ]);
     const chevGeo = new THREE.ShapeGeometry(chev);
     chevGeo.rotateX(-Math.PI / 2);
+    // 走不通的路：尽头横着一道短杠（到这儿为止）
+    const stopGeo = new THREE.PlaneGeometry(0.17, 0.03);
+    stopGeo.rotateX(-Math.PI / 2);
     for (let i = 0; i < 6; i++) {
       const map = new THREE.CanvasTexture(dashCv);
       map.wrapS = THREE.RepeatWrapping;
@@ -164,31 +238,55 @@ export class Driver {
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.034, 0.048, 24), endMat);
       ring.rotation.x = -Math.PI / 2;
       const arrow = new THREE.Mesh(chevGeo, endMat);
-      line.renderOrder = glow.renderOrder = ring.renderOrder = arrow.renderOrder = 6;
+      const stop = new THREE.Mesh(stopGeo, endMat);
+      line.renderOrder = glow.renderOrder = ring.renderOrder = arrow.renderOrder = stop.renderOrder = 6;
       const hit = new THREE.Mesh(new THREE.BufferGeometry(), inv);
-      const hitEnd = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 16), inv);
+      const hitEnd = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.04, 16), inv);
       const g = new THREE.Group();
-      g.add(under, line, glow, ring, arrow, hit, hitEnd);
+      g.add(under, line, glow, ring, arrow, stop, hit, hitEnd);
       g.visible = false;
       ctx.stage.scene.add(g);
-      const slot = { g, move: null as Move | null, ok: false, at: null as Placed | null, fig: 0, pts: [] as THREE.Vector3[], line, under, glow, ring, arrow, hit, hitEnd, mat, endMat, glowMat, base: 0 };
+      const slot = { g, move: null as Move | null, ok: false, at: null as Placed | null, fig: 0, pts: [] as THREE.Vector3[], blk: null as Hit | null, line, under, glow, ring, arrow, stop, hit, hitEnd, mat, endMat, glowMat, base: 0 };
       const light = (on: boolean) => {
         mat.opacity = endMat.opacity = on ? 1 : slot.base;
         glowMat.opacity = on ? 0.3 : 0;
         glow.visible = on;
         if (on && slot.at) this.softGhost(slot.at, slot.fig, !slot.ok);
         else if (!on && this.hovered === slot) this.ghost.visible = false;
+        // 走不通的路：停在上面，挡着它的那一处就亮着（不用撞一次才知道是哪儿）
+        if (slot.blk) {
+          if (on) this.showBlock([slot.blk], 1e6);
+          else if (this.hovered === slot) this.cfg.yard.flashOff();
+        }
         this.hovered = on ? slot : this.hovered === slot ? null : this.hovered;
       };
+      // 按在路上、底下又正是辕头 / 辕（让给了路的那一块）：一拖还是拖车辕，点才是走这条路
+      let press: THREE.Ray | null = null;
       const ia = {
         views: this.cfg.views,
         enabled: () => g.visible && !this.busy && !this.drag,
         cursor: 'pointer',
         onHover: light,
+        onDragStart: (d: DragCtx) => {
+          press = this.onHandle(d.ray) ? d.ray.clone() : null;
+        },
+        onDrag: (d: DragCtx) => {
+          if (!press || this.busy) return;
+          if (!this.drag) {
+            light(false);
+            this.dragStart(press);
+          }
+          this.dragMove(d);
+        },
+        onDragEnd: (d: DragCtx) => {
+          press = null;
+          if (this.drag) this.dragEnd(d);
+        },
         onClick: () => {
           if (!slot.move || this.busy) return;
           this.linger++;
           light(false);
+          this.ghost.visible = false;
           void this.perform(slot.move, 1);
         },
       };
@@ -198,15 +296,94 @@ export class Driver {
     }
   }
 
+  // ---- 指针这一下的射线（引擎拾取时已经摆好）落不落在一条路的点区上 / 辕上
+  private rc = new THREE.Raycaster();
+  private overMemo = { o: new THREE.Vector3(), d: new THREE.Vector3(), key: '', any: false, ok: false, wheel: false };
+  /**
+   * okOnly：只算走得通的路。辕头让给所有的路（点辕头本来就没有别的用处）；
+   * 轮子只让给走得通的路——走不通的那一小截常常就贴在轮子脚下，不能让它把「点轮子垫轫」抢了。
+   */
+  private overPath(okOnly: boolean): boolean {
+    if (this.busy || this.drag || !this.pathKey) return false;
+    const ray = (this.cfg.ctx.input as unknown as { ray?: THREE.Raycaster }).ray?.ray;
+    if (!ray) return false;
+    const mm = this.overMemo;
+    if (mm.key !== this.pathKey || !mm.o.equals(ray.origin) || !mm.d.equals(ray.direction)) {
+      this.rc.ray.copy(ray);
+      mm.any = mm.ok = false;
+      for (const sl of this.slots) {
+        if (!sl.g.visible || !sl.move || (mm.any && !sl.ok)) continue;
+        if (this.rc.intersectObject(sl.hit, false).length || this.rc.intersectObject(sl.hitEnd, false).length) {
+          mm.any = true;
+          if (sl.ok) {
+            mm.ok = true;
+            break;
+          }
+        }
+      }
+      // 射线上还有轮子、底下又只是走不通的路：轮子不让，辕头也就别白让（否则点辕头成了垫轫）
+      mm.wheel = mm.any && !mm.ok && this.cfg.car.wheelHits.some((h) => this.rc.intersectObject(h, false).length > 0);
+      mm.o.copy(ray.origin);
+      mm.d.copy(ray.direction);
+      mm.key = this.pathKey;
+    }
+    return okOnly ? mm.ok : mm.any && !mm.wheel;
+  }
+  private onHandle(ray: THREE.Ray): boolean {
+    const { car } = this.cfg;
+    this.rc.ray.copy(ray);
+    return this.rc.intersectObject(car.handle, false).length > 0 || this.rc.intersectObject(car.handleShaft, false).length > 0;
+  }
+
+  /** 挡着的那几处亮起来、接触点标在第一处上，亮 hold 秒 */
+  private showBlock(hits: Hit[], hold: number): void {
+    const { yard } = this.cfg;
+    const f = this.cfg.fieldName();
+    if (!hits.length) return;
+    yard.hitMark.position.copy(toWorld(hits[0].at[0], hits[0].at[1], 0.25));
+    yard.flashMany(hits.map((r) => ({ key: r.cell ? `${f}:${r.cell.join(',')}` : null, rim: r.rim ? { field: f, side: r.rim } : null })), hold);
+  }
+
+  /** 摆车影。台场的石面比榻面高 0.06，车影脚下那圈轮廓（高 0.03）原来埋在石面底下：台场里整个抬 0.06 */
+  private placeGhost(at: Placed): void {
+    place(this.ghost, at);
+    if (this.cfg.fieldName() === 'dock') this.ghost.position.y += 0.06;
+  }
+
   /** 细轮廓、很淡的车影（悬停路、撞了以后）：不是一大块平涂 */
   private softGhost(at: Placed, fig: number, bad: boolean): void {
-    place(this.ghost, at);
+    this.placeGhost(at);
     (this.ghost.getObjectByName('arm') as THREE.Object3D).rotation.y = at.ang - fig;
     for (const m of this.ghostMat) {
       m.color.set(bad ? 0xe08a5e : 0xe6c98e);
       m.opacity = m.type === 'LineBasicMaterial' ? 0.6 : m.depthFunc === THREE.LessEqualDepth ? 0.05 : 0.3;
     }
     this.ghost.visible = true;
+  }
+
+  /** 与地面点区共用同一条路。试走不改变车、鼓数、木人或存档。 */
+  tryPath(m: Move | null): string | null {
+    this.linger++;
+    this.ghost.visible = false;
+    this.cfg.yard.flashOff();
+    if (!m) return null;
+    const sl = this.slots.find(s => s.move === m && s.g.visible);
+    if (!sl || !sl.at || this.cfg.can() || this.busy || this.drag) return '车还没有停稳。';
+    this.softGhost(sl.at, sl.fig, !sl.ok);
+    if (sl.ok) return null;
+    if (sl.blk) {
+      this.showBlock([sl.blk], HIT_HOLD);
+      this.lingerShow(sl.at, sl.fig);
+      return blockName(this.cfg.fieldName(), sl.blk) + '挡住了车。';
+    }
+    this.ghost.visible = false;
+    return '轫垫在沙上，折不动。';
+  }
+
+  followPath(m: Move) {
+    if (this.cfg.can() || this.busy || this.drag) return;
+    const sl = this.slots.find(s => s.move === m && s.g.visible);
+    if (sl?.ok) void this.perform(m, 1);
   }
 
   /** 看得见的路的终点（世界坐标）：关卡拿去躲开屏幕上的按钮、把路框进画面 */
@@ -219,6 +396,20 @@ export class Driver {
     return this.slots.filter((s) => s.g.visible).flatMap((s) => s.pts.filter((_, k) => k % 8 === 0));
   }
 
+  /**
+   * 路画多高（榻面以上）。路要贴着地、又不能埋在地里：台场的石面比榻面高 0.06、沙池四边的石沿高 0.085，沙面只高 0.008；
+   * 车场的机括石板高 0.05。原来一律画在 0.035——台场石板上的路其实埋在石面底下，只靠深度偏移透出来一点，
+   * 俯得越陡越看不见，淡的那几条（走不通的）干脆没了（冷玩评测：垫了轫只见一条路 / 一条都不见）。
+   */
+  private pathH(x: number, y: number): number {
+    const sand = this.cfg.field().sand;
+    if (this.cfg.fieldName() === 'dock' && sand) {
+      const inPool = x > sand.x[0] - 0.46 && x < sand.x[1] + 0.46 && y > sand.y[0] - 0.46 && y < sand.y[1] + 0.46;
+      return inPool ? 0.045 : 0.105;
+    }
+    return Math.abs(x - PLATE[0]) < 1.42 && Math.abs(y - PLATE[1]) < 1.42 ? 0.075 : 0.035;
+  }
+
   /** 每帧：姿态、轫、机位一变就重画路；车在动、在拖、锁着、不在开车机位就收起 */
   update(): void {
     const { ctx } = this.cfg;
@@ -226,15 +417,16 @@ export class Driver {
     const key = show ? `${this.pose.join()}|${this.chock}|${this.cfg.fieldName()}|${this.cfg.hitched()}` : '';
     if (key === this.pathKey) return;
     this.pathKey = key;
-    if (show && !ctx.state.get('l4_told_paths', 0)) {
+    if (show && ctx.state.has('l4_hang') && !ctx.state.get('l4_told_paths', 0)) {
       ctx.state.set('l4_told_paths', 1);
-      (this.cfg.say ?? ((t: string, d: number) => ctx.hud.say(t, d)))('车能走了。地上画着的几条，是车这一步能走的路——点一条，车就照着走一步。点一只轮子垫上轫，路就换成绕那只轮原地折的两条。', 8);
+      this.say('点地上的路行车。点车轮垫轫，便能绕那只轮子原地转弯。', 8);
     }
     for (const sl of this.slots) {
       sl.g.visible = false;
       sl.move = null;
     }
     if (this.hovered) {
+      if (this.hovered.blk) this.cfg.yard.flashOff();
       this.hovered = null;
       this.ghost.visible = false;
     }
@@ -246,24 +438,30 @@ export class Driver {
     moves.forEach((m, i) => {
       const sl = this.slots[i];
       const r = tryMove(this.cfg.field(), this.pose, m);
-      // 走不通的也画（淡橙、没有终点圈）：撞的画到撞上处，沙上垫轫折的整条画出来（点了说打滑）
-      const tEnd = r.ok ? 1 : r.why === 'hit' ? Math.max(0.15, r.t) : 1;
+      // 走不通的也画（淡橙、没有终点圈、尽头一道短杠）：撞的画到撞上处，沙上垫轫折的整条画出来（点了说打滑）
+      const straight = !isArc(m) && !isPivot(m);
+      // 一起步就撞的也画出一小截来（直路至少大半格、转的至少五分之一），不然短得看不见
+      const tEnd = r.ok ? 1 : r.why === 'hit' ? Math.max(straight ? 0.45 : 0.22, r.t) : 1;
       const off = forward(m) ? FRONT : REAR;
       const lat = m.includes('左') ? -0.28 : m.includes('右') ? 0.28 : 0;
-      const straight = !isArc(m) && !isPivot(m);
       const pts: THREE.Vector3[] = [];
       // 原地折（第二批）：画外侧那只轮绕着垫轫那只轮走的一小段四分之一圆，和弧（从辕头 / 车尾外起的大弧）一眼分开
       const piv = isPivot(m) ? pivotPoint(this.pose, m) : null;
       for (let k = 0; k <= 32; k++) {
         const t = (k / 32) * tEnd;
         const q = poseAt(this.pose, m, t);
+        let lx: number;
+        let ly: number;
         if (piv) {
-          pts.push(toWorld(2 * q.x - piv[0] + (q.x - piv[0]) * 0.12, 2 * q.y - piv[1] + (q.y - piv[1]) * 0.12, 0.035));
-          continue;
+          lx = 2 * q.x - piv[0] + (q.x - piv[0]) * 0.12;
+          ly = 2 * q.y - piv[1] + (q.y - piv[1]) * 0.12;
+        } else {
+          // 直路只走一格：画长到一格半，伸出车的轮廓
+          const o = straight ? off + Math.sign(off) * 0.5 * t : off;
+          lx = q.x + Math.sin(q.ang) * o + Math.cos(q.ang) * lat;
+          ly = q.y + Math.cos(q.ang) * o - Math.sin(q.ang) * lat;
         }
-        // 直路只走一格：画长到一格半，伸出车的轮廓
-        const o = straight ? off + Math.sign(off) * 0.5 * t : off;
-        pts.push(toWorld(q.x + Math.sin(q.ang) * o + Math.cos(q.ang) * lat, q.y + Math.cos(q.ang) * o - Math.sin(q.ang) * lat, 0.035));
+        pts.push(toWorld(lx, ly, this.pathH(lx, ly)));
       }
       sl.pts = pts;
       const curve = new THREE.CatmullRomCurve3(pts);
@@ -275,15 +473,12 @@ export class Driver {
       sl.glow.geometry.dispose();
       sl.glow.geometry = new THREE.TubeGeometry(curve, 48, 0.026, 6, false);
       sl.glow.visible = false;
-      (sl.mat.map as THREE.Texture).repeat.set(Math.max(1, len / 0.09), 1);
-      // 点区只取后大半截和终点一圈
-      const tail = pts.slice(Math.round(pts.length * 0.35));
-      sl.hit.geometry.dispose();
-      sl.hit.geometry = tail.length > 1 ? new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tail), 16, 0.13, 6, false) : new THREE.BufferGeometry();
+      // 走得通的是长划的虚线，走不通的是密的短点（冷玩评测：两种线远看只差一点深浅）
+      (sl.mat.map as THREE.Texture).repeat.set(Math.max(1, len / (r.ok ? 0.09 : 0.045)), 1);
       const end = pts[pts.length - 1];
       sl.ring.position.copy(end);
       sl.ring.visible = r.ok;
-      sl.hitEnd.position.copy(end).y += 0.04;
+      sl.hitEnd.position.copy(end).y += 0.02;
       const turns = r.ok && (isArc(m) || isPivot(m));
       sl.arrow.visible = turns;
       if (turns) {
@@ -291,20 +486,46 @@ export class Driver {
         sl.arrow.position.copy(end).add(new THREE.Vector3(Math.sin(a) * 0.07, 0.002, -Math.cos(a) * 0.07));
         sl.arrow.rotation.y = -a;
       }
+      const blocked = !r.ok && r.why === 'hit';
+      sl.stop.visible = blocked;
+      if (blocked) {
+        const prev = pts[pts.length - 3] ?? pts[0];
+        sl.stop.position.copy(end).y += 0.002;
+        // 横杠的长边垂直于路的走向
+        sl.stop.rotation.y = Math.atan2(-(end.x - prev.x), -(end.z - prev.z));
+      }
       const col = !r.ok ? 0xd8875a : straight ? 0xf3e0b4 : 0xeccb86;
       sl.mat.color.set(col);
       sl.endMat.color.set(col);
       sl.glowMat.color.set(col);
-      sl.base = !r.ok ? 0.38 : 0.78;
+      sl.base = !r.ok ? 0.5 : 0.78;
       sl.mat.opacity = sl.endMat.opacity = sl.base;
-      (sl.under.material as THREE.MeshBasicMaterial).opacity = r.ok ? 0.42 : 0.22;
+      (sl.under.material as THREE.MeshBasicMaterial).opacity = r.ok ? 0.42 : 0.26;
       sl.glowMat.opacity = 0;
       sl.ok = r.ok;
-      sl.at = poseAt(this.pose, m, tEnd);
+      sl.blk = blocked ? (r as Hit) : null;
+      // 车影：走得通的是停下来的姿势，撞的是撞上那一下的姿势
+      sl.at = poseAt(this.pose, m, r.ok ? 1 : r.why === 'hit' ? Math.max(0.12, r.t) : 1);
       sl.fig = this.figOf(r.ok ? r.to : this.pose);
       sl.move = m;
       sl.g.visible = true;
     });
+    // 点区：贴地的带子，铺满整条线（原来只取后大半截，线的头三分之一点了没反应）。
+    // 几条路在车头、车尾挨得近：每一点的半宽不超过到别的路的距离的一小半，各占各的，不互相抢
+    const shown = this.slots.filter((s) => s.g.visible);
+    for (const sl of shown) {
+      const others = shown.filter((o) => o !== sl).flatMap((o) => o.pts);
+      const near = (p: THREE.Vector3) => {
+        let d = Infinity;
+        for (const q of others) d = Math.min(d, Math.hypot(p.x - q.x, p.z - q.z));
+        return d;
+      };
+      const wMax = sl.ok ? 0.16 : 0.1;
+      sl.hit.geometry.dispose();
+      sl.hit.geometry = ribbon(sl.pts, sl.pts.map((p) => Math.min(wMax, Math.max(0.04, near(p) * 0.45))));
+      const rEnd = sl.ok ? Math.min(0.26, Math.max(0.1, near(sl.pts[sl.pts.length - 1]) * 0.6)) : 0.09;
+      sl.hitEnd.scale.set(rEnd / 0.26, 1, rEnd / 0.26);
+    }
   }
 
   // ------------------------------------------------------------------ 姿态、木人
@@ -364,15 +585,30 @@ export class Driver {
     if (this.chock) {
       const [x, y] = this.wheelCell(this.chock);
       const sand = onSand(this.cfg.field(), x, y);
+      const cn = this.chock === 'L' ? '左' : '右';
       ctx.sfx.click(sand ? 0.4 : 1);
+      // 垫在石上、往前往后两条折路都转不开：当场说被什么挡着（冷玩评测：起点垫右轮，地上一条路都不见，也没有一句话）
+      const tries = (this.chock === 'R' ? (['右折', '右折退'] as const) : (['左折', '左折退'] as const)).map((m) => tryMove(this.cfg.field(), this.pose, m));
+      const hits = tries.filter((r): r is Hit => !r.ok && r.why === 'hit');
       if (sand && this.told.sand < 2) {
         this.told.sand++;
         ctx.hud.say('轫垫在沙上，软的——一推只怕要打滑。', 4);
-      } else if (!sand && ctx.state.get('l4_told_chock', 0) === 0) {
+      } else if (sand) this.minor(`轫垫在${cn}轮下——沙上，软的。`, 2);
+      else if (hits.length === 2) {
+        const names = [...new Set(hits.map((r) => blockName(this.cfg.fieldName(), r)))];
+        this.say(`轫垫在${cn}轮下，垫实了；可往前、往后都折不过去——${names.join('、')}挡着。`, 6);
+        this.showBlock(hits, HIT_HOLD);
+      } else if (ctx.state.get('l4_told_chock', 0) === 0) {
         ctx.state.set('l4_told_chock', 1);
-        ctx.hud.say('「笃」，轫垫实了。这会儿推车辕，车就绕着这只轮子原地折。', 5);
-      }
-    } else ctx.sfx.tick();
+        ctx.hud.say('「笃」，轫垫实了。地上的路换成绕这只轮子原地折的两条：点一条，或者推车辕。', 5);
+      } else this.minor(`轫垫在${cn}轮下。`, 2);
+    } else {
+      ctx.sfx.tick();
+      this.cfg.yard.flashOff();
+      this.minor('轫取下了。', 2);
+    }
+    // 当场重画路（不等下一帧：帧率低时，垫上 / 取下轫后紧跟着的一点会落在旧的路上）
+    this.update();
   }
 
   /** 轫摆到轮下（或挂回车边）；轮下那一格亮：沙暖黄、石冷白 */
@@ -396,8 +632,9 @@ export class Driver {
       const sand = onSand(this.cfg.field(), x, y);
       mark.position.copy(toWorld(x, y, 0.075));
       // 石上那格原来是 40% 的冷白，平平一块，远看像一块白板（第二批自己走时看见）：压淡、偏暖
+      // 标记改成一圈细框（框里很淡）：不透明度跟着提
       mm.color.set(sand ? 0xffb050 : 0xe8d6b0);
-      mm.opacity = sand ? 0.45 : 0.22;
+      mm.opacity = sand ? 0.85 : 0.6;
       // 隔着车身也看得见（G5 第二轮：轫垫在背向镜头那只轮下，冷玩代理看不见，以为自己在拖弧）
       mm.depthTest = false;
     } else mm.opacity = 0;
@@ -411,7 +648,7 @@ export class Driver {
     return toLogic(v);
   }
 
-  private dragStart(d: DragCtx): void {
+  private dragStart(ray: THREE.Ray): void {
     this.linger++;
     const why = this.cfg.can();
     if (why) {
@@ -419,7 +656,7 @@ export class Driver {
       this.drag = null;
       return;
     }
-    const p0 = this.groundPoint(d.ray);
+    const p0 = this.groundPoint(ray);
     if (!p0) return;
     this.drag = { p0, m: null, n: 0, prog: 0 };
     this.cfg.ctx.sfx.tick(0.5);
@@ -433,9 +670,17 @@ export class Driver {
     const len = Math.hypot(f, r);
     if (len < 0.35) return { m: null, n: 0, prog: 0 };
     if (this.chock) {
-      const back = f < 0;
-      const m: Move = this.chock === 'R' ? (back ? '右折退' : '右折') : back ? '左折退' : '左折';
-      return { m, n: 1, prog: Math.min(1, Math.abs(f) / 2.6) };
+      const pick = (back: boolean): Move => (this.chock === 'R' ? (back ? '右折退' : '右折') : back ? '左折退' : '左折');
+      // 顺着辕推、拉：往前推是前折，往后拉是后折
+      if (Math.abs(f) > 2 * Math.abs(r)) return { m: pick(f < 0), n: 1, prog: Math.min(1, Math.abs(f) / 2.6) };
+      // 横着带辕头：原地折时辕头是绕着垫轫那只轮横着甩过去的（前折甩向垫轫的那一侧、还略往后）。
+      // 原来只看前后分量：照着虚影把辕头往侧后方带，被判成后折、车往反方向转；横着带则永远「拖得不够」（冷玩评测）。
+      // 现在看辕头绕那只轮转过的角：转向定前折 / 后折，转过约 17° 算数
+      const sx = this.chock === 'R' ? 1 : -1;
+      const T = CAR.front + CAR.shaftLen;
+      const th = wrapPi(Math.atan2(T + f, r - sx) - Math.atan2(T, -sx)); // 逆时针为正（车头往左转）
+      const fwd = this.chock === 'L' ? th > 0 : th < 0;
+      return { m: pick(!fwd), n: 1, prog: Math.min(1, Math.abs(th) / 0.6) };
     }
     if (Math.abs(r) > 0.5 * Math.abs(f) && len > 0.6) {
       const right = r > 0;
@@ -469,11 +714,15 @@ export class Driver {
     this.preview();
   }
 
+  /** 拖着预演时亮着的那一处（空 = 没有） */
+  private previewHit = '';
   private preview(): void {
     const dg = this.drag;
     const { yard } = this.cfg;
     if (!dg || !dg.m) {
       this.ghost.visible = false;
+      if (this.previewHit) yard.flashOff(true);
+      this.previewHit = '';
       return;
     }
     const sim = this.simulate(dg.m, dg.n);
@@ -484,19 +733,24 @@ export class Driver {
       at = poseAt(sim.failFrom, dg.m, sim.fail.t);
       fig = this.figOf(sim.failFrom);
       bad = true;
-      yard.hitMark.position.copy(toWorld(sim.fail.at[0], sim.fail.at[1], 0.25));
-      (yard.hitMark.material as THREE.MeshBasicMaterial).opacity = 0.9;
+      // 拖着的时候：会撞上的那一处一直亮着（原来只在这里设接触点的不透明度，每帧被车场那边冲掉，其实从没亮过）
+      const k = `${sim.fail.cell?.join()}|${sim.fail.rim}|${sim.fail.at.join()}`;
+      if (k !== this.previewHit) this.showBlock([sim.fail], 1e6);
+      this.previewHit = k;
     } else if (sim.fail && !sim.fail.ok && sim.fail.why === 'sand') {
       at = this.placed(sim.failFrom);
       fig = this.figOf(sim.failFrom);
       bad = true;
+      if (this.previewHit) yard.flashOff(true);
+      this.previewHit = '';
     } else {
       const end = sim.ok[sim.ok.length - 1] ?? this.pose;
       at = this.placed(end);
       fig = this.figOf(end);
-      (yard.hitMark.material as THREE.MeshBasicMaterial).opacity = 0;
+      if (this.previewHit) yard.flashOff(true);
+      this.previewHit = '';
     }
-    place(this.ghost, at);
+    this.placeGhost(at);
     (this.ghost.getObjectByName('arm') as THREE.Object3D).rotation.y = at.ang - fig; // 指向线没镜像，转向和车身里相反
     for (const n of ['ghostFig', 'ghostFig2']) {
       const f = this.ghost.getObjectByName(n);
@@ -514,9 +768,10 @@ export class Driver {
     const dg = this.drag;
     this.drag = null;
     this.ghost.visible = false;
-    (this.cfg.yard.hitMark.material as THREE.MeshBasicMaterial).opacity = 0;
+    if (this.previewHit) this.cfg.yard.flashOff(true);
+    this.previewHit = '';
     const { ctx } = this.cfg;
-    if (!dg) return;
+    if (!dg || d.cancelled) return;
     // 抓住了却没走成，每次都给一句话（冷玩代理：「抓到了车却没动，大多没有文字」）；同一句十秒内不重复
     const now = performance.now();
     const tell = (t: string, sec: number) => {
@@ -529,8 +784,8 @@ export class Driver {
       tell(
         this.told.click <= 2 || d.click
           ? this.chock
-            ? '轫垫着：拖车辕往前推、往后拉，车就绕垫轫的那只轮子原地折。再点那只轮子取下轫。'
-            : '地上亮着的几条是车这一步能走的路：点一条，车就照着走。（也可以顺着车辕拖。）'
+            ? '轫垫着：点地上绕那只轮子折的路；或者拖车辕——往前推、往后拉，横着带也行。再点那只轮子取下轫。'
+            : '地上亮着的几条是车这一步能走的路：点一条，车就照着走一步。（拖车辕也行：顺着辕拖多远，车就直走几格；斜着拖是弧。）'
           : '拖得太短，车没动。点地上亮着的路也行。',
         6,
       );
@@ -540,7 +795,7 @@ export class Driver {
     if ((isArc(dg.m) || isPivot(dg.m)) && dg.prog < 0.5) {
       ctx.sfx.tick(0.4);
       this.told.half++;
-      tell('拖得不够——折、弧都得走满一个直角（虚影亮起来才算），半截会弹回来。', 4);
+      tell('拖得不够——折、弧都得走满一个直角（虚影亮起来才算），半截会弹回来。点地上的路也行。', 4);
       this.lingerShow(null, 0);
       return;
     }
@@ -548,10 +803,48 @@ export class Driver {
   }
 
   // ------------------------------------------------------------------ 走
+  /** 台口的墙把车后（或车前）三条路全挡死，各说过几回 */
+  private toldDead = new Map<string, number>();
+  /** 车后 / 车前三条路是不是全被挡死、其中有台口的墙：是就给出撞上的那几处和它们的名字 */
+  private deadEnd(s: Pose, side: 'front' | 'rear'): { hits: Hit[]; names: string } | null {
+    const ms: Move[] = side === 'front' ? ['进', '左弧', '右弧'] : ['退', '左弧退', '右弧退'];
+    const rs = ms.map((m) => tryMove(this.cfg.field(), s, m));
+    const hits = rs.filter((r): r is Hit => !r.ok && r.why === 'hit');
+    // 只管台口的墙；台场四边的矮沿是场地的边，车开到边上没有路不用说
+    if (hits.length < 3 || !hits.some((r) => r.cell)) return null;
+    return { hits, names: [...new Set(hits.map((r) => blockName(this.cfg.fieldName(), r)))].join('、') };
+  }
+  /**
+   * 车停稳了，车后（或车前）三条路全被台口的墙挡死：当场说是被什么挡着，那几处亮一会儿。
+   * （冷玩评测 5：车倒到台口前偏了半个车身，默认机位下车后那几截走不通的短线被车身和墙挡住，只看见「没有路」，没人说为什么。）
+   * 只说挡着的是什么——不说该往哪走、差几格（诚实条件 6）。只在刚走成这样的那一步说；同一处说过两回以后只亮、不再念。
+   */
+  private noteDeadEnd(from: Pose, to: Pose): void {
+    if (this.cfg.fieldName() !== 'dock' || this.chock || this.cfg.ctx.input.locked || this.cfg.quiet?.(to)) return;
+    const fresh = (side: 'front' | 'rear') => {
+      const d = this.deadEnd(to, side);
+      return d && d.names !== this.deadEnd(from, side)?.names ? d : null;
+    };
+    const f = fresh('front');
+    const r = fresh('rear');
+    if (!f && !r) return;
+    const hits = [...(r?.hits ?? []), ...(f?.hits ?? [])];
+    const names = [...new Set([...(r ? r.names.split('、') : []), ...(f ? f.names.split('、') : [])])].join('、');
+    const where = f && r ? '车前车后的路' : f ? '车前三条路' : '车后三条路';
+    this.showBlock(hits, HIT_HOLD);
+    const k = `${where}|${names}`;
+    const n = this.toldDead.get(k) ?? 0;
+    this.toldDead.set(k, n + 1);
+    if (n < 2) this.say(`${where}都不通——${names}挡着。`, 5);
+  }
+
   async perform(m: Move, n: number): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     const { ctx, yard } = this.cfg;
+    yard.flashOff();
+    const origin = this.pose;
+    let moved = false;
     try {
       for (let i = 0; i < n; i++) {
         const from = this.pose;
@@ -582,7 +875,7 @@ export class Driver {
           const sep = isArc(m) && Math.abs(df) > 1e-3;
           await tween(dur, (k) => this.render(poseAt(from, m, k), sep ? f0 : f0 + df * k), ease.inOutSine);
           if (sep) {
-            const slow = this.figTurns++ === 0;
+            const slow = this.figTurns++ === 0 && !ctx.state.has('l4_chu');
             await wait(slow ? 0.35 : 0.1);
             ctx.sfx.gear(slow ? 0.45 : 0.3);
             const end = poseAt(from, m, 1);
@@ -596,6 +889,7 @@ export class Driver {
             this.showChock();
           }
           this.cfg.onStep(m, from, to);
+          moved = true;
         } else if (r.why === 'sand') {
           // 轫陷进沙里、被推走：车不动
           ctx.sfx.deny();
@@ -606,24 +900,24 @@ export class Driver {
           ctx.hud.say('轫陷进沙里，一推就滑走了——车没折过去。沙上垫不住轫。', 5);
           break;
         } else {
-          // 撞：走到接触点、顿一下、退回原处；接触处亮
+          // 撞：走到接触点、顿一下、退回原处；撞上的那一处亮着（HIT_HOLD 秒），字幕说出是哪一处
           const t = r.t;
           const f0 = this.figOf(from);
           const df = wrapPi(this.figOf(endPose(from, m)) - f0);
           await tween(0.18 + 0.4 * t, (k) => this.render(poseAt(from, m, t * k), f0 + df * t * k), ease.out);
           ctx.sfx.clunk(1);
-          yard.hitMark.position.copy(toWorld(r.at[0], r.at[1], 0.25));
-          yard.flashCell(r.cell ? `${this.cfg.fieldName()}:${r.cell.join(',')}` : null, r.rim ? { field: this.cfg.fieldName(), side: r.rim } : null);
+          this.showBlock([r], HIT_HOLD);
           await tween(0.35, (k) => this.render(poseAt(from, m, t * (1 - k)), f0 + df * t * (1 - k)), ease.inOutSine);
           this.render(this.placed(from), f0);
           if (i === 0) {
             const first = this.told.hit++ < 3;
             const side = this.chock === 'L' ? '左' : '右';
+            const name = blockName(this.cfg.fieldName(), r);
             ctx.hud.say(
               isPivot(m)
-                ? `轫垫在${side}轮下，车绕着它原地折——撞上了。点那只轮子取下轫，再拖就是走直、走弧。`
-                : r.rim ? '撞到车场边上了，车退回原处。' : first ? '撞上了——亮起来的那一处挡着，车退回原处。' : '撞上了。',
-              isPivot(m) ? 6 : first ? 4 : 2,
+                ? `轫垫在${side}轮下，车绕着它原地折——转到半道，${name}挡着。再点那只轮子取下轫，就又是走直、走弧。`
+                : r.rim ? `撞到${name}了，车退回原处。` : first ? `撞上了——${name}挡着（亮起来的那一处），车退回原处。` : `撞上了——${name}挡着。`,
+              isPivot(m) ? 6 : first ? 4 : 3,
             );
             this.lingerShow(poseAt(from, m, t), f0 + df * t);
           }
@@ -632,7 +926,11 @@ export class Driver {
       }
     } finally {
       this.busy = false;
+      // 当场重画路（不等下一帧：帧率低时，车一停紧跟着的一点会落空）
+      this.update();
     }
+    // 车停稳了再看（一拖连走几格的只看最后停的地方；头一格就撞的没挪窝，撞的那句已经说了）
+    if (moved && this.pose !== origin) this.noteDeadEnd(origin, this.pose);
   }
 
   /** 悔一步：连木人偏差一起复原（诚实条件 6） */

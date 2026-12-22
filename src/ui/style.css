@@ -64,6 +64,10 @@ body {
   opacity: 0.25;
   pointer-events: none;
 }
+/* 细看时机位标题也收起：拿到眼前的东西和身后的机位无关（第七关：细看木心时顶上还写着「西窗」） */
+.chrome.dim .view-label {
+  opacity: 0;
+}
 /* 格子自己写了 pointer-events:auto，容器上的 none 管不住它：变暗、窥管里看不见的格子也会截走点击 */
 .chrome.dim .inv .slot,
 .chrome.dim .tools .btn,
@@ -147,14 +151,19 @@ body.sighting .inv .slot {
   letter-spacing: 0.4em;
   text-indent: 0.4em;
   color: var(--gold);
-  text-shadow: 0 0 14px rgba(0, 0, 0, 0.9);
+  /* 衬一团暗底：标题落在亮的东西上（四象归位的光脉、漆屏的螺钿花边）时原来只剩半个字 */
+  padding: 4px 22px;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.5) 72%, transparent);
+  text-shadow:
+    0 0 14px rgba(0, 0, 0, 0.9),
+    0 1px 3px #000;
   opacity: 0;
   transition: opacity 0.6s;
   pointer-events: none !important;
 }
 
 .view-label.show {
-  opacity: 0.8;
+  opacity: 0.92;
 }
 
 /* ---------- 物品栏 ---------- */
@@ -339,6 +348,17 @@ body.sighting .inv .slot {
 .caption.show {
   opacity: 1;
   transform: translateY(0);
+}
+
+/* 信笺、细看开着时字幕挪到上边：「获得××」原来正压在「收起」上，细看的说明也被字幕盖住 */
+#ui:has(.note:not(.hidden)) .caption {
+  bottom: auto;
+  top: 12px;
+}
+
+#ui:has(.examine:not(.hidden)) .caption {
+  bottom: auto;
+  top: 64px;
 }
 
 /* ---------- 提示 ---------- */
@@ -588,10 +608,13 @@ body.lens-on .paper .ink {
 .examine {
   position: absolute;
   left: 50%;
-  bottom: 44px;
+  bottom: 28px;
   transform: translateX(-50%);
   width: min(560px, 84vw);
+  padding: 22px 30px 16px;
   text-align: center;
+  /* 垫一层暗底：物件大的时候（卷、木心）会伸到字后面，名字和说明读不出 */
+  background: radial-gradient(ellipse 62% 78% at 50% 52%, rgba(5, 4, 3, 0.78), rgba(5, 4, 3, 0.5) 62%, transparent 100%);
   animation: notein 0.4s;
   pointer-events: none !important;
 }
@@ -629,159 +652,7 @@ body.lens-on .paper .ink {
   letter-spacing: 0.2em;
 }
 
-/* ---------- 标题 ---------- */
-#title {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(ellipse at 50% 45%, rgba(16, 11, 7, 0.55) 0%, rgba(4, 3, 2, 0.94) 70%);
-  transition: opacity 1.5s;
-}
-
-#title.gone {
-  opacity: 0;
-  pointer-events: none;
-}
-
-#title h1 {
-  margin: 0;
-  font-family: var(--seal);
-  font-size: clamp(64px, 12vw, 132px);
-  font-weight: 600;
-  letter-spacing: 0.34em;
-  text-indent: 0.34em;
-  color: #f0cf88;
-  text-shadow:
-    0 0 40px rgba(255, 190, 90, 0.35),
-    0 4px 0 #3a2a12;
-  animation: titlein 2.2s ease-out;
-}
-
-@keyframes titlein {
-  from {
-    opacity: 0;
-    letter-spacing: 0.7em;
-    filter: blur(8px);
-  }
-}
-
-#title .sub {
-  margin: 22px 0 60px;
-  padding: 0 16px;
-  font-size: 20px;
-  letter-spacing: 0.5em;
-  text-indent: 0.5em;
-  text-align: center;
-  color: var(--gold-dim);
-}
-
-#title .bar {
-  width: 220px;
-  height: 2px;
-  background: rgba(227, 187, 108, 0.15);
-  transition: opacity 0.5s;
-}
-
-#title .bar i {
-  display: block;
-  width: 0;
-  height: 100%;
-  background: var(--gold);
-  transition: width 0.3s;
-}
-
-#title.ready .bar {
-  opacity: 0;
-}
-
-#title .menu {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: -2px;
-  min-height: 110px;
-}
-
-.title-btn {
-  font-family: var(--kai);
-  font-size: 22px;
-  letter-spacing: 0.3em;
-  text-indent: 0.3em;
-  color: #f0cf88;
-  background: rgba(20, 14, 8, 0.5);
-  border: 1px solid rgba(227, 187, 108, 0.5);
-  padding: 12px 44px;
-  border-radius: 2px;
-  cursor: pointer;
-  transition:
-    background 0.25s,
-    box-shadow 0.25s,
-    opacity 1.2s;
-  animation: notein 1s;
-}
-
-.title-btn:hover {
-  background: rgba(227, 187, 108, 0.14);
-  box-shadow: 0 0 26px rgba(255, 200, 110, 0.3);
-}
-
-/* 测试用的选关（开发版或 ?select）：压低一档，不和「续启」「重新开匣」抢 */
-.title-levels {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  font-size: 13px;
-  letter-spacing: 0.2em;
-  color: rgba(227, 187, 108, 0.45);
-  animation: notein 1s;
-}
-
-.title-level {
-  font-family: var(--kai);
-  font-size: 15px;
-  letter-spacing: 0.15em;
-  color: rgba(240, 207, 136, 0.8);
-  background: rgba(20, 14, 8, 0.4);
-  border: 1px solid rgba(227, 187, 108, 0.28);
-  padding: 6px 12px;
-  min-height: 36px;
-  border-radius: 2px;
-  cursor: pointer;
-}
-
-.title-level:hover {
-  background: rgba(227, 187, 108, 0.12);
-}
-
-#title .foot {
-  position: absolute;
-  bottom: 26px;
-  font-size: 14px;
-  letter-spacing: 0.2em;
-  color: rgba(227, 187, 108, 0.35);
-}
-
 /* ---------- 终幕 ---------- */
-.fade {
-  position: absolute;
-  inset: 0;
-  background: #000;
-  opacity: 0;
-  pointer-events: none !important;
-  transition: opacity 1.2s;
-}
-
-.fade.black {
-  opacity: 1;
-}
-
 .ending {
   position: absolute;
   inset: 0;
@@ -855,6 +726,13 @@ body.lens-on .paper .ink {
 }
 body:has(#title:not(.gone)) .again,
 body:has(#title:not(.gone)) .again-tip {
+  visibility: hidden;
+}
+/* 通关后细看物件、读信时：下一关那排钮和底下的操作提示收起来，不和细看层的字叠在一处 */
+#ui:has(.examine:not(.hidden)) .again,
+#ui:has(.examine:not(.hidden)) .again-tip,
+#ui:has(.note:not(.hidden)) .again,
+#ui:has(.note:not(.hidden)) .again-tip {
   visibility: hidden;
 }
 

@@ -19,7 +19,12 @@ const LU_R = 2.86;
 const ZHI_R = 3.34;
 const LID_R = 1.62;
 const SLOT_R = 0.98;
-export const RULE = '黄钟之数八十一　三分去一下生　三分益一上生　隔八相生　至仲吕而极';
+/**
+ * 案身正面错金那一句（2026-12-21 第一波）：把两条只在提示里的约定用白话刻到器物上——
+ * 「去一」留三分之二、「益一」加三分之一、「本律为首」是数隔八时从本律算第一个。
+ * 长度和原来相仿（原句 34 字，这句 31 字），错金带的画布放得下。
+ */
+export const RULE = '黄钟八十一　三分去一留其二　三分益一加其一　隔八本律为首';
 
 /** 第 i 律（= 第 i 辰）在案面上的方位：子在 -Z，卯在 -X（东），午在 +Z，酉在 +X（西） */
 const dirOf = (i: number) => {
@@ -54,6 +59,8 @@ export interface Qi {
   wellAt: THREE.Group;
   /** 黄钟管（结局升起） */
   huangzhong: THREE.Group;
+  /** 案面、井底两块平的漆面的材质（本关拿去压冷轮廓光的反光，见 tex6 capDirSpecular） */
+  lacquer: THREE.MeshStandardMaterial[];
   /** 管口灰飞：律 i */
   puff(i: number, strength?: number): void;
   /** 律名亮一下 */
@@ -68,6 +75,8 @@ export interface Qi {
   setLid(k: number): void;
   /** 结局的星：从律 a 管口上方到律 b 管口上方拉一道灰连成的亮线，dur 秒画完；frac < 1 画到一半就散（仲吕回不到黄钟） */
   streak(a: number, b: number, dur: number, frac?: number): Promise<void>;
+  /** 星从管口上方升到半空（0 … 1）：画的时候贴着管口，镜头抬起来时整颗升上去 */
+  starLift(k: number): void;
   /** 星落下去（0 … 1）：半空的亮线往下沉、淡掉，案面上显出灰线——十二个管口各一个尖角，中间落进了井里；黄钟那一角缺一条边 */
   starFade(k: number): void;
   /** 读档到结局后：直接摆上案面的灰线星。edges 是 [律 a, 律 b, 画到几成]，不到一成的那道画成散开的灰 */
@@ -433,15 +442,22 @@ export function buildQi(ctx: Ctx): Qi {
   const puffLamp = new THREE.PointLight(0xffc27a, 0, 2.6, 2);
   root.add(puffLamp);
   let lampT = -1;
+  const lidCenter = new THREE.Vector3();
   const emit = (p: Puff) => {
+    // 开盖时三处管口可能在盖下。灰从盖沿最短的缝飘出，管口的亮环仍在原位。
+    lidCenter.copy(lid.position).applyQuaternion(lidPivot.quaternion).add(lidPivot.position);
+    const dx = p.at.x - lidCenter.x, dz = p.at.z - lidCenter.z;
+    const r0 = Math.hypot(dx, dz);
+    const gap = !p.out && r0 < LID_R + .16 && Math.abs(lidPivot.rotation.y) > .05 ? (LID_R + .16 - r0) / Math.max(.001, r0) : 0;
+    const source = gap > 0 ? p.at.clone().add(new THREE.Vector3(dx * gap, .08, dz * gap)) : p.at;
     for (let k = 0; k < p.n; k++) {
       const i = next;
       next = (next + 1) % N;
       const a = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * 0.16;
-      P[i * 3] = p.at.x + Math.cos(a) * r;
-      P[i * 3 + 1] = p.at.y + 0.02;
-      P[i * 3 + 2] = p.at.z + Math.sin(a) * r;
+      P[i * 3] = source.x + Math.cos(a) * r;
+      P[i * 3 + 1] = source.y + 0.02;
+      P[i * 3 + 2] = source.z + Math.sin(a) * r;
       if (p.out) {
         vel[i * 3] = p.out.x * (0.6 + Math.random()) + (Math.random() - 0.5) * 0.4;
         vel[i * 3 + 1] = 0.3 + Math.random() * 0.5;
@@ -458,8 +474,8 @@ export function buildQi(ctx: Ctx): Qi {
       amax[i] = 0.3;
       // 前三成是灰粒：细、亮、升得快，聚成一根细柱
       if (!p.out && k < p.n * 0.4) {
-        P[i * 3] = p.at.x + Math.cos(a) * r * 0.5;
-        P[i * 3 + 2] = p.at.z + Math.sin(a) * r * 0.5;
+        P[i * 3] = source.x + Math.cos(a) * r * 0.5;
+        P[i * 3 + 2] = source.z + Math.sin(a) * r * 0.5;
         vel[i * 3] *= 0.5;
         vel[i * 3 + 2] *= 0.5;
         vel[i * 3 + 1] = (2.4 + Math.random() * 2.2) * p.strength;
@@ -470,7 +486,10 @@ export function buildQi(ctx: Ctx): Qi {
     }
   };
   // ---- 结局的星：十二管口上方一个平面里，灰连成的亮线
+  // 画的时候贴着管口（高 STAR_LOW），画完整颗升到半空（高 STAR_H，镜头抬起看钟架时它还在画面底下）。
+  // 原来一直画在 1.7 高：俯看时每个尖比它的管口高出一截、后排的尖越过了案沿，读成悬在案面上方、和管口对不上的一张图（2026-12-12 冷玩）
   const STAR_H = 1.7;
+  const STAR_LOW = 0.45;
   const starAt = (i: number) => mouths[i].clone().setY(top + STAR_H);
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xffd49a, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending });
   const haloMat = new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -685,6 +704,7 @@ export function buildQi(ctx: Ctx): Qi {
   decal.add(glow);
   // 半空的星：一组亮线，落下时整组转、摊开
   const starG = new THREE.Group();
+  starG.position.y = STAR_LOW - STAR_H;
   root.add(starG);
   // 黄钟管一道光柱：从高处落在管上，和第一关结局的光柱同一种画法（几层加色锥，中间亮、边上虚、越往上越淡）
   const hzShaft = (() => {
@@ -742,6 +762,7 @@ export function buildQi(ctx: Ctx): Qi {
     lid,
     wellAt,
     huangzhong,
+    lacquer: [zitan, wellFloorMat],
     puff(i, strength = 1) {
       emit({ at: mouths[i], t: 0, n: Math.round(170 * strength), strength });
       glowT[i] = 0;
@@ -798,7 +819,11 @@ export function buildQi(ctx: Ctx): Qi {
         streaks.push({ g, a, b, A, B, len: A.distanceTo(B), t: 0, dur, frac, done, dying: -1 });
       });
     },
+    starLift(k) {
+      starG.position.y = (STAR_LOW - STAR_H) * (1 - k);
+    },
     starFade(k) {
+      starG.position.y = 0;
       // 半空的星往下沉、淡掉，案面上的灰显出来（G5 美术第二轮：结局后看不出发生过什么；第三轮：浮着的亮线带重影，像法阵）
       lineMat.opacity = 0.7 * (1 - k);
       haloMat.opacity = 0.22 * (1 - k) * (1 - k);
@@ -836,6 +861,7 @@ export function buildQi(ctx: Ctx): Qi {
       streaks.length = 0;
       starG.rotation.y = 0;
       starG.scale.set(1, 1, 1);
+      starG.position.y = STAR_LOW - STAR_H;
       decal.rotation.y = 0;
       decal.scale.set(1, 1, 1);
       lineMat.opacity = 0.7;
@@ -856,9 +882,8 @@ export function buildQi(ctx: Ctx): Qi {
     },
     update(dt) {
       // 点的像素大小跟着视口高、镜头视角走（窗口缩放、竖屏都对）
-      const r = ctx.stage.renderer;
       const cam = ctx.stage.camera as THREE.PerspectiveCamera;
-      ptsMat.uniforms.uScale.value = (r.domElement.height / 2) / Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+      ptsMat.uniforms.uScale.value = (ctx.stage.sceneHeight / 2) / Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
       for (let i = 0; i < N; i++) {
         if (maxLife[i] <= 0) continue;
         life[i] += dt;

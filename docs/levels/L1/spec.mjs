@@ -8,7 +8,7 @@
 //   诚实地算，第一关是 2 个思考步（lock、gears）。它让人惊艳靠的是步数以外的东西，见 METHOD「第一关真正的长处」。
 export default {
   id: 'L1',
-  name: '璇玑匣',
+  name: '启椟',
   status: 'shipped',
   minutes: '15–25',
   places: { desk: '案头', S: '朱雀面', E: '青龙面', W: '白虎面', N: '玄武面', T: '匣顶天盘' },

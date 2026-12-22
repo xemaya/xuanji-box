@@ -176,7 +176,7 @@ export function buildFront(ctx: Ctx): void {
       onDragEnd: (c) => {
         // 单击交给 onClick 拨：这里再起一段回弹会盖住拨动的动画（铜闩先顿一下再跳）
         if (c.click) return;
-        const to = b.open > 0.5 ? 1 : 0;
+        const to = c.cancelled ? Number(state.has(flag)) : Number(b.open > 0.5);
         const from = b.open;
         if (to !== (state.has(flag) ? 1 : 0)) sfx.click();
         state.set(flag, to === 1);
@@ -200,13 +200,15 @@ export function buildFront(ctx: Ctx): void {
     const REF = new THREE.Vector3(1, 0, 0);
     const tryOpen = () => {
       if (drawerOpen) return;
-      const free = bolts.every((b) => b.open > 0.9);
+      const free = bolts.every((b, i) => b.open > 0.9 || state.has('bolt_' + i));
       if (!free) {
         sfx.deny();
         void tween(0.3, (k) => (knob.rotation.z = Math.sin(k * Math.PI * 3) * 0.07 * (1 - k)));
         if (performance.now() - warned > 4000) {
           warned = performance.now();
-          hud.say('旋钮被什么卡住了，只能晃动一点。');
+          const blocked = bolts.filter(b => b.open < .9);
+          hud.say(blocked.length === 2 ? '旋钮带不动暗屉，两侧的横闩跟着颤了一下。' : '还有一枚横闩没有拨开。');
+          for (const { bar } of blocked) void tween(.4, k => bar.position.z = .065 + Math.sin(k * Math.PI * 4) * .025 * (1 - k));
         }
         return;
       }
@@ -225,7 +227,7 @@ export function buildFront(ctx: Ctx): void {
         if (a === null || drawerOpen) return;
         const d = wrapPi(a - last);
         last = a;
-        const free = bolts.every((b) => b.open > 0.9);
+        const free = bolts.every((b, i) => b.open > 0.9 || state.has('bolt_' + i));
         const lim = free ? Math.PI / 2 : 0.1;
         const before = knob.rotation.z;
         knob.rotation.z = clamp(before + d, -lim, lim);
@@ -254,7 +256,7 @@ export function buildFront(ctx: Ctx): void {
     enabled: inDrawer,
     onPick: () => {
       hud.setLens(true, false);
-      window.setTimeout(() => hud.say('按右下角的镜钮（或空格键）举起透光镜。', 6), 2800);
+      hud.say('透光镜入手。读信时，也能按右下角的「镜」照一照。', 6);
     },
   });
   const note = ITEMS.note2.build(mats);
@@ -352,9 +354,33 @@ export function buildFront(ctx: Ctx): void {
     m.position.set(KX, RY - 0.02, 0.2);
     face.add(m);
     ctx.lens.add(m);
+    // 镜下在齿形图后面垫一团暗影：正对着看时，铜钮的高光正压在第二、三齿和「机括」二字上，
+    // 加色的冷光盖不过它（冷玩 #6）。随镜显隐，边缘虚掉，不成一块板；平时（不举镜）看不见
+    const vc = document.createElement('canvas');
+    vc.width = vc.height = 128;
+    const vg = vc.getContext('2d')!;
+    const gr = vg.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(2,6,10,1)');
+    gr.addColorStop(0.62, 'rgba(2,6,10,1)');
+    gr.addColorStop(1, 'rgba(2,6,10,0)');
+    vg.fillStyle = gr;
+    vg.fillRect(0, 0, 128, 128);
+    const veil = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.6), new THREE.MeshBasicMaterial({ map: canvasTex(vc), transparent: true, opacity: 0, depthWrite: false }));
+    veil.position.set(KX, RY + 0.06, 0.17);
+    face.add(veil);
+    ctx.lens.add(veil, 0.7);
+    // lens.add 把它排到和冷光同一层；暗影要先画
+    veil.renderOrder = 4;
   }
 
   addSubView(ctx, 'keyhole', 'front', [KX, RY, 0.05], 2.5, { zone: [KX, RY, 0.7, 1.1], label: '钥孔' });
+
+  ctx.stage.onUpdate(() => {
+    if (state.has('key_pattern') || state.has('seal_front') || ctx.rig.current?.id !== 'keyhole') return;
+    if (ctx.rig.busy || ctx.lens.amount < .95 || ctx.inv.isExamining || hud.noteOpen) return;
+    state.set('key_pattern');
+    hud.say('四根簧销的长短已拓下。细看星钥时可以对照。', 5);
+  });
 
   // 钥匙（插上后留在锁里）
   const keyPivot = new THREE.Group();
@@ -423,9 +449,17 @@ export function buildFront(ctx: Ctx): void {
         await tween(0.5, (k) => (keyPivot.rotation.z = Math.sin(k * Math.PI * 4) * 0.12 * (1 - k)));
         await tween(0.4, (k) => (keyPivot.position.z = 0.6 + 0.3 * k), ease.in);
         keyPivot.visible = false;
-        hud.say('钥齿与锁中机括不合，转不动。得先看清锁里的样子。', 5);
+        // 钥齿一次都没拨过：多半还不知道齿是活的、在哪儿拨（冷玩 #4：改齿的入口只有「再点一次」，没人教过）。
+        // 只点出入口，不说齿形；拨过的人不用再听一遍
+        const untouched = ctx.inv.keyTeeth.every((h) => h === 0);
+        hud.say(
+          untouched ? '钥齿与锁中机括不合，转不动。得先看清锁里的样子——这钥上的齿像是拨得动：在右侧再点它一下，拿到眼前看看。' : '钥齿与锁中机括不合，转不动。得先看清锁里的样子。',
+          untouched ? 8 : 5,
+        );
         input.locked = false;
         busy = false;
+        // 手里拿着星钥时点铜牌就是插钥，凑不到钥孔跟前：试错之后把镜头带过去，举镜就能看锁
+        if (ctx.rig.current.id === 'front') void ctx.rig.go('keyhole');
       }
     },
   });
@@ -463,11 +497,16 @@ export function buildFront(ctx: Ctx): void {
       lens.position.copy(LENS_AT);
       lens.scale.copy(LENS_S);
       lens.visible = lensIn;
+      const shut = (fraction: number) => {
+        for (const bolt of bolts) setBolt(bolt, 1 - fraction);
+        keyPivot.rotation.z = -Math.PI / 2 * (1 - fraction);
+      };
       const to = open ? DRAWER_OUT : 0;
       const knobTo = open ? -Math.PI / 2 : 0;
       if (instant) {
         drawer.position.z = to;
         knob.rotation.z = knobTo;
+        shut(open ? 0 : 1);
         return;
       }
       const z0 = drawer.position.z;
@@ -476,6 +515,7 @@ export function buildFront(ctx: Ctx): void {
       await tween(1.4, (k) => (drawer.position.z = z0 + (to - z0) * k), ease.inOut);
       sfx.clunk(0.6);
       await tween(0.35, (k) => (knob.rotation.z = k0 + (knobTo - k0) * k), ease.inOut);
+      await tween(.48, k => shut(open ? 1-k : k), ease.inOut);
       sfx.latch();
     },
   };

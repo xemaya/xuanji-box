@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { updateTweens } from './tween';
+import { cacheShadows, skipUnlitFragments } from './lighting';
+import { Resolution } from './resolution';
+import { Bloom } from './bloom';
 
 /** 调色终道：暗角、颗粒、透光镜的青色镜像、终章压暗 */
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
+    tGlow: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
     uLens: { value: 0 },
     uFade: { value: 1 },
@@ -20,16 +22,21 @@ const GradeShader = {
     /** 透光镜只染镜心一圈（第四关：镜外保留晨光的暖色），0 = 整屏染（前三关） */
     uLensMask: { value: 0 },
     uAspect: { value: 1 },
+    uLift: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
   `,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float uTime, uLens, uFade, uVignette, uAspect, uWarm, uLensMask;
+    uniform sampler2D tDiffuse, tGlow;
+    uniform float uTime, uLens, uFade, uVignette, uAspect, uWarm, uLensMask, uLift;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    vec3 sceneColor(vec2 uv) {
+      vec4 glow = texture2D(tGlow, uv);
+      return texture2D(tDiffuse, uv).rgb + glow.rgb * glow.a;
+    }
     void main() {
       vec2 c = vUv - 0.5;
       vec2 ca = vec2(c.x * uAspect, c.y);
@@ -37,11 +44,12 @@ const GradeShader = {
       // 镜面：边缘轻微桶形畸变 + 色散
       float k = uLens * 0.06 * r * r;
       vec2 uv = vUv + c * k;
-      vec3 col;
-      float ab = uLens * 0.0025 * (0.4 + r * 2.0);
-      col.r = texture2D(tDiffuse, uv + c * ab).r;
-      col.g = texture2D(tDiffuse, uv).g;
-      col.b = texture2D(tDiffuse, uv - c * ab).b;
+      vec3 col = sceneColor(uv);
+      if (uLens > 0.0) {
+        float ab = uLens * 0.0025 * (0.4 + r * 2.0);
+        col.r = sceneColor(uv + c * ab).r;
+        col.b = sceneColor(uv - c * ab).b;
+      }
 
       // 透光镜：去饱和后染成冷青，亮部保留
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -62,11 +70,15 @@ const GradeShader = {
       float v = smoothstep(1.02, 0.28, r * (1.0 + uLens * 0.18));
       col *= mix(1.0, v, 0.86 * uVignette);
 
+      // 暗部辅助只抬中低亮度，保留纯黑和金属高光。
+      col += uLift * min(col, vec3(0.16)) * (1.0 - smoothstep(0.1, 0.7, l));
       // 颗粒
       float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 91.7) - 0.5;
-      col += g * 0.018;
+      col += g * 0.009;
 
       gl_FragColor = vec4(max(col, 0.0) * uFade, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }
   `,
 };
@@ -78,18 +90,26 @@ export class Stage {
   /** 叠在主场景之上的"察看"层 */
   overlay = new THREE.Scene();
   overlayCamera: THREE.PerspectiveCamera;
+  private overlayPass: RenderPass;
   composer: EffectComposer;
-  bloom: UnrealBloomPass;
+  bloom: Bloom;
   grade: ShaderPass;
   time = 0;
   private updaters: ((dt: number, t: number) => void)[] = [];
   private last = performance.now();
   frames = 0;
+  paused = false;
+  interacting?: () => boolean;
+  private warm: 'edges' | 'room' | null = null;
+  afterUpdate?: (dt: number, t: number) => void;
+
+  private quality = new Resolution();
+  private qualityChanged = false;
 
   constructor(public canvas: HTMLCanvasElement) {
+    skipUnlitFragments();
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer = renderer;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -97,11 +117,15 @@ export class Stage {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.05, 200);
+    cacheShadows(this.scene, this.camera, canvas);
     this.overlayCamera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
     this.overlayCamera.position.set(0, 0, 4);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+    const studio = new RoomEnvironment();
+    this.scene.environment = pmrem.fromScene(studio, 0.03).texture;
+    studio.dispose();
+    pmrem.dispose();
     this.scene.environmentIntensity = 0.42;
     this.overlay.environment = this.scene.environment;
     this.overlay.environmentIntensity = 0.9;
@@ -109,30 +133,73 @@ export class Stage {
     this.scene.fog = new THREE.FogExp2(0x070504, 0.022);
 
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { samples: 4, type: THREE.HalfFloatType });
-    this.composer = new EffectComposer(renderer, rt);
+    this.composer = new EffectComposer(renderer);
+    // 后期只取颜色，察看层有自己的深度清除。
+    this.composer.readBuffer.resolveDepthBuffer = false;
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    const over = new RenderPass(this.overlay, this.overlayCamera);
+    const over = this.overlayPass = new RenderPass(this.overlay, this.overlayCamera);
     over.clear = false;
     over.clearDepth = true;
     this.composer.addPass(over);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.5, 0.7, 1.5);
+    this.bloom = new Bloom(size, 0.5, 0.7, 1.5);
     this.composer.addPass(this.bloom);
+    // 调色直接输出到屏幕，同一遍完成 ACES 和 sRGB。无需再交换两张全尺寸 HDR 图。
     this.grade = new ShaderPass(GradeShader);
+    this.grade.needsSwap = false;
     this.composer.addPass(this.grade);
-    this.composer.addPass(new OutputPass());
 
+    canvas.addEventListener('webglcontextlost', e => {
+      e.preventDefault();
+      const lost = document.createElement('dialog');
+      lost.className = 'title-picker';
+      const message = document.createElement('p');
+      message.textContent = '图像暂时中断了。重新载入后将从最近的存档继续。';
+      const restart = document.createElement('button');
+      restart.className = 'btn';
+      restart.textContent = '重新载入';
+      restart.onclick = () => location.reload();
+      lost.append(message, restart);
+      document.body.append(lost);
+      lost.showModal();
+      canvas.addEventListener('webglcontextrestored', () => lost.remove(), { once:true });
+    });
     window.addEventListener('resize', () => this.resize());
     this.resize();
   }
 
+  private resizeBuffer(layout = false): void {
+    this.qualityChanged = false;
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+    const low = document.body.classList.contains('economy');
+    const ratio = this.quality.ratio(w, h, window.devicePixelRatio, low);
+    // RenderPass、泛光、调色均不交换缓冲，只给真正画场景的那一张做多重采样。
+    const rt = this.composer.readBuffer;
+    const samples = this.quality.samples(low);
+    if (rt.samples !== samples) {
+      rt.samples = samples;
+      rt.dispose();
+    }
+    // 改 canvas.width 会同步等显卡，还会清掉已显示的帧。只在窗口布局变化时
+    // 重建输出画布，动态调节只改离屏场景，调色时一次放大到输出尺寸。
+    if (layout) this.renderer.setDrawingBufferSize(w, h, this.quality.ratio(w, h, window.devicePixelRatio, false));
+    else if (rt.width === w * ratio && rt.height === h * ratio) return;
+    this.composer.setPixelRatio(ratio);
+    if (layout) this.composer.setSize(w, h);
+  }
+
+  get sceneWidth(): number { return Math.floor(this.composer.readBuffer.width); }
+  get sceneHeight(): number { return Math.floor(this.composer.readBuffer.height); }
+
+  /** 行记打开期间保留原画面。下一帧再切画质，不触碰窥管等自定视野。 */
+  refreshQuality(): void {
+    this.quality.reset();
+    this.qualityChanged = true;
+  }
+
   resize(): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.composer.setSize(w, h);
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+    this.quality.reset();
+    this.resizeBuffer(true);
     for (const cam of [this.camera, this.overlayCamera]) {
       cam.aspect = w / h;
       cam.updateProjectionMatrix();
@@ -147,21 +214,87 @@ export class Stage {
     this.updaters.push(fn);
   }
 
-  /** 单步推进，供主循环与无头调试共用 */
-  step(dt: number): void {
+  /** 切关后等机位、灯位和矩阵都落定，才在暗场里预绘周边。 */
+  warmRoom(whole = false): void {
+    this.warm = whole ? 'room' : 'edges';
+    this.quality.interrupt();
+  }
+
+  private warmEdges() {
+    const { renderer, camera } = this;
+    const wide = camera.clone();
+    wide.clearViewOffset();
+    wide.fov = Math.min(120, camera.fov + 58);
+    // 走夜要绕遍书斋。俯看一遍，把身后的车场和镜案也算进来。
+    if (this.warm === 'room') {
+      wide.position.set(0, 65, 0);
+      wide.up.set(0, 0, -1);
+      wide.lookAt(0, 0, 0);
+      wide.aspect = 1;
+      wide.fov = 105;
+    }
+    wide.updateProjectionMatrix();
+    const rt = new THREE.WebGLRenderTarget(96, 64, { type: THREE.HalfFloatType, samples: this.composer.readBuffer.samples });
+    const prev = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(rt);
+      renderer.render(this.scene, wide);
+    } finally {
+      renderer.setRenderTarget(prev);
+      rt.dispose();
+    }
+  }
+
+  /**
+   * ?bg：帧率很低时（后台标签页、自动化测试几页同开）用不出图的子步把游戏时间补到和真实时间一样快。
+   * 正常游玩也填补短促掉帧（最多 160ms），长中断和切回前台不会跳过一整段演出。
+   */
+  catchUp = false;
+
+  /** 只推进时间、补间和更新器，不出图 */
+  private tick(dt: number): void {
     this.time += dt;
     updateTweens(dt);
     for (const u of this.updaters) u(dt, this.time);
+    this.afterUpdate?.(dt, this.time);
+  }
+
+  /** 单步推进，供主循环与无头调试共用 */
+  step(dt: number): void {
+    this.tick(dt);
     this.grade.uniforms.uTime.value = this.time;
+    this.grade.uniforms.uLift.value = document.body.classList.contains('light') ? 0.78 : 0;
+    this.grade.uniforms.tGlow.value = this.bloom.enabled ? this.bloom.renderTargetsHorizontal[0].texture : null;
+    this.overlayPass.enabled = this.overlay.visible;
     this.composer.render(dt);
+    if (this.warm) {
+      this.warmEdges();
+      this.warm = null;
+    }
     this.frames++;
   }
 
   start(): void {
     const loop = () => {
       const now = performance.now();
-      const dt = Math.min(0.05, (now - this.last) / 1000);
+      const real = (now - this.last) / 1000;
+      const dt = Math.min(0.05, real);
       this.last = now;
+      if (this.paused || (document.hidden && !this.catchUp)) {
+        this.quality.interrupt();
+        requestAnimationFrame(loop);
+        return;
+      }
+      if (this.qualityChanged || (!this.catchUp && !this.warm && this.quality.sample(real, !!this.interacting?.()))) this.resizeBuffer();
+      if (this.catchUp || real < 0.5) {
+        // 一帧最多补 1 秒，切回前台时不至于一口气跑掉半分钟
+        let rest = Math.min(this.catchUp ? 1 : 0.16, real) - dt;
+        while (rest > 1e-4) {
+          const d = Math.min(0.05, rest);
+          this.tick(d);
+          rest -= d;
+        }
+      }
       this.step(dt);
       requestAnimationFrame(loop);
     };

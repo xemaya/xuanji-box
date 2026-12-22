@@ -1,3 +1,4 @@
+import { enlargeTray } from './tray3';
 import * as THREE from 'three';
 import { ease, tween, wait } from '../../engine/tween';
 import { box, canvasTex, FONT_KAI, hitMat, shadowed } from '../mats';
@@ -143,7 +144,7 @@ export function setupXiaoxi(env: L3Env) {
       t.rotation.copy(p.rot);
       void wait(TILE_POOL.indexOf(k as never) * 0.05).then(() => settle(k, 0.3));
     });
-    hud.say('十二块卦牌摆进托盘。点一块拿起，再点机轮上的牌座放下。', 5);
+    hud.say('卦牌入盘。点牌再点座，或拖到座上。字小可放大牌架。', 5);
   };
 
   const pickUp = (k: number | null) => {
@@ -171,49 +172,78 @@ export function setupXiaoxi(env: L3Env) {
       }
     },
   });
-  tiles.forEach((t, k) => {
+  const selectTile = (k: number) => {
+    sfx.tick(.8);
+    pickUp(held === k ? null : k);
+    if (held !== null) hud.say(`拿起「${XIAOXI_NAME[held]}」。`, 2);
+  };
+  const put = (i: number) => {
+    if (!seats) {
+      if (inv.held === L3_ITEM.tiles) lay();
+      else hud.say('十二个牌座空着。卦牌在物品栏里：拿起来，点门前的漆盘。', 3.5);
+      return;
+    }
+    if (held === null) {
+      // 空手点有牌的座：把那块拿起来
+      const k = seats![i];
+      if (k !== null) {
+        sfx.tick(0.8);
+        pickUp(k);
+      } else hud.say('先从托盘里拿一块牌。', 2);
+      return;
+    }
+    const k = held;
+    const was = seats![i];
+    seats = placeTile(seats!, k, i);
+    save();
+    held = null;
+    paint();
+    sfx.click();
+    // 牌座上的字在这个机位里太小，放下时说一句是哪块进了哪一辰（只复述玩家刚做的，不评对错）。
+    // 十二座排满了再添一句该去合门（还是合门才验，这里不说对不对）：原来排满了什么也不说，不知道算不算完（冷玩 2026-12-12 #5）
+    const fullNow = seats.every((v) => v !== null);
+    hud.say(`「${XIAOXI_NAME[k]}」放进「${ZHI[i]}」座。${fullNow ? '十二个牌座排满了：扣上门槛上的门闩，合上阁门，看它认不认。' : ''}`, fullNow ? 5.5 : 2.2);
+    void settle(k);
+    if (was !== null && was !== k) void settle(was);
+  };
+  const rc = new THREE.Raycaster();
+  tiles.forEach((t,k) => {
     input.add(t.userData.hit as THREE.Mesh, {
       views: ['men'],
       enabled: () => can() && !!seats,
-      onClick: () => {
-        sfx.tick(0.8);
-        pickUp(held === k ? null : k);
+      onClick: () => selectTile(k),
+      onDrag: () => { if (held !== k) selectTile(k); },
+      onDragEnd: d => {
+        if (d.cancelled || d.click || held !== k) return;
+        rc.ray.copy(d.ray);
+        const hit = rc.intersectObjects(slotHits, false)[0];
+        if (hit) put(slotHits.indexOf(hit.object as THREE.Mesh));
       },
     });
   });
-  slotHits.forEach((h, i) => {
+  slotHits.forEach((h,i) => {
     input.add(h, {
       views: ['men'],
-      // 还没摆牌时也接：拿着卦牌直接点牌座，就照点托盘那样把牌摆开（冷玩里有人这么点了十来下没反应）
       enabled: () => can() && (!!seats || inv.has(L3_ITEM.tiles)),
-      onClick: () => {
-        if (!seats) {
-          if (inv.held === L3_ITEM.tiles) lay();
-          else hud.say('十二个牌座空着。卦牌在物品栏里：拿起来，点门前的漆盘。', 3.5);
-          return;
-        }
-        if (held === null) {
-          // 空手点有牌的座：把那块拿起来
-          const k = seats![i];
-          if (k !== null) {
-            sfx.tick(0.8);
-            pickUp(k);
-          } else hud.say('先从托盘里拿一块牌。', 2);
-          return;
-        }
-        const k = held;
-        const was = seats![i];
-        seats = placeTile(seats!, k, i);
-        save();
-        held = null;
-        paint();
-        sfx.click();
-        // 牌座上的字在这个机位里太小，放下时说一句是哪块进了哪一辰（只复述玩家刚做的，不评对错）
-        hud.say(`「${XIAOXI_NAME[k]}」放进「${ZHI[i]}」座。`, 2.2);
-        void settle(k);
-        if (was !== null && was !== k) void settle(was);
-      },
+      onClick: () => put(i),
     });
+  });
+  enlargeTray(ctx, () => ({ held, seats }), can, selectTile, put);
+
+  // 机轮本身（轮心、轮面、座外刻的时辰字）：兜底点区，点不中牌和牌座时回一句。
+  // 座外那一圈金字是时辰名、不是牌，冷玩时有人以为牌已经在上面；轮心点了也没反应（冷玩 2026-12-12 #9、#13）
+  const wheelFace = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.03, 24).rotateX(Math.PI / 2), hitMat());
+  wheelFace.position.z = 0.03;
+  jl.add(wheelFace);
+  input.add(wheelFace, {
+    views: ['men'],
+    fallback: true,
+    enabled: can,
+    onClick: () => {
+      if (seats) hud.say('机轮推不动：它跟着天梯走。牌座在轮心外头那一圈，座外的金字是各座的时辰。', 4.5);
+      else if (inv.has(L3_ITEM.tiles)) hud.say('十二个牌座空着。卦牌在物品栏里：拿起来，点门前的漆盘。', 3.5);
+      else hud.say('司辰机轮：一圈十二个牌座都空着，座外的金字刻的是各座的时辰。', 4.5);
+    },
   });
 
   // ---- 阁门：两扇槅扇，开着（透光的棂格，关上也看得见机轮）
@@ -342,6 +372,15 @@ export function setupXiaoxi(env: L3Env) {
     placard.rotation.y = Math.PI; // 字朝里，背面朝外
   }
   figure.visible = has(L3_FLAG.xiaoxi);
+  // 点木人：回一句（原来点了没反应；牌面朝里是有意的，诚实条件 4）
+  const figureHit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.5, 0.26), hitMat());
+  figureHit.position.set(0, 0.25, 0.03);
+  figure.add(figureHit);
+  input.add(figureHit, {
+    views: ['men'],
+    enabled: () => active() && has(L3_FLAG.xiaoxi) && !busy.on,
+    onClick: () => hud.say('小木人捧着一块牌，背面朝外，看不见写的什么。它在等自己的时辰。', 4.5),
+  });
 
   // 门闩：门槛正中一对铜门环、一根闩。门扇开着是侧面朝外，点不准，合门就点它
   const bolt = new THREE.Group();
@@ -395,7 +434,8 @@ export function setupXiaoxi(env: L3Env) {
           await tween(0.5, (k) => setDoor(1 - 0.75 * k), ease.in);
           sfx.deny();
           await tween(0.5, (k) => setDoor(0.25 + 0.75 * k), ease.out);
-          hud.say('阁门合到一半就顶住了，合不上。', 3);
+          // 只说错在哪一类（次序），不说哪一块（诚实条件 3）
+          hud.say('阁门合到一半就顶住了，合不上：十二块牌的次序还不对。', 4.5);
         }
         input.locked = false;
         busy.on = false;

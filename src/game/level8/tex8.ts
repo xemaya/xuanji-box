@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadChapterTexture as load } from '../chapterTextures';
 
 /**
  * 第八关自己的 AI 贴图（art/prompts.tsv 的 l8_*，art/process.py 转成 public/tex/l8_*.webp）。
@@ -7,28 +8,7 @@ import * as THREE from 'three';
  */
 export type L8Tex = 'l8_zaojing' | 'l8_yuechuang' | 'l8_jin' | 'l8_zhutai' | 'l8_zhuan';
 
-const loader = new THREE.TextureLoader();
-const cache = new Map<L8Tex, Promise<THREE.Texture | null>>();
-
-export function loadL8(name: L8Tex): Promise<THREE.Texture | null> {
-  let p = cache.get(name);
-  if (!p) {
-    p = new Promise((resolve) =>
-      loader.load(
-        `./tex/${name}.webp`,
-        (t) => {
-          t.colorSpace = THREE.SRGBColorSpace;
-          t.anisotropy = 8;
-          resolve(t);
-        },
-        undefined,
-        () => resolve(null),
-      ),
-    );
-    cache.set(name, p);
-  }
-  return p;
-}
+export const loadL8 = (name: L8Tex) => load(name);
 
 /** 贴图到了就换上 map（可选兼作凹凸），repeat 照给的 */
 export function useL8Tex(mat: THREE.MeshStandardMaterial, name: L8Tex, o: { repeat?: [number, number]; bump?: number } = {}): void {

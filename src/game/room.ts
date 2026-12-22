@@ -9,7 +9,7 @@ export interface Room {
   sky: Sky;
   /** 案上的小物件（第二关要往里添东西） */
   props: THREE.Group;
-  /** 压信的铜镇尺（第三关：它是漏箭的一截） */
+  /** 压信的铜镇尺 */
   weight: THREE.Group;
   /**
    * 夜色之外的另一层调子（第三关：夜深、烛短、天明）：各路光的倍率、四壁的色调、
@@ -60,7 +60,34 @@ export function buildRoom(ctx: Ctx): Room {
   table.position.y = -0.25;
   table.castShadow = false;
   scene.add(table);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0x020201 }));
+  // 全景会从窗下平视主案。案面下要看得见牙板、缩进的四足和横枨。
+  const under = new THREE.Group();
+  const frame = (x: number, y: number, z: number, w: number, h: number, d: number, material: THREE.Material = mats.woodDark) => {
+    const part = box(w, h, d, material, Math.min(.04, h / 5));
+    part.position.set(x, y, z);
+    under.add(part);
+  };
+  for (const end of [-1, 1]) {
+    const x = end * 8.35;
+    frame(x, -.95, 0, .4, .96, 10.15);
+    frame(x, -6.75, 0, .3, .29, 9.55);
+    frame(x, -6.23, 0, .24, .2, 9.55);
+    frame(0, -.88, end * 4.77, 16.7, .78, .39, mats.carved);
+    frame(0, -1.29, end * 4.77, 16.7, .12, .45);
+    for (const side of [-1, 1]) {
+      const z = side * 4.77;
+      frame(x, -4.74, z, .57, 8.5, .57);
+      frame(x, -8.78, z, .62, .26, .62, mats.bronzeDark);
+      frame(x, -1.55, z, .62, .16, .62, mats.bronzeDark);
+      for (let i = 0; i < 3; i++) frame(x - end * .66, -1.38 - .16*i, z, 1.25 - .28*i, .18, .26);
+    }
+  }
+  scene.add(under);
+  const floorTex = mats.tex.table.clone();
+  floorTex.wrapS = floorTex.wrapT = THREE.MirroredRepeatWrapping;
+  floorTex.repeat.set(11, 16);
+  floorTex.needsUpdate = true;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ map: floorTex, color: 0x251e19 }));
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -9;
   scene.add(floor);
@@ -254,10 +281,17 @@ export function buildRoom(ctx: Ctx): Room {
       const x = c.width - 70 - i * 62;
       [...ln].forEach((ch, j) => g.fillText(ch, x, 110 + j * 44));
     });
+    g.fillStyle = '#9c3524';
+    g.fillRect(45, 563, 64, 88);
+    g.strokeStyle = '#f2d8ad';
+    g.strokeRect(49, 567, 56, 80);
+    g.fillStyle = '#f2d8ad';
+    g.fillText('璇', 77, 601);
+    g.fillText('玑', 77, 638);
     const tex = canvasTex(c);
     const letter = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.4), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
     letter.rotation.set(-Math.PI / 2, 0, -0.28);
-    letter.position.set(3.8, 0.012, 3.0);
+    letter.position.set(3.64, 0.012, 2.1);
     letter.receiveShadow = true;
     scene.add(letter);
     // 镇尺：一条扁铜尺，两头收一道金线
@@ -269,29 +303,42 @@ export function buildRoom(ctx: Ctx): Room {
       cap.position.set(sx * 0.46, 0.0435, 0);
       weight.add(cap);
     }
-    weight.position.set(4.05, 0, 2.05);
+    weight.position.set(3.88, 0, 1.16);
     weight.rotation.y = 0.28;
     scene.add(shadowed(weight));
 
     // 信的机位与拾取
-    ctx.rig.add({ id: 'desk', parent: 'overview', target: new THREE.Vector3(3.8, 0, 3.0), yaw: 0.25, pitch: 1.05, dist: 5.2, yawRange: 0.5, pitchMin: 0.7, pitchMax: 1.3, label: '案头' });
-    if (ctx.state.has('got_letter')) {
+    ctx.rig.add({ id: 'desk', parent: 'overview', target: new THREE.Vector3(3.64, 0, 2.1), yaw: 0.25, pitch: 1.05, dist: 5.2, yawRange: 0.5, pitchMin: 0.7, pitchMax: 1.3, label: '案头' });
+    const chest = new THREE.Box3(new THREE.Vector3(-2.22, .32, -1.73), new THREE.Vector3(2.22, 3.46, 1.73));
+    const block = new THREE.Vector3();
+    const visibleAt = (ray: THREE.Ray, distance: number) => !ray.intersectBox(chest, block) || block.distanceTo(ray.origin) > distance;
+    const available = () => !ctx.state.has('l2_start') && ['overview', 'desk'].includes(ctx.rig.current.id);
+    const read = () => {
+      if (ctx.state.has('got_letter')) {
+        ctx.inv.click('letter');
+        return;
+      }
+      ctx.sfx.paper();
       letter.visible = false;
-    } else {
-      ctx.input.add(letter, {
-        views: ['overview'],
-        // 只在总览、案头机位能拿：各面的近观里，射线会穿过匣子点到后面案上的信，抢掉点匣面
-        enabled: () => ctx.rig.current.id === 'overview' || ctx.rig.current.id === 'desk',
-        onClick: () => {
-          ctx.input.remove(letter);
-          letter.visible = false;
-          ctx.state.set('got_letter');
-          ctx.inv.add('letter', true);
-          ctx.sfx.paper();
-          void ctx.hud.showNote(ITEMS.letter.note!).then(() => ctx.hud.say('信已收起。随时可以在右侧取出重读。', 4));
-        },
+      ctx.state.batch(() => {
+        ctx.state.set('got_letter');
+        ctx.inv.add('letter', true);
       });
-    }
+      void ctx.hud.showNote(ITEMS.letter.note!).then(() => {
+        ctx.hud.say(ctx.inv.has('lens') ? '信纸上似乎还留着另一层墨迹。' : '信已收好。朱雀下方，有一只上闩的暗屉。', 5);
+      });
+    };
+    letter.visible = !ctx.state.has('got_letter') && !ctx.state.has('l2_start');
+    ctx.stage.onUpdate(() => { if (ctx.state.has('l2_start')) letter.visible = false; });
+    for (const target of [letter, weight]) ctx.input.add(target, {
+      views: ['overview'], enabled: available, visibleAt, onClick: read,
+      onHover: on => { letter.material.emissive.setHex(on ? 0x432711 : 0); },
+    });
+    for (const [item, text] of [
+      [scroll, '一卷寻常字帖。朱绳打的结，还是师父的手法。'],
+      [brush, '笔尖的墨早干了。我给师父磨过许多年的墨。'],
+      [ink, '砚池里留着浅浅的一圈墨痕。'],
+    ] as const) ctx.input.add(item, { views: ['overview'], enabled: available, visibleAt, onClick: () => ctx.hud.say(text, 3) });
   }
 
   // ---- 浮尘 ----
@@ -313,7 +360,6 @@ export function buildRoom(ctx: Ctx): Room {
   // ---- 终章的星空 ----
   const sky = buildSky();
   scene.add(sky.group);
-  const bufSize = new THREE.Vector2();
 
   stage.onUpdate((dt, t) => {
     for (const c of candles) {
@@ -330,7 +376,7 @@ export function buildRoom(ctx: Ctx): Room {
       p.setX(i, p.getX(i) + Math.sin(t * 0.3 + dseed[i]) * dt * 0.03);
     }
     p.needsUpdate = true;
-    sky.update(dt, t, stage.renderer.getDrawingBufferSize(bufSize).y);
+    sky.update(dt, t, stage.sceneHeight);
   });
 
   let nightDim = 1;
@@ -339,6 +385,7 @@ export function buildRoom(ctx: Ctx): Room {
   const base = { key: key.intensity, moon: moon.intensity, fill: fill.intensity, hemi: hemi.intensity, env: scene.environmentIntensity };
   const apply = () => {
     const k = night;
+    under.visible = k < .98;
     nightDim = 1 - 0.55 * k;
     key.intensity = base.key * (1 - 0.86 * k) * mood.key;
     fill.intensity = base.fill * (1 - 0.7 * k) * mood.fill;

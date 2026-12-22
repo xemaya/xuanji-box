@@ -161,7 +161,11 @@ export interface Sky {
    * 窥管里不画星名、连线、斗口延长线、引路弧；北辰、角宿和周围的星一样亮；镜下（lens 0..1）只多出一批暗星。
    * guestHere：客星在不在这片天里（定过时才在）；它在镜下和别的暗星画法一样。flare：终章开头客星耀发
    */
-  setSight(on: boolean, lens?: number, guestHere?: boolean, flare?: number): void;
+  /**
+   * pulse：客星在镜下的明暗呼吸（1 = 不呼吸）。第二关寻星靠它把客星从暗星里认出来——
+   * 只改明暗，不改位置、不改大小、不发光（2026-12-20 用户定）。
+   */
+  setSight(on: boolean, lens?: number, guestHere?: boolean, flare?: number, pulse?: number): void;
   /** 客星的方向（天球自身坐标系） */
   guest: THREE.Vector3;
   /** 客星在平常（非窥管）视角下的亮度，终章用 */
@@ -531,6 +535,7 @@ export function buildSky(): Sky {
   let guestHere = false;
   let guestFlare = 0;
   let guestNight = 0;
+  let guestPulse = 1;
   let sightK = 1;
   let drift = true;
   const C0 = new THREE.Vector3(0, 0.5, 0);
@@ -562,8 +567,9 @@ export function buildSky(): Sky {
     // 镜下暗星：只在窥管里、举镜才有；客星和它们一个画法，只在定过时的那片天里（H7）
     faintMat.opacity = sight ? lens : 0;
     faintMat.size = 0.32 * sightK;
-    guestFaintMat.opacity = sight && guestHere ? lens : 0;
-    guestFaintMat.size = faintMat.size;
+    guestFaintMat.opacity = sight && guestHere ? lens * guestPulse : 0;
+    // 客星比镜下暗星大一号：2026-12-20 用户定「慢慢明暗」，要一眼能在暗星里认出来
+    guestFaintMat.size = faintMat.size * 1.8;
     guestMat.opacity = sight ? guestFlare : guestNight * night;
     // 仪里的天是整个天球，不画地平遮挡（H9）；山脊和方位字都不要了
     ground.visible = false;
@@ -606,11 +612,12 @@ export function buildSky(): Sky {
       group.quaternion.setFromAxisAngle(poleDir, theta);
       place();
     },
-    setSight(on: boolean, l = 0, here = false, fl = 0) {
+    setSight(on: boolean, l = 0, here = false, fl = 0, pulse = 1) {
       sight = on;
       lens = l;
       guestHere = here;
       guestFlare = fl;
+      guestPulse = pulse;
       apply();
     },
     update(dt: number, t: number, bufferHeight: number) {

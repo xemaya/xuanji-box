@@ -159,6 +159,7 @@ export const L6_FLAG = {
 export const L6_SAVE = {
   /** 认出过的侧鼓（六位，悬停显示律名用） */
   sides: 'l6_sides',
+  phrase: 'l6_phrase',
 } as const;
 
 export const L6_ITEM = { slip: 'pudu', qing: 'qing', huangzhong: 'huangzhong' } as const;
@@ -187,8 +188,9 @@ export interface L6Scene {
 export function sceneFromFlags(has: Has): L6Scene {
   const shu = has(L6_FLAG.shu);
   const got = has(L6_FLAG.qingGot);
-  const hung = has(L6_FLAG.qing);
   const done = has(L6_FLAG.sheng);
+  // 旧档可能用同律的钟声奏完了五声句，磬仍在手里。结局要让磬应声。
+  const hung = has(L6_FLAG.qing) || done;
   const lidOpen = shu && !got;
   return {
     slipOnTable: !has(L6_FLAG.slip) || has(L6_FLAG.finale),
@@ -198,7 +200,7 @@ export function sceneFromFlags(has: Has): L6Scene {
     qingInHand: got && !hung,
     huangzhongUp: done,
     phase: !shu ? 'shu' : !done ? 'sheng' : 'done',
-    listening: !lidOpen && !done,
+    listening: !done && (!shu || hung),
   };
 }
 
@@ -213,18 +215,25 @@ export function hintsL6(has: Has): string[] {
     return ['架旁的小几上搁着一枚木牍，拿起来看看。', '木牍正面一行数，像是师父记的曲谱。'];
   if (!has(L6_FLAG.shu))
     return [
-      '谱上的数，案沿哪一句里也有数？敲一口钟，看候气案上哪根管口飞灰、案沿哪个字亮。',
-      '案沿说黄钟之数八十一。三分去一是多少？在案沿那一圈上从黄钟数到第八个，黄钟自己算一个；照你的数法一路数下去，最后停在仲吕了吗？' +
-        (has(L6_FLAG.side) ? '' : '有的音在钟的正面找不到——钟的侧面还有一只小鸟。'),
+      '谱上的数，案沿哪一句里也有数？六口钟两面各有一声：正鼓一声，侧鼓（小鸟纹）还有一声。敲一口，看哪根管口飞灰、案沿哪个字亮。',
+      '案沿说黄钟之数八十一，又写「去一取三分之二，益一取三分之四」「本律算第一个」。照这两句把数算下去，再在案沿那一圈上数出律名；最后停在仲吕了吗？',
       SHU_HINT3,
     ];
   if (!has(L6_FLAG.qingGot)) return ['铜盖转开了，案心里卧着什么。', '一具玉磬，拿起来。'];
   if (!has(L6_FLAG.qing))
-    return ['架端那只空钩是挂什么的？', '把磬挂上空钩，敲一下，看它是哪一律。', '把磬（物品栏）拖到架端的空钩上，敲一下：林钟管灰飞。'];
+    return ['架端那只空钩是挂什么的？', '把磬挂上空钩，敲一下，看它是哪一律。', '在物品栏里点一下磬，再点架端的空钩，把它挂上；敲一下：林钟管灰飞。'];
   if (!has(L6_FLAG.back)) return ['谱牍正面末尾那行小字：「余音在背」。', '把谱牍翻过来看。'];
   return [
     '以磬为宫：磬是哪一律？',
     '磬股上那句是五声怎么生的，生法和案沿说的一样（隔八），从宫数起：宫生徵，徵生商……',
     SHENG_HINT3,
   ];
+}
+
+/** 演奏到一半只存已听见的律名。不能把一整句越过判定，也不能把前句带到下一句。 */
+export function resumePhrase(scene: L6Scene, value: unknown): Lock {
+  const slots = (value as Lock | null)?.slots;
+  const valid = scene.listening && scene.phase === (value as Lock | null)?.phase &&
+    Array.isArray(slots) && slots.length < SLOTS && slots.every(lu => Number.isInteger(lu) && lu >= 0 && lu < LU.length);
+  return { phase: scene.phase, slots: valid ? [...slots] : [] };
 }

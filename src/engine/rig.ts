@@ -35,9 +35,20 @@ export class Rig {
   private gYaw = 0;
   private gPitch = 0.4;
   private gDist = 12;
+  private followTime = 0;
   onChange: ((v: ViewDef, prev: ViewDef | null) => void)[] = [];
   /** 镜头抖动（终章用） */
   shake = 0;
+  steady = false;
+
+  recenter(): void {
+    if (this.busy || this.override) return;
+    const v = this.current;
+    this.gYaw = this.yaw + wrapPi(v.yaw - this.yaw);
+    this.gPitch = v.pitch;
+    this.gDist = v.dist;
+    this.target.copy(v.target);
+  }
   /** 临时接管相机（窥管视角）。设了它，机位就不再摆相机 */
   override: ((cam: THREE.PerspectiveCamera, dt: number, time: number) => void) | null = null;
 
@@ -67,7 +78,7 @@ export class Rig {
     for (const f of this.onChange) f(v, prev);
   }
 
-  async go(id: string, dur = 1.0): Promise<void> {
+  async go(id: string, dur = 1.0, keepBearing = true): Promise<void> {
     const v = this.views.get(id);
     if (!v || this.busy) return;
     if (v === this.current) return;
@@ -83,7 +94,7 @@ export class Rig {
     const d0 = this.dist;
     // 回到自由环绕的总览时保留当前朝向，别把玩家硬掰回正面
     const free = v.yawRange === Infinity;
-    const y1 = free ? y0 : y0 + wrapPi(v.yaw - y0);
+    const y1 = free && keepBearing ? y0 : y0 + wrapPi(v.yaw - y0);
     await tween(
       dur,
       (k) => {
@@ -145,13 +156,15 @@ export class Rig {
     this.gDist = clamp(this.gDist, v.distMin ?? v.dist * 0.72, v.distMax ?? v.dist * 1.15);
   }
 
-  update(dt: number, time: number): void {
+  update(dt: number, time: number, dragging = false): void {
     if (this.override) {
       this.override(this.camera, dt, time);
       return;
     }
+    // 按住时跟手，松开后的几帧收完余量。回正、演出和普通滚轮仍用原来的缓动。
+    this.followTime = dragging ? 0.1 : Math.max(0, this.followTime - dt);
     if (!this.busy) {
-      const k = 1 - Math.exp(-dt * 9);
+      const k = 1 - Math.exp(-dt * (this.followTime > 0 ? 38 : 9));
       this.yaw += (this.gYaw - this.yaw) * k;
       this.pitch += (this.gPitch - this.pitch) * k;
       this.dist += (this.gDist - this.dist) * k;
@@ -167,6 +180,7 @@ export class Rig {
       this.target.y + this.dist * Math.sin(this.pitch),
       this.target.z + this.dist * Math.cos(this.yaw) * cp,
     );
+    if (this.steady) { cam.lookAt(this.target); return; }
     // 极轻的呼吸感
     cam.position.x += Math.sin(time * 0.31) * 0.012;
     cam.position.y += Math.sin(time * 0.23 + 1.3) * 0.01;

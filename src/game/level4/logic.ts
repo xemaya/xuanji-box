@@ -470,7 +470,7 @@ export function hintsL4(has: Has): string[] {
   if (has(L4_FLAG.finale)) return [];
   if (!has(L4_FLAG.hang))
     return [
-      '车棚里那辆独辕车，车厢右侧那块板能放下来。拉板上的铜环，看看车厢里的齿轮。',
+      '车棚里那辆独辕车，车厢后面是两扇对开的门。拉门上的铜环，看看车厢里的齿轮。',
       '车一转弯就顶住、弹回来：辕下两根绳交叉着——左边滑轮的绳拴在右边那只小平轮上。后门左扇里面刻着该怎样：「左折，右小平轮落」。',
       '点一只小平轮上的挂钩，两根绳对调过来；再点一只足轮往那边试折：外侧那只落下、木仙人不动，「咔」一声就修好了。',
     ];
@@ -503,8 +503,9 @@ export function hintsL4(has: Has): string[] {
   // 提示三档：前两档给方向（试车记怎么读、规律是什么），第三档才给具体走法（G5 评审：开路、入台都要看到最后一档，太陡）
   if (!has(L4_FLAG.lu))
     return [
-      '试车记就是一条路线，一句一段：「仙人在辕右，鼓四」「右轮落，折，仙人背辕，鼓四」「止于台门，下撑」。先对第一句：木仙人指南，要它在车辕的右手边，车头该朝哪？鼓车一步敲一声。',
-      '「仙人在辕右」是车头向东。「右轮落，折」就是车厢后门里刻的「左折，右小平轮落」：垫左轮，原地往左折，不是弧；折完木仙人在车辕背后。路上弧过的话木仙人会偏，到台门前它要正对门楣的「午」。',
+      // 2026-12-21：起手车头本来就朝东，「仙人在辕右」不必换算——不再教它，只留路线本身（第一波：删掉不承重的读法）
+      '试车记就是一条路线，一句一段：「仙人在辕右，鼓四」「右轮落，折，仙人背辕，鼓四」「止于台门，下撑」。鼓车一步敲一声，照卷面一段段走。',
+      '「右轮落，折」就是车厢后门里刻的「左折，右小平轮落」：垫左轮，原地往左折，不是弧；折完车头朝北（仙人背对车辕）。路上弧过的话木仙人会偏，到台门前它要正对门楣的「午」。',
       '向东走四步（点四次往前的直路），点左轮垫轫、点往前折的那条（左折，不是弧），再向北走四步，停在台门前的石板上，点车撑。路上弧过的话木人会偏：点「悔一步」退回去，或「回起点」重走，木人跟着回正。',
     ];
   return [
@@ -512,4 +513,55 @@ export function hintsL4(has: Has): string[] {
     '弧一次，木仙人就偏一格；车头往另一边转的弧能把它拨回来——一左一右，偏的就相消了。车头要掉半圈，这半圈只能靠原地折，而折只能在石板上。',
     '先向北走四步，到东边那条石板上：垫右轮、点往后折的那条，再垫左轮、点往前折的那条，车头掉向南。往后退一步，点往西北倒过去的那条弧；再退两步，点往前弯回来的那条弧，然后一路退进台。',
   ];
+}
+
+/** 读档只接受落在车场里且车厢、辕均未穿墙的整格姿态。 */
+export function savedPose(value: unknown, field: Field): Pose | null {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every(Number.isSafeInteger)) return null;
+  const [x, y, h, e] = value;
+  if (x < field.x0 || x >= field.x0 + field.W || y < field.y0 || y >= field.y0 + field.H || h < 0 || h > 3 || e < 0 || e > 3) return null;
+  const pose: Pose = [x, y, h, e];
+  return collide(field, poseAt(pose, '进', 0)) ? null : pose;
+}
+
+/** 提示最后一档从玩家当前的位置算。只列下一步，不以答案给路线着色。 */
+export function routeFrom(pose: Pose, dock: boolean): Move[] | null {
+  const field = dock ? L4_DOCK : L4_YARD_HITCHED;
+  const solved = dock ? dockSolved : plateOpens;
+  if (solved(pose)) return [];
+  const fixed = dock ? DOCK_SOLUTION : ROUTE;
+  let s: Pose = dock ? DOCK_START : [...XIAONAN, 0];
+  for (let i = 0; i < fixed.length; i++) {
+    if (s.join() === pose.join()) return fixed.slice(i);
+    s = endPose(s, fixed[i]);
+  }
+  const seen = new Set([pose.join()]);
+  const todo: [Pose, Move[]][] = [[pose, []]];
+  for (let i = 0; i < todo.length; i++) {
+    const [at, path] = todo[i];
+    for (const move of MOVES) {
+      const dest = endPose(at, move);
+      if (seen.has(dest.join()) || !tryMove(field, at, move).ok) continue;
+      seen.add(dest.join());
+      const step = [...path, move];
+      if (solved(dest)) return step;
+      todo.push([dest, step]);
+    }
+  }
+  return null;
+}
+
+export const roadDirection = (pose: Pose) => `车辕朝${'北东南西'[pose[2]]}　木人指${'北东南西'[figureDir(pose[2], pose[3]) / 6]}`;
+export function instruction(pose: Pose, dock: boolean) {
+  const path = routeFrom(pose, dock);
+  if (!path) return '这里转不开了。可悔一步，或点两次「回起点」重走这一程。';
+  const move = path[0];
+  if (!move) return dock ? '车已到位。' : '已到台门，点车尾的车撑。';
+  const side = chockSide(move);
+  const count = path.findIndex(m => m !== move);
+  const n = count < 0 ? path.length : count;
+  const how = side ? `垫${side === 'L' ? '左' : '右'}轮，向${forward(move) ? '前' : '后'}折一次` :
+    isArc(move) ? `撤下轫，沿${move[0]}弧${forward(move) ? '前进' : '后退'}` :
+    `撤下轫，直${move}${cnNum(n)}步`;
+  return `${roadDirection(pose)}。从这里${how}。可在「试走」里看车影，走完再看下一步。`;
 }

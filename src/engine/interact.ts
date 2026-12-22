@@ -13,13 +13,19 @@ export interface DragCtx {
   totalDy: number;
   /** 松手时：这一下算单击（之后紧跟着 onClick）。onDragEnd 据此别起和 onClick 打架的回弹动画 */
   click?: boolean;
+  /** 系统手势或第二根手指接管，不能当作一次点击。 */
+  cancelled?: boolean;
 }
 
 export interface Interactable {
+  /** 稳定的机关名。自动验收可从物件投影定位，不依赖压缩后的函数或世界坐标。 */
+  name?: string;
   /** 在哪些机位下可操作（含其子机位）。缺省 = 任何近观机位 */
   views?: string[];
   enabled?: () => boolean;
   cursor?: string;
+  /** 额外遮挡判定，例如案上的信不能透过匣身拿到。 */
+  visibleAt?: (ray: THREE.Ray, distance: number) => boolean;
   onClick?: (ctx: DragCtx) => void;
   onDragStart?: (ctx: DragCtx) => void;
   onDrag?: (ctx: DragCtx) => void;
@@ -39,7 +45,6 @@ interface Zone {
 
 const _plane = new THREE.Plane();
 const _v = new THREE.Vector3();
-const _v2 = new THREE.Vector3();
 
 /** 射线与"过 origin、法线为 normal 的平面"的交点 */
 export function rayOnPlane(ray: THREE.Ray, origin: THREE.Vector3, normal: THREE.Vector3, out: THREE.Vector3): boolean {
@@ -128,8 +133,11 @@ export class Input {
     ctx: DragCtx | null;
     moved: boolean;
   } | null = null;
-  private pinch: { d: number } | null = null;
+  private pinch: { d: number; push: number; backed: boolean } | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
+  get dragging(): boolean {
+    return !this.locked && !this.overlayHandler && (!!this.down?.moved || !!this.pinch);
+  }
   /** 已经拉到最远之后还在往外滚的量（像素）：够了才退一级 */
   private wheelPush = 0;
   private wheelLast = 0;
@@ -144,6 +152,7 @@ export class Input {
     up(click: boolean, ray: THREE.Ray): void;
   } | null = null;
   overlayCamera: THREE.Camera | null = null;
+  onBack: (() => void) | null = null;
   onBackground: (() => void) | null = null;
   /**
    * 整屏拖拽被别人接管（窥管视角）：设了它，拖动不再环视也不再拾取，位移全交给它。
@@ -159,10 +168,17 @@ export class Input {
     el.addEventListener('pointerdown', (e) => this.onDown(e));
     el.addEventListener('pointermove', (e) => this.onMove(e));
     el.addEventListener('pointerup', (e) => this.onUp(e));
-    el.addEventListener('pointercancel', (e) => this.onUp(e));
+    el.addEventListener('pointercancel', e => this.cancel(e.pointerId));
+    el.addEventListener('lostpointercapture', e => this.cancel(e.pointerId));
+    el.addEventListener('pointerleave', () => this.setHovered(null));
+    window.addEventListener('blur', () => this.cancel());
+    rig.onChange.push(() => {
+      this.setHovered(null);
+      el.style.cursor = '';
+    });
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      if (!this.locked && !this.overlayHandler) this.rig.back();
+      if (!this.locked) this.onBack?.();
     });
     el.addEventListener(
       'wheel',
@@ -215,23 +231,35 @@ export class Input {
   private setRay(e: { clientX: number; clientY: number }, cam: THREE.Camera): THREE.Ray {
     const r = this.stage.canvas.getBoundingClientRect();
     this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    // 与 GradeShader 中镜缘的桶形畸变同向取样，否则镜下越靠边越点不准。
+    const lens = this.stage.grade.uniforms.uLens.value as number;
+    if (lens) {
+      const x = this.ndc.x * r.width / r.height;
+      this.ndc.multiplyScalar(1 + 0.015 * lens * (x * x + this.ndc.y * this.ndc.y));
+    }
     this.ray.setFromCamera(this.ndc, cam);
     return this.ray.ray;
   }
 
   private viewActive(ia: Interactable): boolean {
-    if (ia.enabled && !ia.enabled()) return false;
     let v: string | null = this.rig.current.id;
-    if (!ia.views) return this.rig.current.parent !== null;
+    if (!ia.views) return this.rig.current.parent !== null && (!ia.enabled || ia.enabled());
     while (v) {
-      if (ia.views.includes(v)) return true;
+      if (ia.views.includes(v)) return !ia.enabled || ia.enabled();
       v = this.rig.views.get(v)?.parent ?? null;
     }
     return false;
   }
 
   private pick(): { ia: Interactable; hit: THREE.Intersection; obj: THREE.Object3D } | null {
-    const hits = this.ray.intersectObjects(this.targets, true);
+    // 先排除休眠机关。对整间书斋的雕花、齿轮求交后才查机位，在后几关会拖慢悬停。
+    const candidates = this.targets.filter(obj => {
+      const ia = obj.userData.ia as Interactable | undefined;
+      if (!ia || !this.viewActive(ia)) return false;
+      for (let o: THREE.Object3D | null = obj; o; o = o.parent) if (!o.visible) return false;
+      return true;
+    });
+    const hits = this.ray.intersectObjects(candidates, true);
     let spare: { ia: Interactable; hit: THREE.Intersection; obj: THREE.Object3D } | null = null;
     for (const hit of hits) {
       let o: THREE.Object3D | null = hit.object;
@@ -242,7 +270,7 @@ export class Input {
       // 可操作物可以套着可操作物（匣顶小仪里的三环）：里层不响应时，轮到外层
       for (; o; o = o.parent) {
         const ia = o.userData.ia as Interactable | undefined;
-        if (ia && this.viewActive(ia)) {
+        if (ia && this.viewActive(ia) && (!ia.visibleAt || ia.visibleAt(this.ray.ray, hit.distance))) {
           if (!ia.fallback) return { ia, hit, obj: o };
           spare ??= { ia, hit, obj: o };
           break;
@@ -270,27 +298,54 @@ export class Input {
     return best;
   }
 
+  /** 从物品栏拖到场景，走与选中后点按相同的判定。不能隔着空处或叠层装配。 */
+  useAt(x: number, y: number): boolean {
+    if (this.locked || this.overlayHandler || this.grab || this.rig.busy || this.down) return false;
+    const ray = this.setRay({ clientX: x, clientY: y }, this.stage.camera);
+    const p = this.pick();
+    if (!p || (!p.ia.onClick && !p.ia.onDragEnd)) return false;
+    const ctx = { ray: ray.clone(), point: p.hit.point.clone(), object: p.hit.object, dx: 0, dy: 0, totalDx: 0, totalDy: 0, click: true };
+    p.ia.onDragStart?.(ctx);
+    p.ia.onDragEnd?.(ctx);
+    p.ia.onClick?.(ctx);
+    return true;
+  }
+
+  cancel(id?: number): void {
+    if (id === undefined) this.pointers.clear();
+    else this.pointers.delete(id);
+    if (this.pointers.size < 2) this.pinch = null;
+    const d = this.down;
+    if (!d || (id !== undefined && d.id !== id)) return;
+    this.down = null;
+    this.setHovered(null);
+    if (this.overlayHandler && this.overlayCamera) {
+      this.overlayHandler.up(false, this.setRay({ clientX: d.lx, clientY: d.ly }, this.overlayCamera).clone());
+    } else if (d.ia && d.ctx) {
+      d.ctx.click = false;
+      d.ctx.cancelled = true;
+      d.ia.onDragEnd?.(d.ctx);
+    } else this.grab?.end?.(false);
+  }
+
   private onDown(e: PointerEvent): void {
-    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()];
-      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) };
-      // 第一指可能已经抓起了东西（齿轮离桩悬着、摇柄转到一半）：先按「松手、没点中」收尾，再进捏合
-      const d = this.down;
-      this.down = null;
-      if (d && !this.locked) {
-        if (this.overlayHandler && this.overlayCamera) this.overlayHandler.up(false, this.setRay({ clientX: d.lx, clientY: d.ly }, this.overlayCamera).clone());
-        else if (d.ia && d.ctx) d.ia.onDragEnd?.(d.ctx);
-        else if (this.grab) this.grab.end?.(false);
-      }
-      return;
-    }
-    if (e.button !== 0) return;
+    if (e.button !== 0 || this.locked || this.stage.paused || (this.rig.busy && !this.overlayHandler)) return;
+    if (this.pointers.size >= 2) return;
     try {
       this.stage.canvas.setPointerCapture(e.pointerId);
     } catch {
       /* 合成事件没有真实指针可捕获 */
     }
+    if (this.pointers.size === 1 && !this.pointers.has(e.pointerId)) {
+      const [first] = this.pointers;
+      this.cancel();
+      this.pointers.set(...first);
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const a = first[1];
+      this.pinch = { d: Math.hypot(a.x - e.clientX, a.y - e.clientY), push: 0, backed: false };
+      return;
+    }
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.down = { id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), ia: null, ctx: null, moved: false };
     if (this.locked) return;
 
@@ -311,12 +366,17 @@ export class Input {
 
   private onMove(e: PointerEvent): void {
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (this.pinch && this.pointers.size === 2) {
+    if (this.stage.paused) return;
+    if (this.pinch && this.pointers.size === 2 && this.pointers.has(e.pointerId)) {
       const [a, b] = [...this.pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       if (!this.locked && !this.overlayHandler) {
         const end = this.rig.zoom((this.pinch.d - d) * 0.004);
-        if (end && this.pinch.d - d > 6 && this.rig.current.parent) this.rig.back();
+        this.pinch.push = end ? this.pinch.push + (this.pinch.d - d) : 0;
+        if (this.pinch.push > 35 && !this.pinch.backed && this.rig.current.parent) {
+          this.pinch.backed = true;
+          this.rig.back();
+        }
       }
       this.pinch.d = d;
       return;
@@ -330,7 +390,7 @@ export class Input {
     const dy = e.clientY - d.ly;
     d.lx = e.clientX;
     d.ly = e.clientY;
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) d.moved = true;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > (e.pointerType === 'touch' ? 9 : 6)) d.moved = true;
     if (this.locked) return;
     if (this.overlayHandler) {
       this.overlayHandler.move(dx, dy);
@@ -342,7 +402,10 @@ export class Input {
       d.ctx.dy = dy;
       d.ctx.totalDx = e.clientX - d.x;
       d.ctx.totalDy = e.clientY - d.y;
-      if (d.moved) d.ia.onDrag?.(d.ctx);
+      if (d.moved) {
+        if (d.ia.onDrag) d.ia.onDrag(d.ctx);
+        else if (!d.ia.onDragStart && !d.ia.onDragEnd && this.rig.current.orbit !== false) this.rig.orbit(dx, dy);
+      }
     } else if (this.grab) {
       this.grab.move(dx, dy);
     } else if (this.rig.current.orbit !== false) {
@@ -356,7 +419,7 @@ export class Input {
     const d = this.down;
     if (!d || d.id !== e.pointerId) return;
     this.down = null;
-    const click = !d.moved && performance.now() - d.t < 600;
+    const click = !d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < (e.pointerType === 'touch' ? 10 : 7) && performance.now() - d.t < 700;
     if (this.locked) return;
     if (this.overlayHandler && this.overlayCamera) {
       this.overlayHandler.up(click, this.setRay(e, this.overlayCamera).clone());
@@ -399,7 +462,7 @@ export class Input {
     const p = this.pick();
     this.setHovered(p ? p.ia : null);
     if (p) {
-      el.style.cursor = p.ia.cursor ?? 'pointer';
+      el.style.cursor = p.ia.cursor ?? (p.ia.onDrag ? 'grab' : 'pointer');
       return;
     }
     el.style.cursor = this.pickZone() ? 'zoom-in' : '';

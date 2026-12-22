@@ -11,6 +11,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5184",
     "typecheck": "tsc --noEmit",
+    "test": "node --no-warnings tools/qa/check.mjs",
+    "test:play": "npm run build && python3 tools/qa/walk.py",
+    "test:perf": "npm run build && python3 tools/qa/perf.py",
     "solve": "node --no-warnings tools/solver/run.mjs",
     "shots": "python3 tools/art/compare.py"
   },

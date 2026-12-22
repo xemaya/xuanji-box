@@ -1,3 +1,4 @@
+import { closing, nextChapter } from '../passage';
 import * as THREE from 'three';
 import { angleAround } from '../../engine/interact';
 import { ease, tween, wait, wrapPi } from '../../engine/tween';
@@ -353,6 +354,22 @@ export function buildTop(ctx: Ctx, room: Room): void {
         hud.say(`四象未明（${seals.count()}/4），天盘被四角的铜扣锁着，纹丝不动。`, 4.5);
       }
     };
+    let revision = 0;
+    const settle = (to: number) => {
+      const rev = ++revision;
+      steps[i] = ((to % 12) + 12) % 12;
+      const from = g.rotation.z;
+      const delta = wrapPi(to * STEP - from);
+      void tween(.17, k => {
+        if (revision === rev) g.rotation.z = from + delta * k;
+      }, ease.out).then(() => {
+        if (revision !== rev || aligned) return;
+        g.rotation.z = steps[i] * STEP;
+        sfx.click();
+        state.set('ring_steps', [...steps]);
+        if (steps.every(s => s === 0)) void align();
+      });
+    };
     input.add(g, {
       views: ['top'],
       cursor: 'grab',
@@ -373,23 +390,27 @@ export function buildTop(ctx: Ctx, room: Room): void {
         g.rotation.z = acc;
         if (Math.round(acc / STEP) !== before) sfx.tick();
       },
-      onDragEnd: () => {
+      onDragEnd: c => {
         if (!free) {
-          refuse();
+          if (!c.cancelled) refuse();
           return;
         }
-        if (!dragged) return;
-        const to = Math.round(acc / STEP);
-        steps[i] = ((to % 12) + 12) % 12;
-        const from = g.rotation.z;
-        void tween(0.15, (k) => (g.rotation.z = from + (to * STEP - from) * k), ease.out).then(() => {
-          g.rotation.z = steps[i] * STEP;
-          sfx.click();
-          state.set('ring_steps', [...steps]);
-          if (steps.every((s) => s === 0)) void align();
-        });
+        if (dragged) settle(c.cancelled ? steps[i] : Math.round(acc / STEP));
+      },
+      // 天盘上点环进入近观。近观可沿圆弧拖，也可逐格点转。
+      onClick: () => {
+        if (!free) return;
+        if (ctx.rig.current.id === 'top') return void ctx.rig.go('rings');
+        settle(steps[i] - 1);
       },
     });
+  });
+
+  let toldRings = false;
+  ctx.rig.onChange.push(v => {
+    if (v.id !== 'rings' || toldRings || aligned || !free) return;
+    toldRings = true;
+    hud.say('点环转一格，也能沿环拖动。盘心与盘外的星迹不随环转。', 6);
   });
 
   // 四角铜扣
@@ -519,7 +540,15 @@ export function buildTop(ctx: Ctx, room: Room): void {
       }
       if (!aligned) {
         sfx.deny();
-        hud.say('玉璧放不进去——天心的卡榫还锁着。星象未正。', 5);
+        // 只说该往哪儿看，不说哪一环对了、还差几环（那样答案就试得出来了）
+        hud.say(
+          !free
+            ? '玉璧放不进去——天心的卡榫还锁着。四象未明，天盘还转不动。'
+            : ctx.lensOn
+              ? '玉璧放不进去——天心的卡榫还锁着。星象未正：镜下星旁标着小字，凑近细看。'
+              : '玉璧放不进去——天心的卡榫还锁着。星象未正：举起透光镜，看看三环上藏着什么。',
+          6,
+        );
         return;
       }
       ctx.inv.use('jade');
@@ -607,25 +636,33 @@ export function buildTop(ctx: Ctx, room: Room): void {
     void tween(2.5, (k) => (jade.rotation.x = (Math.PI / 2) * k), ease.inOut);
     await tween(4, (k) => (tumbling = k), ease.in);
     await wait(1.2);
-    const pick = await hud.ending(['匣开了。', '里面没有金玉，也没有秘籍——', '只有师父看了一辈子的那片天。', '斗转星移。他把它留给了你。'], { title: '启 椟', next: '第 二 关 · 玉 衡' });
+    const pick = await closing(ctx, 1, '留在星空下');
     input.locked = false;
     hud.setEnded(nextLevel);
     if (pick === 'next') ctx.startL2?.();
   };
 
-  const nextLevel = { label: '第二关 · 玉衡 ›', go: () => ctx.startL2?.() };
+  const nextLevel = nextChapter(ctx, 2);
   /** 第二关里匣顶小仪的样子：停转、微光；取走之后整个不见 */
   const dormant = (taken: boolean) => {
     tumbling = 0;
     pose(1, taken ? 0 : 0.1);
     coreLight.intensity = taken ? 0 : 2.5;
-    arm.visible = !taken;
+    arm.visible = coreLight.visible = !taken;
   };
   /** 第八关的把手（只在 l8_start 以后由第八关调）：天心合拢——三枚卡榫收回来压住玉璧，绿光熄掉 */
   const seal = async (instant = false) => {
-    if (instant) return setPins(0);
+    const close = (k: number) => {
+      ctx.seals.reseal(k);
+      setPins(1 - k);
+      clamps.forEach(c => {
+        const a = c.userData.a, r = 1.36 - .2 * k;
+        c.position.set(Math.cos(a) * r, Math.sin(a) * r, .08 + .05 * k);
+      });
+    };
+    if (instant) return close(1);
     sfx.slide(0.8, 1.2);
-    await tween(1.4, (k) => setPins(1 - k), ease.inOut);
+    await tween(2.2, close, ease.inOutSine);
     sfx.clunk();
   };
   ctx.l1 = { arm, dormant, seal };

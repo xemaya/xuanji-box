@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Mats } from '../mats';
 import { ITEMS7 } from './items7';
@@ -256,9 +257,26 @@ function curveOn(fn: SurfFn, knots: [number, number][], off: number): THREE.Catm
   );
 }
 function tube(curve: THREE.Curve<THREE.Vector3>, r: number, mat: THREE.Material, closed = false): THREE.Mesh {
-  const len = curve.getLength();
-  return shadowed(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(8, Math.ceil(len / 0.015)), r, 6, closed), mat));
+  const steps = curve instanceof THREE.LineCurve3 ? 1 : Math.max(8, Math.ceil(curve.getLength() / 0.015));
+  return shadowed(new THREE.Mesh(new THREE.TubeGeometry(curve, steps, r, 6, closed), mat));
 }
+
+/** 铆钉和嵌线只随所在甲片运动。装配时按材质并成一件，铰链和拨舌各自保留。 */
+function fuseTrim(group: THREE.Group, material: THREE.Material) {
+  const pieces = group.children.filter((o): o is THREE.Mesh =>
+    o instanceof THREE.Mesh && o.material === material && !o.children.length && !!o.geometry.index);
+  if (pieces.length < 2) return;
+  const geometry = mergeGeometries(pieces.map(m => {
+    m.updateMatrix();
+    return m.geometry.clone().applyMatrix4(m.matrix);
+  }));
+  if (!geometry) return;
+  group.remove(...pieces);
+  const trim = new THREE.Mesh(geometry, material);
+  trim.userData.preciseBox = true;
+  group.add(trim);
+}
+
 /** 一圈（或一段）沿甲片走的线 */
 function ringOn(sh: Shell, y: number, p0: number, p1: number, off: number, r: number, mat: THREE.Material, n = 48): THREE.Mesh {
   const pts: [number, number][] = [];
@@ -1186,6 +1204,7 @@ function buildArm(M: FigMats, side: 1 | -1, fanBlades: number): Arm {
     paulG.add(ringOn(sh, pr[pr.length - 1][1] + 0.008, pa0 + 0.015, pa1 - 0.015, 0.003, 0.0075, M.gold, 24));
     if (i === 0) for (let k = 0; k < 7; k++) paulG.add(rivet(M, sh.at(0.15, lerp(pa0 + 0.25, pa1 - 0.25, k / 6), 0), 0.012));
   });
+  fuseTrim(paulG, M.gold);
   const hum = new THREE.Group();
   upper.add(hum);
   const up = new Shell({
@@ -1249,6 +1268,7 @@ function buildArm(M: FigMats, side: 1 | -1, fanBlades: number): Arm {
   wristRing.rotation.x = PI / 2;
   wristRing.position.y = -0.76;
   fore.add(wristRing);
+  fuseTrim(fore, M.gold);
   const wrist = new THREE.Object3D();
   wrist.position.y = -0.8;
   fore.add(wrist);
@@ -1596,6 +1616,8 @@ export function buildFigure(mats: Mats): Figure {
       cl.quaternion.setFromUnitVectors(V(0, 0, 1), at.n);
       inner.add(cl);
     }
+    fuseTrim(inner, M.gold);
+    fuseTrim(inner, M.goldDim);
     torso.add(g);
     robe.push({ g, axis: V(Math.cos(c), 0, -Math.sin(c)) });
   }
@@ -1915,6 +1937,7 @@ export function buildFigure(mats: Mats): Figure {
         }
       }
   }
+  fuseTrim(look, M.goldDim);
   // 眉、眼线：刻出来的（暗槽），不描金
   for (const sgn of [-1, 1]) {
     const brow: [number, number][] = [];

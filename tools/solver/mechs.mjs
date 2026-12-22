@@ -332,7 +332,15 @@ const l5Model = (t) => ({
 });
 const men5 = l5Model(L5_MEN_T);
 const bi5 = l5Model(L5_BI_T);
-Object.assign(MECHS, { men5, bi5 });
+import { FOCUS_START, adjustFocus, focused } from '../../src/game/level5/logic.ts';
+const focus5 = {
+  name: 'l5.focus', family: 'slide', start: FOCUS_START, key: s => s.join(''),
+  // 点任意一格可直达，不能把一次拨动算作连续六步。
+  moves: s => s.flatMap((from, i) => Array.from({ length: 7 }, (_, j) => j).filter(j => j !== from)
+    .map(j => [`${i}→${j}`, adjustFocus(s, i, j)])),
+  goal: focused,
+};
+Object.assign(MECHS, { men5, bi5, focus5 });
 
 // ------------------------------------------------------------------ 第八关《尘封》（终章；G2 2026-12-10 起从 src/game/level8/logic.ts import）
 /**

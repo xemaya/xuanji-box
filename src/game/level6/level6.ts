@@ -1,3 +1,5 @@
+import { instrument } from '../../ui/instrument';
+import { passage, nextChapter, closing } from '../passage';
 import * as THREE from 'three';
 import { ease, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
@@ -16,6 +18,8 @@ import {
   LU,
   LUSHU,
   sceneFromFlags,
+  resumePhrase,
+  LU1, SLOTS,
   toneOf,
   XIANGSHENG,
   type Lock,
@@ -24,7 +28,7 @@ import {
 } from './logic';
 import { buildQi } from './qi6';
 import { buildStation6, FLOOR, JI, QI, RACK } from './station6';
-import { envScale } from './tex6';
+import { capDirSpecular, envScale } from './tex6';
 
 /**
  * 第六关《律吕》：北墙下的钟磬架、候气案（设计见 docs/levels/L6/DESIGN.md，纯逻辑在 ./logic.ts）。
@@ -39,21 +43,30 @@ const L6_KEEP = ['lens'];
 /** 本关的曝光（舞台默认 1.05）：午后，比夜里的第一关亮 */
 const L6_EXPOSURE = 1.5;
 
+/**
+ * 敲一声以后律名那行字幕留多久（秒）。原来 1.5：字幕淡入淡出各半秒，真正看得清的不到一秒，
+ * 静音的人只靠这一行认音，漏看一次就不知道刚才敲的是哪一律（冷玩 2026-12-12 #2、#8）。
+ * 连着敲时后一声照旧顶掉前一声，不会积压
+ */
+const NAME_SEC = 3.2;
+/** 冷轮廓光在案面漆上的高光上限（线性亮度）。平时远不到；只压正对反射方向时那一片 */
+const SKY_GLOSS_CAP = 0.025;
+
 /** 小钟的音高：黄钟定在 C5，其余照三分损益的律数（管长反比）；清大吕高一个八度 */
 const freqOf = (lu: number, high = false) => 523.25 * (81 / LUSHU[lu]) * (high ? 2 : 1);
 
 const RIM_NOTE = {
   title: '候气案沿',
   body: [
+    // 竖排一列放得下的字数有限（手机上约 19 字、整页约 7 列）：名字连写、不隔空格，整页才不溢出。
+    // 2026-12-21 第一波：把「去一留其二 / 益一加其一」「本律为首」「一钟二声」都写进这里，不再只放在提示里
     '内圈十二字（黄钟在正北）：',
-    '黄　大　太　夹　姑　仲　蕤　林　夷　南　无　应',
-    '外圈十二辰：',
-    '子　丑　寅　卯　辰　巳　午　未　申　酉　戌　亥',
-    '',
-    '案身正面一道：',
+    '黄大太夹姑仲蕤林夷南无应',
+    '外圈十二辰：子丑寅卯辰巳午未申酉戌亥',
     '黄钟之数八十一。',
-    '三分去一，下生；三分益一，上生。',
-    '隔八相生，至仲吕而极。',
+    '三分损益：去一留其二，益一加其一。',
+    '隔八相生：本律为首，至仲吕而极。',
+    '钟两面各一声：正鼓、侧鼓（小鸟纹）。',
   ].join('\n'),
 };
 const MASTER_NOTE = {
@@ -190,6 +203,8 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
   const qi = buildQi(ctx);
   qi.root.position.copy(QI);
   scene.add(qi.root);
+  // 案面、井底是平的漆面：镜头转到冷轮廓光的反射方向时整面泛成灰蓝白（2026-12-12 冷玩，通关前后都一样）。只封这盏灯在这两块面上的高光
+  for (const m of qi.lacquer) capDirSpecular(m, st.sky, SKY_GLOSS_CAP);
   const toQi = (v: THREE.Vector3) => qi.root.localToWorld(v.clone());
 
   // 小几：黑漆小几，几上一枚谱牍
@@ -304,7 +319,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
   // =====================================================================
   let lock: Lock = { ...LOCK_START, slots: [] };
   let busy = false;
-  const told = { lid: false, wrong: 0, first: false, lens: false };
+  const told = { lid: false, wrong: 0, first: false, lens: false, blow: false };
 
   const ring = (src: Src, part?: number) => {
     const lu = toneOf(src);
@@ -328,7 +343,14 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
       qi.scatter();
       sfx.slide(0.25, 0.5);
       told.wrong++;
+      // 每一回判错都有一句（原来只说头一回：第二回起槽空了、屏幕上却没有字，像没判——冷玩 2026-12-12 #13）。
+      // 说什么只跟「第几回错」走，不看这一句对了几声（诚实条件 4）。
+      // 第二回顺带交代铜盖能吹（#9：敲错一声只能硬敲满六槽等它散；吹灰一直有，只是没人告诉过）；自己吹过的人不用再说
       if (told.wrong === 1) hud.say('六道槽满了。铜盖上的灰「噗」地一口吹散，槽空了——这一句不是它要听的。', 6);
+      else if (told.wrong === 2 && !told.blow) {
+        told.blow = true;
+        hud.say('灰又吹散了——这一句也不是。敲错了不必敲满六声：凑近圆案，点一下铜盖，槽里的灰就吹掉了。', 8);
+      } else hud.say('灰又吹散了，槽空了——这一句也不是。', 4);
       input.locked = false;
       busy = false;
       return;
@@ -358,13 +380,43 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     busy = false;
   };
 
+  // 只回显本句奏过的音，不泄露对错或下一音。静音、远景和触屏都能检查自己的演奏。
+  const phrase = instrument(ctx, 'tune', () =>
+    playing() && !busy && ['play6', 'qi6'].includes(rig.current.id) && sceneFromFlags(has).listening);
+  const keep = () => state.set(L6_SAVE.phrase, { phase: lock.phase, slots: [...lock.slots] });
+  const undo = phrase.button('撤一音', () => {
+    if (!lock.slots.length) return;
+    lock = { ...lock, slots: lock.slots.slice(0, -1) };
+    keep();
+    qi.showSlots(lock.slots);
+    sfx.tick();
+  });
+  const clear = phrase.button('吹灰', () => {
+    if (!lock.slots.length) return;
+    lock = blow(lock);
+    keep();
+    told.blow = true;
+    qi.scatter();
+    sfx.slide(.2, .4);
+    hud.say('六槽已空，可重奏。', 2.5);
+  });
+  phrase.watch(() => {
+    phrase.show(Array.from({ length: SLOTS }, (_, i) => LU1[lock.slots[i]] ?? '﹘').join(' '));
+    undo.disabled = clear.disabled = !lock.slots.length;
+  });
+
   const listen = (lu: number) => {
     const sc = sceneFromFlags(has);
+    if (sc.qingInHand) {
+      hud.say(`${LU[lu]}。磬还在手里，六槽没有接音。钟架尽头有一只空钩。`, 5);
+      return;
+    }
     if (!sc.listening || !playing()) return;
     if (lock.phase !== sc.phase) lock = { phase: sc.phase, slots: [] };
     const before = lock;
     const r = hear(before, lu);
     lock = r.lock;
+    keep();
     if (r.ev === 'fill') {
       const shown = r.lock.slots;
       void wait(0.4).then(() => {
@@ -379,7 +431,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
   const strike = (src: Src, part?: number) => {
     const lu = toneOf(src);
     ring(src, part);
-    hud.say(LU[lu], 1.5);
+    hud.say(LU[lu], NAME_SEC);
     if (src[0] === 'c') {
       const i = Number(src.slice(1));
       if (!(sides() & (1 << i))) state.set(L6_SAVE.sides, sides() | (1 << i));
@@ -401,7 +453,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
       const src = (part === 0 ? `z${i}` : `c${i}`) as Src;
       input.add(z, {
         views: ['play6'],
-        enabled: () => started() && !busy,
+        enabled: () => started() && !has('l7_start') && !busy,
         cursor: 'pointer',
         onHover: (on) => (glowTo.set(b.glows[part], on ? 1 : 0), hoverLabel(src, on)),
         onDragStart: () => rack.raise(src, part),
@@ -456,7 +508,9 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     enabled: () => playing() && !busy && sceneFromFlags(has).listening,
     onClick: () => {
       if (lock.slots.length) {
+        told.blow = true;
         lock = blow(lock);
+        keep();
         qi.scatter();
         sfx.slide(0.2, 0.4);
         hud.say('吹一口气，槽里的灰散了。', 2.5);
@@ -474,15 +528,17 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
       placeQing('none');
       inv.add(L6_ITEM.qing);
       sfx.pickup();
-      hud.say('获得「特磬」——曲尺形的一具玉磬，股上阴刻：「宫生徵，徵生商，商生羽，羽生角」。', 7);
+      hud.say('磬股刻着「宫生徵，徵生商，商生羽，羽生角」。架端还空着一钩。', 7);
       void tween(1.2, (k) => qi.setLid(1 - k), ease.inOut);
     },
   });
-  // 小几上的谱牍
+  // 小几上的谱牍。结局以后它放回了几上（交接契约：本关自己清掉）：点它回一句，
+  // 不然像是「拿走的东西又回来了、点了没反应」（冷玩 2026-12-12 #12）
   input.add(slipZone, {
     views: ['ji6', 'hall6'],
-    enabled: () => playing() && !has(L6_FLAG.slip),
+    enabled: () => (playing() && !has(L6_FLAG.slip)) || (started() && has(L6_FLAG.finale) && !busy),
     onClick: () => {
+      if (has(L6_FLAG.finale)) return void hud.say('谱牍搁回了小几上。曲子奏完了。', 4);
       state.set(L6_FLAG.slip);
       slip.visible = false;
       inv.add(L6_ITEM.slip);
@@ -504,16 +560,12 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
   //  结局：玉振 → 十二管依相生之序灰飞、连成一颗缺一角的十二角星 → 镜头抬到北墙 →
   //  星淡下去、灰落回管口 → 黄钟管升起（师父那一条）→ 斜阳移开
   // =====================================================================
-  /** 第七关的入口：第七关装好了 startL7 才给按钮 */
-  const nextLevel = () => {
-    const go = (ctx as unknown as { startL7?: () => void }).startL7;
-    return go ? { label: '第七关 · 机心 ›', go } : undefined;
-  };
   const top = FLOOR + qi.top;
   // 结局专用机位：星（候气案上方，俯看）、抬头（北墙）
   rig.add({ id: 'star6', parent: 'play6', target: V(QI.x, top + 1.2, QI.z - 0.3), yaw: 0, pitch: 0.92, dist: 10.5, yawRange: 0.2, pitchMin: 0.6, pitchMax: 1.2, distMin: 8, distMax: 14 });
   rig.add({ id: 'rise6', parent: 'play6', target: V(RACK.x - 0.5, FLOOR + 11, RACK.z - 1), yaw: 0, pitch: -0.04, dist: 24, yawRange: 0.2, pitchMin: -0.2, pitchMax: 0.4, distMin: 16, distMax: 26 });
   const finale = async () => {
+    if (ctx.lensOn) hud.onLens?.();
     // 1. 玉振：挂着的磬同声相应，自己长长地振起来，林钟管先飞一缕
     sfx.bell(freqOf(7), 0.12, 0.15, 3.2);
     rack.hum(true);
@@ -539,6 +591,8 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     hud.say('仲吕再往下生，回不到黄钟了。星缺着最后一角。', 6);
     await wait(1.2);
     void rig.go('rise6', 3.2);
+    // 星是贴着管口画的；镜头抬起来时整颗升到半空，留在钟架底下
+    void tween(3.2, (k) => qi.starLift(k), ease.inOut);
     await wait(3.6);
     // 4. 星淡下去，灰落回管口；铜盖转开，黄钟管从井里升起
     void rig.go('play6', 2.4);
@@ -549,7 +603,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     sfx.rumble(1.6);
     void tween(2.6, (k) => qi.hzLight(k), ease.inOut);
     await tween(2.0, (k) => (qi.huangzhong.position.y = qi.top - 2.75 + 2.55 * k), ease.out);
-    hud.say('案心升起一根铜管——师父的黄钟管。管下压着一条。', 5);
+    hud.say('案心升起一根铜管——师父的黄钟管。管下压着一张字条。', 5);
     await wait(1.2);
     await hud.showNote(MASTER_NOTE);
     // 5. 斜阳从钟架上移开
@@ -557,8 +611,11 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     state.set(L6_FLAG.finale);
     carry();
     slip.visible = true;
-    hud.say('斜阳从钟架上移开了，西窗那边的光更低、更暖。', 8);
-    hud.setEnded(nextLevel());
+    const pick = await closing(ctx, 6, '留在钟架前');
+    input.locked = false;
+    hud.setEnded(nextChapter(ctx, 7));
+    // judge 和读档重演都在 finale 返回以后解锁。切场完成以前不把锁提前交回去。
+    if (pick === 'next') await ctx.startL7?.();
   };
   // 黄钟管：结局后点它拿到眼前看（不进物品栏，放下就回到案心）
   {
@@ -567,7 +624,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     qi.huangzhong.add(hz);
     input.add(hz, {
       views: ['play6', 'qi6'],
-      enabled: () => started() && has(L6_FLAG.finale) && !inv.isExamining,
+      enabled: () => started() && !has('l7_start') && has(L6_FLAG.finale) && !inv.isExamining,
       cursor: 'pointer',
       onClick: () => inv.examine(L6_ITEM.huangzhong),
     });
@@ -585,7 +642,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     // 本关用不着透光镜：举起来说一句，别让人满屋子照（G5 冷玩代理照了二十来下）。只说一次
     if (ctx.lensOn && !told.lens && !busy && !has(L6_FLAG.finale)) {
       told.lens = true;
-      hud.say('举起镜子，钟架、圆案都照不出什么。这里的东西要听，不用照。', 6);
+      hud.say('举起镜子，钟架、圆案都照不出什么。看钟响时，哪根管的灰飞了起来。', 6);
     }
     for (const b of rack.bells)
       for (const g of b.glows) {
@@ -600,6 +657,7 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
   // =====================================================================
   /** 物品栏照 flag 重排：透光镜 + 手上该有的谱牍、磬（前面的关在读档时会按它们的清单筛，这里按 flag 补回来） */
   const carry = () => {
+    if (has(L6_FLAG.sheng) && !has(L6_FLAG.qing)) state.set(L6_FLAG.qing);
     const sc = sceneFromFlags(has);
     const items = state.items.filter((i) => L6_KEEP.includes(i));
     if (has(L6_FLAG.slip) && !has(L6_FLAG.finale)) items.push(L6_ITEM.slip);
@@ -632,45 +690,27 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
   };
   const restore = () => {
     const sc = sceneFromFlags(has);
-    lock = { phase: sc.phase, slots: [] };
-    qi.showSlots([]);
+    lock = resumePhrase(sc, state.get(L6_SAVE.phrase, null));
+    qi.showSlots(lock.slots);
     qi.setLid(sc.lidOpen || sc.huangzhongUp ? 1 : 0);
     placeQing(sc.qingInWell ? 'well' : sc.qingHung ? 'hook' : 'none');
     qi.huangzhong.visible = sc.huangzhongUp;
     qi.huangzhong.position.y = sc.huangzhongUp ? qi.top - 0.2 : qi.top - 2.75;
     slip.visible = sc.slipOnTable;
   };
-  const fadeTo = (v: number, dur: number) => {
-    const u = stage.grade.uniforms.uFade;
-    const from = u.value as number;
-    return tween(dur, (k) => (u.value = from + (v - from) * k), ease.inOutSine);
-  };
 
-  ctx.startL6 = () => {
-    if (started() || input.locked) return;
-    input.locked = true;
-    void (async () => {
-      await fadeTo(0, 1.2);
-      state.set(L6_FLAG.start);
-      hud.clearEnded();
-      hud.setChrome(true);
-      ctx.l4?.dormant();
-      begin();
-      carry();
-      restore();
-      rig.snap('hall6');
-      await wait(0.5);
-      await fadeTo(1, 1.6);
-      input.locked = false;
-      // 开场：远处寺里一声钟，林钟那根管口飘起一缕灰（正鼓上没有「林」，先埋下「这一声从哪来」）
-      sfx.bell(freqOf(7) / 2, 0.07, 0.2, 4.5);
-      await wait(0.7);
+  ctx.startL6 = passage(ctx, 6, 'hall6', () => {
+    ctx.l4?.dormant();
+    begin();
+    carry();
+    restore();
+  }, () => {
+    sfx.bell(freqOf(7) / 2, 0.07, 0.2, 4.5);
+    void wait(0.7).then(() => {
       qi.puff(7, 0.9);
       qi.flash(7);
-      // 接第五关的末句「日影过了正午，南窗的光退回窗台」（第五关 G4 改：原先暂定的开局不依赖第五关）
-      hud.say('南窗的日影退回窗台，西窗斜进来午后的光。远处寺里敲了一下钟——北墙下那只圆案上，一根管口飘起一缕灰，在斜阳里亮了一下。', 10);
-    })();
-  };
+    });
+  });
 
   // 竖屏（手机竖持）的横向视角不到横屏的一半：照第一关 fitL1Views 的办法按内容宽度退远（G5 竖屏查出六口钟装不下）。
   // 宽屏（宽高比 ≥ 1.2）一点不动，和截图基准一致。本关物品最多三格，竖屏时那一列在钟架上方，不占横向，所以用整个屏宽。
@@ -720,12 +760,14 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
     ctx.l4?.dormant();
     hud.clearEnded();
     begin();
-    carry();
+    if (!has('l7_start')) carry();
   }
   if (has(L6_FLAG.finale)) {
-    hud.setChrome(false);
-    rig.snap('play6');
-    hud.setEnded(nextLevel());
+    if (!has('l7_start')) {
+      hud.setChrome(false);
+      rig.snap('play6');
+      hud.setEnded(nextChapter(ctx, 7));
+    }
     // 案上那层缺一角的灰线星（结局演完留下的）、黄钟管那盏暖灯
     qi.starRest([...XIANGSHENG.slice(1).map((lu, i) => [XIANGSHENG[i], lu, 1] as const), [XIANGSHENG[XIANGSHENG.length - 1], XIANGSHENG[0], 0.5] as const]);
     qi.hzLight(1);
@@ -752,7 +794,10 @@ export function buildLevel6(ctx: Ctx, room: Room): void {
   ctx.l6 = {
     dormant() {
       busy = true;
+      // 接手斜阳的第七关有自己的轮廓光。收掉这里朝整间屋投射的冷补光。
       st.kick.intensity = 0;
+      st.sky.intensity = 0;
+      st.kick.visible = st.sky.visible = false;
     },
     // 第八关夜里关掉本关午后那几盏灯（斜阳、光柱不碰，归第八关管）：只由第八关在 l8_start 以后调（主 session 2026-12-10 准的，只加不改）
     night8() {

@@ -1,3 +1,5 @@
+import { CHAPTERS, chapterOf, complete, recordOf } from './game/chapters';
+import { applyPreferences, Folio } from './ui/folio';
 import * as THREE from 'three';
 import { Sfx } from './engine/audio';
 import { Input } from './engine/interact';
@@ -5,7 +7,7 @@ import { Rig } from './engine/rig';
 import { Stage } from './engine/stage';
 import { tween } from './engine/tween';
 import { buildBody, fitL1Views, makeFaces, makeViews, Seals } from './game/box';
-import { State, type Ctx, type FaceId } from './game/ctx';
+import { State, replay, enterReplay, type Ctx, type FaceId } from './game/ctx';
 import { Inventory } from './game/inventory';
 import { fontsReady, LensLayer, loadTextures, makeMats } from './game/mats';
 import { buildBack } from './game/puzzles/back';
@@ -14,6 +16,8 @@ import { buildLeft } from './game/puzzles/left';
 import { buildRight } from './game/puzzles/right';
 import { buildTop } from './game/puzzles/top';
 import { buildLevel2, hints2 } from './game/level2/level2';
+import { preloadArmillary } from './game/level2/tex2';
+import { prepareChapterTextures } from './game/chapterTextures';
 import { buildLevel3, hints3 } from './game/level3/level3';
 import { buildLevel4, hints4 } from './game/level4/level4';
 import { buildLevel5, hints5 } from './game/level5/level5';
@@ -24,7 +28,7 @@ import { ITEMS } from './game/items';
 import { LEVELS, levelParam, writeLevelSave } from './game/levelSaves';
 import { GEAR_START, KEY_TARGET, trainSolvable, type PegId } from './game/puzzles/logic';
 import { buildRoom } from './game/room';
-import { installDev } from './dev';
+import { installDev, showFrameRate } from './dev';
 import { Hud, mutedPref, ZOOM_WORD } from './ui/hud';
 
 const AUTOSTART = 'xuanji-autostart';
@@ -51,20 +55,36 @@ const session = {
 function hints(ctx: Ctx): string[] {
   const s = ctx.state;
   const has = (id: string) => ctx.inv.has(id);
-  if (!s.has('got_letter')) return ['案头右侧压着一封信，先读读看。', '在总览视角下，单击镇纸下面的那张纸。'];
-  if (!s.has('drawer_open')) {
+  // 玩家眼下在哪一面：近观算它所属的那一面；总览、案头不算哪一面。
+  // 人在哪一面、那一面又有眼下做得了的事，就先说这一面的；没有，才按开局走下来的顺序说
+  // （2026-12-12 冷玩：人在匣顶转了三十下环，提示却说玉珏；人已在匣顶，第一档还说「单击匣顶俯看」）
+  let here = ctx.rig.current.id;
+  for (let v = ctx.rig.views.get(here); v?.parent && v.parent !== 'overview'; v = ctx.rig.views.get(v.parent)) here = v.parent;
+  type Part = () => string[] | null;
+
+  const letter: Part = () => (s.has('got_letter') ? null : ['案头右侧压着一封信，先读读看。', '在总览视角下，单击镇纸下面的那张纸。']);
+  const drawer: Part = () => {
+    if (s.has('drawer_open')) return null;
     // 两枚铜闩都拨开了，只差旋钮：别再说「被锁着」「把铜闩拨开」
     if (s.has('bolt_0') && s.has('bolt_1')) return ['朱雀面下方抽屉两侧的铜闩都拨开了。', '转动抽屉正中的旋钮。'];
-    return ['单击匣子的正面（朱雀面）凑近看：下方有一只抽屉，被什么锁着。', '抽屉两侧各有一枚横着的铜闩，把它们向外拨开。', '两枚铜闩都拨开之后，转动抽屉正中的旋钮。'];
-  }
-  if (!s.has('got_lens')) return ['抽屉里躺着一面铜镜，拿起来。'];
-  if (!s.has('seal_left'))
-    return ['师父信里说「当以镜照之」。举起透光镜（右下角镜钮），再把那封信取出来重读一遍。', '信里有四个字在镜下会发亮：斗、转、星、移。', '绕到匣子左侧（青龙面），把四字转轮锁拨成「斗转星移」。'];
-  if (!s.has('got_crank') || !s.has('got_gear')) {
+    return [here === 'front' ? '朱雀面下方有一只抽屉，被什么锁着。' : '单击匣子的正面（朱雀面）凑近看：下方有一只抽屉，被什么锁着。', '抽屉两侧各有一枚横着的铜闩，把它们向外拨开。', '两枚铜闩都拨开之后，转动抽屉正中的旋钮。'];
+  };
+  const lens: Part = () => (!s.has('drawer_open') || s.has('got_lens') ? null : ['抽屉里躺着一面铜镜，拿起来。']);
+  const lock: Part = () =>
+    s.has('seal_left')
+      ? null
+      : [
+          '师父信里说「当以镜照之」。举起透光镜（右下角镜钮），再把那封信取出来重读一遍。',
+          '信里有四个字在镜下会发亮：斗、转、星、移。',
+          here === 'left' ? '把这一面的四字转轮锁拨成「斗转星移」。' : '绕到匣子左侧（青龙面），把四字转轮锁拨成「斗转星移」。',
+        ];
+  const leftNiche: Part = () => {
+    if (!s.has('seal_left') || (s.has('got_crank') && s.has('got_gear'))) return null;
     const left = [!s.has('got_crank') && '一柄曲柄', !s.has('got_gear') && '一枚小齿轮'].filter(Boolean);
     return [left.length === 2 ? '青龙门开了，龛里有两样东西。单击圆龛凑近，把它们都取走。' : `青龙龛里还剩${left[0]}，取走它。`];
-  }
-  if (!s.has('seal_right')) {
+  };
+  const gears: Part = () => {
+    if (s.has('seal_right')) return null;
     // 提示写的是从开局走的路；轮子已经挪乱了，就先请玩家按「复」钮回到开局
     const g = s.get<Record<'L' | 'M' | 'S', PegId | null>>('gears', GEAR_START);
     const fresh = g.L === GEAR_START.L && g.M === GEAR_START.M && g.S === null;
@@ -76,36 +96,61 @@ function hints(ctx: Ctx): string[] {
       fresh ? '眼下大轮（最大那枚）和中轮摆成了一条走不通的岔路。先把中轮拖到左上角的闲桩上，腾出地方。' : `${reset}开局时大轮（最大那枚）和中轮摆成一条走不通的岔路：先把中轮拖到左上角的闲桩上，腾出地方。`,
       `${fresh ? '' : '从开局起：'}大轮拖到主动轮右上方的桩；中轮拖到右边从动轮左上方的桩；小齿轮（先在物品栏选中）补在两者之间靠下的那根桩。`,
       // 曲柄可能早就插上试摇过了：物品栏里已经没有它
-      s.has('crank_in') ? '轮系接通后，拖着方孔上的曲柄绕圈摇。' : '轮系接通后，在物品栏选中曲柄，点左下的方孔装上，再拖着柄绕圈摇。',
+      s.has('crank_in') ? '轮系接通后，拖着方孔上的曲柄绕圈摇，一直摇到白虎门开到头。' : '轮系接通后，在物品栏选中曲柄，点左下的方孔装上，再拖着柄绕圈摇，一直摇到白虎门开到头。',
     ];
-  }
-  if (!s.has('got_key') || !s.has('got_jadeA')) {
+  };
+  const rightNiche: Part = () => {
+    if (!s.has('seal_right') || (s.has('got_key') && s.has('got_jadeA'))) return null;
     const left = [!s.has('got_key') && '一把钥匙', !s.has('got_jadeA') && '半块玉'].filter(Boolean);
     return [left.length === 2 ? '白虎龛里有一把钥匙和半块玉，都取走。' : `白虎龛里还剩${left[0]}，取走它。`];
-  }
-  if (!s.has('seal_back'))
-    return ['背面（玄武面）的龟甲还没接通。点按龟甲，每点一下转一格。', '让金色的蛇纹从左边的玄武门一路接到右边的蛇睛。接通的甲片会亮起来。', '一种走法：从西片进，经西北、东北，折回中片，再走西南、东南，由东片出。'];
-  if (!s.has('got_jadeB')) return ['玄武龛里有另外半块玉。'];
-  if (!s.has('seal_front')) {
+  };
+  const shell: Part = () =>
+    s.has('seal_back') ? null : ['背面（玄武面）的龟甲还没接通。点按龟甲，每点一下转一格。', '让金色的蛇纹从左边的玄武门一路接到右边的蛇睛。接通的甲片会亮起来。', '一种走法：从西片进，经西北、东北，折回中片，再走西南、东南，由东片出。'];
+  const backNiche: Part = () => (!s.has('seal_back') || s.has('got_jadeB') ? null : ['玄武龛里有另外半块玉。']);
+  const key: Part = () => {
+    if (s.has('seal_front')) return null;
     const keyOk = ctx.inv.keyTeeth.every((h, i) => h === KEY_TARGET[i]);
     if (keyOk) return ['星钥的齿已经调对了。', '在物品栏选中星钥，点朱雀面右上的钥孔。'];
     return [
       '朱雀面右上有个钥孔，你手里有星钥——可钥齿的长短不对。',
-      '举起透光镜，单击钥孔凑近看：镜中会照出锁里的机括，那就是钥匙该有的齿形。',
+      ctx.rig.current.id === 'keyhole' ? '举起透光镜看这钥孔：镜中会照出锁里的机括，那就是钥匙该有的齿形。' : '举起透光镜，单击钥孔凑近看：镜中会照出锁里的机括，那就是钥匙该有的齿形。',
       '在物品栏点两次星钥拿到眼前，逐个点按钥齿。从钥柄到钥尖依次是：次长、最短、最长、次短。',
       '调好之后选中星钥，点钥孔。',
     ];
-  }
+  };
+
+  // ---- 四象归位之后：天盘 → 合璧 → 置于天心 ----
+  const allSeals = ['seal_left', 'seal_right', 'seal_back', 'seal_front'].every((f) => s.has(f));
   // 朱雀龛的笺是天盘的线索，可它不该挡住后面的提示：没拿就在第一档前面提一句
   const withNote = (h: string[]) => (s.has('got_note3') ? h : [`朱雀龛里还有最后一张笺，先取来读读。${h[0]}`, ...h.slice(1)]);
-  if (has('jadeA') && has('jadeB')) return withNote(['两半玉珏的断口似乎对得上。', '在物品栏里先点其中一半，再点另一半。']);
-  if (!s.has('rings_top'))
-    return withNote([
-      '四象归位，匣顶的三环已经松开。单击匣顶俯看。',
-      '举起透光镜看匣顶：三环上各有一段星线，转动三环，把它们拼回一幅完整的北斗。',
-      '中、外两环看镜下发光的星名：字摆正了，那一环就对了。最内一环没有字，看斗口两星的连线：要直指中心的北辰。',
-    ]);
-  if (!s.has('finale')) return withNote(['天心的卡榫松开了。在物品栏选中玉璧，点匣顶正中的凹槽。']);
+  const rings: Part = () => {
+    if (!allSeals || s.has('rings_top')) return null;
+    const atTop = here === 'top';
+    const h: string[] = [];
+    // 人已经在匣顶，就不再说「单击匣顶俯看」；镜已经举着，就不再说「举起透光镜」
+    if (!atTop) h.push('四象归位，匣顶的三环已经松开。单击匣顶俯看。');
+    if (!atTop || !ctx.lensOn) h.push('举起透光镜看匣顶：三环上各藏着一段星线。');
+    h.push('转动三环，把断开的星线拼回一幅完整的北斗。环外和天心的那几段是不动的，从它们接起。');
+    h.push(`中、外两环看镜下发光的星名${ctx.rig.current.id === 'rings' ? '' : '（字小，单击三环可以凑近）'}：字摆正了，那一环就对了。最内一环没有字，看斗口两星的连线：要直指中心的北辰。`);
+    return withNote(h);
+  };
+  // 合璧排在天盘之后：三环才是眼下的难处，玉璧要到星象对正了才用得上
+  const jade: Part = () => (allSeals && has('jadeA') && has('jadeB') ? withNote(['两半玉珏的断口似乎对得上。', '在物品栏里先点其中一半，再点另一半。']) : null);
+  const place: Part = () => (allSeals && !s.has('finale') ? withNote([here === 'top' ? '天心的卡榫松开了。在物品栏选中玉璧，点正中的凹槽。' : '天心的卡榫松开了。在物品栏选中玉璧，点匣顶正中的凹槽。']) : null);
+
+  // 眼下这一面上做得了的事（要用的东西已经在手里）先说
+  const local: Record<string, Part[]> = {
+    front: [drawer, lens, ...(s.has('got_key') ? [key] : [])],
+    left: [...(s.has('got_lens') && s.has('got_letter') ? [lock] : []), leftNiche],
+    right: [...(s.has('got_crank') && s.has('got_gear') ? [gears] : []), rightNiche],
+    back: [shell, backNiche],
+    top: [rings],
+  };
+  const order: Part[] = [letter, drawer, lens, lock, leftNiche, gears, rightNiche, shell, backNiche, key, rings, jade, place];
+  for (const part of [...(local[here] ?? []), ...order]) {
+    const h = part();
+    if (h) return h;
+  }
   return [];
 }
 
@@ -122,12 +167,21 @@ async function boot(): Promise<void> {
   // 先把存档写成「上一关刚通关」，再照常启动、走游戏自己的进关路径（见 levelSaves.ts）；
   // 参数用一次就从地址栏摘掉，之后刷新就是正常读档，不会每次都把进度冲掉
   const jump = levelParam(params.get('level'));
+  if (jump) {
+    enterReplay();
+    params.set('replay', '');
+  }
   if (params.has('level')) dropParam(params, 'level');
   if (jump) writeLevelSave(jump);
+  applyPreferences();
   const canvas = document.getElementById('stage') as HTMLCanvasElement;
   const stage = new Stage(canvas);
+  // ?bg：自动化测试几页同开、帧率很低时把游戏时间补齐（见 Stage.catchUp）
+  if (params.has('bg')) stage.catchUp = true;
   const rig = new Rig(stage.camera);
   const input = new Input(stage, rig);
+  input.locked = true;
+  stage.interacting = () => input.dragging || input.locked || rig.busy;
   const sfx = new Sfx();
   const hud = new Hud();
   const state = new State();
@@ -140,6 +194,7 @@ async function boot(): Promise<void> {
   // 物品表里已经没有的物品（改版删掉的）不进物品栏，免得读档崩
   state.items = state.items.filter((id) => id in ITEMS);
 
+  preloadArmillary();
   const [tex] = await Promise.all([loadTextures((k) => hud.setLoading(k * 0.9)), fontsReady()]);
   const mats = makeMats(tex);
 
@@ -159,6 +214,16 @@ async function boot(): Promise<void> {
   } as Ctx;
   stage.scene.add(ctx.box);
   ctx.inv = new Inventory(ctx);
+  // 手里选着东西、点到画面空处（没有机关也没有机位）：放下。以前选中了就取消不掉，
+  // 拿着钥匙想凑近看钥孔只能刷新页面（第一关冷玩）。第八关在它上面再接了一层，见 level8.ts
+  input.onBackground = () => {
+    const held = ctx.inv.held;
+    if (!held) return;
+    ctx.inv.drop();
+    sfx.tick();
+    // 说一声：点到匣上不能点的地方（关着的门、铜牌）也算空处，不说的话像是东西自己没了
+    hud.say(`「${ITEMS[held].name}」收回去了。`, 1.8);
+  };
   ctx.seals = new Seals(ctx);
 
   makeFaces(ctx);
@@ -171,14 +236,20 @@ async function boot(): Promise<void> {
   buildRight(ctx);
   buildBack(ctx);
   buildTop(ctx, room);
-  buildLevel2(ctx, room);
-  buildLevel3(ctx, room);
-  buildLevel4(ctx, room);
-  buildLevel5(ctx, room);
-  buildLevel6(ctx, room);
-  buildLevel7(ctx, room);
-  buildLevel8(ctx, room);
-  if (ctx.seals.count() === 4) ctx.seals.onAll?.(true);
+  // 书斋保留走过的器物。先建到下一处，避免在第一帧就雕完后七关、烘出铜人的漆屏。
+  // 读档仍按同样的顺序从头复原，后置回调拿到的都是同一件器物。
+  const builders = [buildLevel2, buildLevel3, buildLevel4, buildLevel5, buildLevel6, buildLevel7, buildLevel8];
+  let built = 1;
+  ctx.prepareRoom = current => {
+    const until = Math.min(current + 1, CHAPTERS.length);
+    while (built < until) {
+      builders[built - 1](ctx, room);
+      built++;
+    }
+    stage.warmRoom(current === 8);
+  };
+  ctx.prepareRoom(chapterOf(state).n);
+  if (ctx.seals.count() === 4 && !state.has('l8_feng')) ctx.seals.onAll?.(true);
   ctx.restoring = false;
   // 第一关的机位按屏幕宽窄重新构图（竖屏手机）；stage 自己的 resize 先跑，相机视角已是新的
   fitL1Views(ctx);
@@ -188,80 +259,143 @@ async function boot(): Promise<void> {
   rig.onChange.push((v) => {
     hud.setView(v.label, v.parent !== null);
   });
-  hud.onBack = () => rig.back();
+  const folio = new Folio({
+    state,
+    recent: () => hud.history,
+    restart: () => hud.onRestart?.(),
+    recenter: () => rig.recenter(),
+    resize: () => stage.refreshQuality(),
+    finished: () => !hud.chromeShown,
+    destination: n => ctx.visit?.(n),
+    pause: on => {
+      if (on) input.cancel();
+      stage.paused = on;
+    },
+  });
+  hud.onPlan = () => folio.open('斋图');
+  hud.onJournal = () => {
+    if (input.locked || rig.busy || ctx.inv.isExamining || hud.noteOpen) return;
+    hud.closeHint();
+    folio.open();
+  };
+  hud.onDrop = () => ctx.inv.drop();
+  hud.onUseAt = (id, x, y) => {
+    if (rig.busy || ctx.inv.isExamining || hud.noteOpen || !ctx.inv.has(id)) return;
+    const surface = document.elementFromPoint(x, y);
+    const other = surface?.closest<HTMLElement>('.slot')?.dataset.id;
+    if (other && (id === 'jadeA' && other === 'jadeB' || id === 'jadeB' && other === 'jadeA')) {
+      ctx.inv.held = id;
+      ctx.inv.click(other);
+      return;
+    }
+    if (surface !== canvas) return;
+    if (ctx.inv.held !== id) ctx.inv.click(id);
+    if (ctx.inv.held === id && !input.useAt(x, y)) hud.say('这里没有合适的落处。', 2);
+  };
+  hud.onBack = input.onBack = () => {
+    if (hud.closeHint() || hud.closeNote()) return;
+    if (ctx.inv.isExamining) return ctx.inv.closeExamine();
+    if (!input.locked) rig.back();
+  };
   // 过场、补间里锁着输入：退后钮、镜钮和 Esc、右键一样不响应（终章的镜头不会被拉走）
-  hud.canAct = () => !input.locked;
+  hud.canAct = () => !input.locked && !stage.paused;
   hud.onItem = (id) => ctx.inv.click(id);
-  hud.onHint = () => (state.has('l8_start') ? hints8(ctx) : state.has('l7_start') ? hints7(ctx) : state.has('l6_start') ? hints6(ctx) : state.has('l5_start') ? hints5(ctx) : state.has('l4_start') ? hints4(ctx) : state.has('l3_start') ? hints3(ctx) : state.has('l2_start') ? hints2(ctx) : hints(ctx));
+  const hintFor = [hints, hints2, hints3, hints4, hints5, hints6, hints7, hints8];
+  hud.onHint = () => hintFor[chapterOf(state).n - 1](ctx);
   hud.onMute = (m) => sfx.setMuted(m);
   hud.onRestart = () => {
     State.clear();
     session.put(AUTOSTART);
     location.reload();
   };
+  let lensChange = 0;
   hud.onLens = () => {
     // 第八关：镜子放在托上、或者封回了匣里，手里就没有镜子可举
-    if (!state.has('got_lens') || (state.has('l8_start') && !ctx.inv.has('lens'))) return;
+    if (!ctx.lensOn && (!state.has('got_lens') || !ctx.inv.has('lens'))) return;
+    const change = ++lensChange;
     ctx.lensOn = !ctx.lensOn;
     const on = ctx.lensOn;
     hud.setLens(true, on);
     sfx.lens(on);
     const from = ctx.lens.amount;
-    void tween(0.55, (k) => {
+    void tween(0.42, (k) => {
+      if (change !== lensChange) return;
       const v = from + ((on ? 1 : 0) - from) * k;
       ctx.lens.set(v);
       stage.grade.uniforms.uLens.value = v;
       stage.bloom.strength = 0.5 + v * 0.35;
     });
   };
-  hud.setLens(state.has('got_lens'), false);
+  hud.setLens(ctx.inv.has('lens'), false);
   ctx.inv.refresh();
 
+  // 鼠标按过的按钮不能再吃掉下一次举镜的空格，Tab 到按钮仍可正常键盘操作。
+  document.addEventListener('click', e => {
+    if (e.detail && document.activeElement instanceof HTMLButtonElement && document.activeElement.contains(e.target as Node)) document.activeElement.blur();
+  }, true);
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') e.preventDefault();
-    // 按住不放会连发：镜面一闪一闪
-    if (e.repeat) return;
-    // 标题页、过场、通关后的常驻状态里，镜钮和提示都收着：空格、H 也不该响
-    const idle = onTitle || input.locked || !hud.chromeShown;
-    if (e.code === 'Space') {
-      if (!idle) hud.onLens?.();
-    } else if (e.code === 'Escape') {
-      if (hud.closeNote()) return;
-      if (ctx.inv.isExamining) ctx.inv.closeExamine();
-      else if (!input.locked) rig.back();
-    } else if (e.code === 'KeyH') {
-      if (!idle) hud.toggleHint();
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || onTitle) return;
+    if (folio.opened) {
+      if ((e.code === 'KeyJ' || e.code === 'Escape') && !e.repeat) {
+        e.preventDefault();
+        folio.close();
+      }
+      return; // 原生 dialog 接管 Esc、Tab、空格
     }
+    if (e.code === 'Space' && e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return;
+    if (e.code === 'Space') e.preventDefault();
+    if (e.repeat) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && hud.fastRead()) return;
+    if (e.code === 'Escape') {
+      if (hud.closeHint() || hud.closeNote()) return;
+      if (ctx.inv.isExamining) return ctx.inv.closeExamine();
+      if (input.locked) return;
+      if (ctx.inv.held) ctx.inv.drop();
+      else rig.back();
+      return;
+    }
+    if (input.locked) return;
+    if (e.code === 'KeyJ') hud.onJournal?.();
+    if (!hud.chromeShown) return;
+    if (e.code === 'Space') hud.onLens?.();
+    if (e.code === 'KeyH') hud.toggleHint();
   });
 
   // ---- 开场 ----
   rig.add({ id: 'intro', parent: null, target: new THREE.Vector3(0, 1.6, 0), yaw: -0.9, pitch: 0.16, dist: 15.5, yawRange: Infinity, pitchMin: 0.1, pitchMax: 1.2, distMin: 8, distMax: 16 });
   // 每一关通关后停在它的终幕里；进了下一关就又是一局在玩的游戏
-  const l2 = state.has('l2_start');
-  const l3 = state.has('l3_start');
-  const l4 = state.has('l4_start');
-  const l5 = state.has('l5_start');
-  const l6 = state.has('l6_start');
-  const l7 = state.has('l7_start');
-  const l8 = state.has('l8_start');
-  const ended =
-    (state.has('finale') && !l2) ||
-    (state.has('l2_finale') && !l3) ||
-    (state.has('l3_finale') && !l4) ||
-    (state.has('l4_finale') && !l5 && !l6) ||
-    (state.has('l5_finale') && !l6) ||
-    (state.has('l6_finale') && !l7) ||
-    (state.has('l7_finale') && !l8) ||
-    state.has('l8_finale');
-  const home = l8 ? 'an8' : l7 ? (state.has('l7_hehui') ? 'ren7' : 'hall7') : l6 ? 'hall6' : l5 ? 'an5' : l4 ? (state.has('l4_lu') && !state.has('l4_finale') ? 'dock4' : 'yard4') : l3 ? 'desk3' : l2 ? 'armil' : 'overview';
+  const chapter = chapterOf(state);
+  const ended = complete(state, chapter.n);
+  const homes = [
+    'overview', 'armil', 'desk3',
+    state.has('l4_lu') ? 'dock4' : 'yard4',
+    'an5', 'hall6',
+    state.has('l7_hehui') ? 'ren7' : 'hall7',
+    state.has('l8_zhao') && !state.has('l8_feng') ? (state.has('l8_di') ? 'xia8' : 'ren8') : 'an8',
+  ];
+  const home = homes[chapter.n - 1];
   if (!ended) rig.snap(hasSave ? home : 'intro');
+  else hud.setView(rig.current.label, !!rig.current.parent);
   let onTitle = true;
-  stage.onUpdate((dt, t) => {
-    if (onTitle) rig.orbit(-dt * 7, 0);
-    rig.update(dt, t);
-  });
+  const compose = () => {
+    const w = window.innerWidth, h = window.innerHeight;
+    if (onTitle && w > h && w >= 720) stage.camera.setViewOffset(w, h, -0.157 * w, 0, w, h);
+    else stage.camera.clearViewOffset();
+  };
+  compose();
+  window.addEventListener('resize', compose);
+  stage.afterUpdate = (dt, t) => {
+    rig.steady = document.body.classList.contains('steady');
+    // 卷首仅缓慢摆动。即使搁置很久也不会转到背面让信藏在匣子后面。
+    if (onTitle && !hasSave && !rig.steady) rig.orbit(-dt * 4 * Math.cos(t * .18), 0);
+    rig.update(dt, t, input.dragging);
+  };
+  // 读档的续演回调会等输入解锁。等贴图前先完成机位和界面接线，
+  // 免得辨星已经推近，开场逻辑才把镜头拉回书案。
   input.locked = true;
+  await prepareChapterTextures();
   stage.start();
+  if (params.has('perf')) showFrameRate(stage);
   hud.setChrome(false);
   hud.setLoading(1);
 
@@ -299,20 +433,19 @@ async function boot(): Promise<void> {
   if (auto) {
     document.getElementById('title')?.remove();
   } else {
-    // 选关钮只在开发版（npm run dev）或带 ?select 时摆出来；公开版默认没有
-    const pick =
-      import.meta.env.DEV || params.has('select')
-        ? LEVELS.map((l) => ({
-            label: l.label,
-            name: l.name,
-            go: () => {
-              const u = new URL(location.href);
-              u.searchParams.set('level', String(l.n));
-              location.replace(u);
-            },
-          }))
-        : undefined;
-    const mode = await hud.title(hasSave, pick);
+    // 正篇开放玩过的章节，开发版与 ?select 可进入任一章。重游不会覆盖主档。
+    const unlocked = import.meta.env.DEV || params.has('select') ? LEVELS.length : hasSave ? chapter.n : 0;
+    const pick = replay ? undefined : LEVELS.slice(0, unlocked).map(l => ({
+      label: l.label,
+      name: l.name,
+      go: () => {
+        const u = new URL(location.href);
+        u.searchParams.set('replay', '');
+        u.searchParams.set('level', String(l.n));
+        location.replace(u);
+      },
+    }));
+    const mode = await hud.title(hasSave, `${replay ? '重游 · ' : ''}${chapter.label} · ${chapter.name}${ended ? '　已毕' : ''}`, pick);
     if (mode === 'new' && hasSave) {
       State.clear();
       session.put(AUTOSTART);
@@ -324,6 +457,14 @@ async function boot(): Promise<void> {
   sfx.init();
   sfx.wakeOnGesture();
   sfx.startAmbience();
+  window.removeEventListener('resize', compose);
+  if (!auto && stage.camera.view?.enabled) {
+    await tween(.85, k => {
+      const w = window.innerWidth, h = window.innerHeight;
+      stage.camera.setViewOffset(w, h, -.157 * w * (1-k), 0, w, h);
+    });
+  }
+  stage.camera.clearViewOffset();
   if (ended) {
     input.locked = false;
     // 选关：存档停在上一关的终幕，这里替玩家点一下「下一关」
@@ -336,19 +477,36 @@ async function boot(): Promise<void> {
     else if (jump === 8) ctx.startL8?.();
     return;
   }
-  hud.setChrome(true);
+  hud.setChrome(hasSave || debug);
   if (debug) {
     rig.snap(home);
     input.locked = false;
   } else if (!hasSave) {
-    hud.say('师父走后的第七日，这只匣子送到了你的案头。', 5);
-    await rig.go('overview', 4.5);
+    hud.markChapter(CHAPTERS[0]);
+    hud.say(CHAPTERS[0].opening, 5);
+    await rig.go('overview', 3.8, false);
+    hud.setChrome(true);
     input.locked = false;
-    hud.say(`拖动环视，${ZOOM_WORD}；单击匣面凑近细看。案头还压着一封信。`, 8);
+    hud.say(`拖动环视，${ZOOM_WORD}。点开镇尺下的信。`, 7);
   } else {
     input.locked = false;
-    hud.say(l8 ? '书斋入夜，匣子还在案上，等着你。' : l7 ? '机关铜人立在西窗下，等着你。' : l6 ? '钟磬架立在北墙下，等着你。' : l5 ? '南窗下的镜案，等着你。' : l4 ? '指南车停在窗下的矮榻上，等着你。' : l3 ? '条案上的水运仪象台小样，等着你。' : l2 ? '浑仪立在案旁，等着你。' : '匣子还在案上，等着你。', 3);
+    hud.markChapter(chapter);
+    const lines = recordOf(state, chapter);
+    hud.say(lines.length > 1 ? `上回记下　${lines.at(-1)}` : chapter.opening, 6);
   }
 }
 
-void boot();
+void boot().catch(error => {
+  console.error(error);
+  const title = document.getElementById('title');
+  if (title) {
+    title.classList.add('ready');
+    const message = title.querySelector('.inscription');
+    if (message) message.textContent = '书斋未能载入。请检查 WebGL 与网络连接。';
+    const retry = document.createElement('button');
+    retry.className = 'title-btn';
+    retry.textContent = '重新载入';
+    retry.onclick = () => location.reload();
+    title.querySelector('.menu')?.replaceChildren(retry);
+  }
+});

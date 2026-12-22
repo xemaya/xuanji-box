@@ -1,5 +1,6 @@
+import { instrument } from '../../ui/instrument';
 import * as THREE from 'three';
-import { ease, tween, wait } from '../../engine/tween';
+import { tween, wait } from '../../engine/tween';
 import { box, canvasTex, FONT_SEAL, hitMat, shadowed } from '../mats';
 import type { L3Env } from './env3';
 import { DATE_START, dateCheck, dateReading, GAN, jiazi, L3_FLAG, L3_SAVE, turnDate } from './logic';
@@ -46,7 +47,14 @@ export function setupDate(env: L3Env) {
     flip.add(face);
     const hit = new THREE.Mesh(new THREE.BoxGeometry(sz.w + 0.04, sz.h + 0.06, 0.1), hitMat());
     g.add(hit);
-    return { g, flip, c, tex, hit, w: sz.w, h: sz.h };
+    // 日、时各有一枚铜销。报对的那一盘落销，拨动该盘时收回。
+    const catchPin = box(sz.w * .65, .016, .02, new THREE.MeshStandardMaterial({
+      color: 0xe5bb73, emissive: 0xffb95a, emissiveIntensity: 1.9, metalness:.8, roughness:.33
+    }), .005);
+    catchPin.position.set(0, -.149, .013);
+    catchPin.visible = has(L3_FLAG.date);
+    g.add(catchPin);
+    return { g, flip, catchPin, c, tex, hit, revision: 0, w: sz.w, h: sz.h };
   });
   const draw = (i: number) => {
     const p = plates[i];
@@ -94,10 +102,18 @@ export function setupDate(env: L3Env) {
     save();
     sfx.tick(0.8);
     const p = plates[i];
-    await tween(0.09, (k) => (p.flip.scale.y = 1 - k));
+    const version = ++p.revision;
+    p.catchPin.visible = false;
+    const initial = p.flip.scale.y;
+    await tween(.07, k => { if (version === p.revision) p.flip.scale.y = initial * (1 - k); });
+    if (version !== p.revision) return;
     draw(i);
-    await tween(0.09, (k) => (p.flip.scale.y = k));
+    await tween(.09, k => { if (version === p.revision) p.flip.scale.y = k; });
   };
+  const quick = instrument(ctx, 'date-adjust', () => active() && ctx.rig.current.id === 'shipai' && !has(L3_FLAG.date));
+  quick.watch(() => quick.show(dateReading(d)));
+  quick.button('退十日', () => { if (can()) void flipTo(0, -10); });
+  quick.button('进十日', () => { if (can()) void flipTo(0, 10); });
   let toldFlip = false;
   plates.forEach((p, i) => {
     let acc = 0;
@@ -124,7 +140,7 @@ export function setupDate(env: L3Env) {
         // 头一回点翻板时说一句两种翻法：冷玩里有人只点上半，一格一格点了二十多下
         if (!toldFlip) {
           toldFlip = true;
-          hud.say('点翻板上半往后翻一格，点下半往回翻；按住往下拖，一路翻过去。', 4.5);
+          hud.say('上半进一格，下半退一格。拖动可连翻，日柱还能十日一拨。', 4.5);
         }
       },
     });
@@ -148,6 +164,7 @@ export function setupDate(env: L3Env) {
             : tween(0.35, (k) => (p.flip.position.x = 0.012 * Math.sin(k * Math.PI * 6) * (1 - k))),
         ),
       );
+      plates.forEach((p, i) => p.catchPin.visible = ok[i]);
       if (r.both) {
         plates.forEach((p) => (p.flip.position.z = -0.012));
         state.set(L3_FLAG.date);

@@ -124,6 +124,18 @@ ok(!L.sung(L.POSE_START) && L.lit(L.POSE_START).join() === 'true,false,false,fal
   ok(sc1.organs === 0b01001 && sc1.joined.join() === 'true,false,false' && sc1.chestOpen, '装了两件存档：两件在胸里、只接上一节');
   const sc2 = L.sceneFromFlags(...store({ l7_hehui: true, l7_organs: 3, l7_pose: [0, 2, 1, 0, 2] }));
   ok(sc2.organs === L.ALL_ORGANS && !sc2.chestOpen && sc2.facingWindow && sc2.leading && sc2.pose.join() === '0,2,1,0,2', '合会以后读档：胸扇合上、朝西窗、姿态和气照存档');
+  // 冷玩 2026-12-12 B1：姿态摆到只差头（头正、左臂垂、右臂举、扇半开，气全通）时读档——
+  // 读回来的就是这个姿态：银片亮后三片、还能领颅、再抬一格就唱（场景那一头的自检是开发版的 __l7.checkLoad()：铜人身上摆的角度和它一致）
+  {
+    const mid = [1, 0, 2, 1, L.SEGS];
+    const sc = L.sceneFromFlags(...store({ l7_hehui: true, l7_organs: L.ALL_ORGANS, l7_pose: mid }));
+    ok(sc.pose.join() === mid.join() && sc.leading && sc.facingWindow && !sc.singing, '只差头时读档：姿态照存档，一格不丢，还在领颅');
+    ok(L.lit(sc.pose).join() === 'false,true,true,true' && !L.sung(sc.pose), '只差头时读档：银片亮左臂、右臂、扇三片，头那片不亮，还没唱');
+    ok(L.nextMove(sc.pose) === '抬' && L.sung(L.step(sc.pose, '抬')), '只差头时读档：再抬一格就唱（读档不白送也不倒退）');
+    let bad = 0;
+    for (const s of ALL) if (L.sceneFromFlags(...store({ l7_hehui: true, l7_pose: s })).pose.join() !== s.join()) bad++;
+    ok(bad === 0, `合会以后 ${ALL.length} 个姿态存了读回来都是原样`);
+  }
   const bads = [null, 'x', [1, 0, 0], [3, 0, 0, 0, 0], [1, 0, 0, 0, 4], [1.5, 0, 0, 0, 0], [-1, 0, 0, 0, 0]];
   ok(bads.every((v) => L.sceneFromFlags(...store({ l7_hehui: true, l7_pose: v })).pose.join() === L.POSE_START.join()), '存坏了的姿态回开局');
   const sc3 = L.sceneFromFlags(...store({ l7_hehui: true, l7_liu: true, l7_pose: [0, 0, 0, 0, 0] }));

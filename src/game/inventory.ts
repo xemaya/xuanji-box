@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ease, tween } from '../engine/tween';
 import type { Ctx } from './ctx';
+import { KEY_TARGET } from './puzzles/logic';
 import { ITEMS, setKeyTeeth } from './items';
 
 /** 物品栏 + 察看层。手上同一时刻只"拿"一件 */
@@ -18,7 +19,7 @@ export class Inventory {
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }),
     );
     this.dim.position.z = -6;
-    this.dim.visible = false;
+    ov.visible = this.dim.visible = false;
     ov.add(this.dim);
     ov.add(this.exGroup);
     const key = new THREE.DirectionalLight(0xffe2bd, 2.6);
@@ -170,6 +171,32 @@ export class Inventory {
     const key = id === 'key' ? `key:${this.keyTeeth.join('')}` : id;
     const hit = this.thumbs.get(key);
     if (hit) return hit;
+    // 师信、镜铭、朱雀笺都用同一张纸的模型。保留纸色，用各自的墨题、印记辨认。
+    if (['letter', 'note2', 'note3', 'page'].includes(id)) {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 160;
+      const g = cv.getContext('2d')!;
+      g.translate(80, 80);
+      g.rotate(id === 'letter' ? -.13 : .12);
+      g.fillStyle = '#d5bc8b';
+      g.fillRect(-46, -64, 92, 128);
+      const paper = this.ctx.mats.tex.paper.image;
+      if (paper?.width) g.drawImage(paper as CanvasImageSource, -46, -64, 92, 128);
+      g.lineWidth = 3;
+      g.strokeStyle = '#9a4839';
+      g.strokeRect(-39, -57, 78, 114);
+      g.fillStyle = '#3d241a';
+      g.textAlign = 'center';
+      g.font = 'bold 42px "Kaiti SC", "KaiTi", serif';
+      const words = id === 'letter' ? '亲启' : id === 'note2' ? '镜铭' : id === 'note3' ? '璇玑' : '残页';
+      g.fillText(words[0], 5, -8);
+      g.fillText(words[1], 5, 40);
+      g.fillStyle = '#a43926';
+      g.fillRect(-33, 26, 15, 20);
+      const url = cv.toDataURL();
+      this.thumbs.set(key, url);
+      return url;
+    }
     const { renderer } = this.ctx.stage;
     const size = 160;
     const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
@@ -228,10 +255,12 @@ export class Inventory {
     root.add(model);
     root.scale.setScalar(0.01);
     root.rotation.set(-0.3, 0.5, 0);
+    if (id === 'key') root.rotation.set(-.08, .04, 0);
     this.exGroup.add(root);
     const fit = () => {
       const f = this.examineFit();
       root.position.x = f.x;
+      root.position.y = window.innerHeight <= 520 ? 0 : .22;
       return (f.radius / r) * (def?.examine?.scale ?? 1);
     };
     let scale = fit();
@@ -242,7 +271,7 @@ export class Inventory {
     };
     window.addEventListener('resize', onResize);
     this.examining = { id, root, model, onResize };
-    this.dim.visible = true;
+    this.ctx.stage.overlay.visible = this.dim.visible = true;
     const dm = this.dim.material as THREE.MeshBasicMaterial;
     const dimTo = def?.examine?.dim ?? 0.8;
     void tween(0.35, (k) => {
@@ -275,7 +304,9 @@ export class Inventory {
         this.refresh();
       },
     };
-    const extra = id === 'key' ? '点按钥齿可改变其长短。' : '';
+    const imprint = this.ctx.state.has('key_pattern')
+      ? `<span class="imprint" aria-label="簧销拓样"><i></i>${KEY_TARGET.map(h => `<b style="height:${10 + 6*h}px"></b>`).join('')}</span>` : '';
+    const extra = id === 'key' ? `点按钥齿可改变长短。${imprint}` : '';
     hud.showExamine(def.name, `${def.desc}${extra ? `<br><em>${extra}</em>` : ''}`, () => this.closeExamine());
   }
 
@@ -296,28 +327,19 @@ export class Inventory {
     }).then(() => {
       this.exGroup.remove(ex.root);
       this.disposeModel(ex.root);
-      this.dim.visible = this.examining !== null;
+      this.ctx.stage.overlay.visible = this.dim.visible = this.examining !== null;
     });
   }
 
-  /**
-   * 拿到眼前的物件多大、摆在哪。宽屏照旧：正中，半径 0.95。
-   * 横向装不下时（竖屏手机、竖持平板）缩小，并挪到物品栏左边那块空处的正中——不出屏、不被物品栏压住。
-   */
+  /** 细看时用完整视口，横持手机为右边的文字留出位置。 */
   private examineFit(): { radius: number; x: number } {
-    const R = 0.95;
     const cam = this.ctx.stage.overlayCamera;
     const halfW = cam.position.z * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect;
     const w = window.innerWidth;
-    // 量物品格本身（物品栏的盒子可能比格子宽）
-    const lefts = [...document.querySelectorAll('.inv .slot')].map((e) => e.getBoundingClientRect().left);
-    const reserve = lefts.length ? w - Math.min(...lefts) + 8 : 0;
-    if (halfW * (1 - (2 * reserve) / w) >= R) return { radius: R, x: 0 };
-    const left = 8;
-    const right = w - reserve;
-    const radius = Math.min(R, halfW * ((right - left) / w) * 0.96);
-    const x = (((left + right) / 2 / w) * 2 - 1) * halfW;
-    return { radius, x };
+    // 察看时收起物品格，矮屏为右侧说明留位置。
+    const narrow = window.innerHeight <= 520;
+    const span = narrow ? 1 - Math.min(.4, 315 / w) : 1;
+    return { radius: Math.min(narrow ? .94 : .76, halfW * span * .94), x: halfW * (span - 1) };
   }
 
   get isExamining(): boolean {

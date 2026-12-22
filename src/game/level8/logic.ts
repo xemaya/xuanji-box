@@ -75,7 +75,6 @@ export const hourMid = (i: number) => (i - ZI) * 30;
  */
 export const NIGHT = { from: -105, to: 75, perHour: 2, ziHold: 3, rewind: 2, fastHour: 1.2 } as const;
 const RUN = ((NIGHT.to - NIGHT.from) / 30) * NIGHT.perHour;
-const TO_ZI = ((0 - NIGHT.from) / 30) * NIGHT.perHour;
 /** 一夜从放水到走完（不含回拨）：15 秒 */
 export const NIGHT_SEC = RUN + NIGHT.ziHold;
 /** 连回拨一共多久 */
@@ -494,6 +493,7 @@ type Get = <T>(k: string, d: T) => T;
 export function restoreL8(has: Has, get: Get): St8 {
   const x = has(L8_FLAG.xin) ? 1 : 0;
   if (has(L8_FLAG.zhao)) return [L8_HOLD.indexOf('人'), 1, AIM.f, AIM.a, 1];
+  if (has(PLATE8.pending)) return [L8_HOLD.indexOf('人'), 1, AIM.f, AIM.a, 0];
   const v = get<unknown>(L8_SAVE.pose, null);
   if (!Array.isArray(v) || v.length !== 3 || !v.every((e) => Number.isInteger(e))) return [0, x, L8_START[2], L8_START[3], 0];
   const [m, f, a] = v as number[];
@@ -531,11 +531,19 @@ export const HOLD_SAY: Readonly<Record<string, string>> = {
  */
 export function hintsL8(has: Has, get: Get): string[] {
   if (has(L8_FLAG.feng)) return ['点亮案头的烛。'];
-  if (has(L8_FLAG.di)) return ['把镜子放回第一关它躺过的那只抽屉里。'];
+  if (has(L8_FLAG.di)) return ['回到匣前，选中透光镜，放回朱雀下方的暗屉里。'];
   if (has(L8_FLAG.zhao)) return ['铜人把镜子递过来了：接住它。'];
   const s = restoreL8(has, get);
   // 信回到了本关的案头（目标常显），第一档只留后半句（G5 第二次评审）；r3 以后补半句，和第二档「谁伸得出手？」接成一串
-  const h1 = '镜子放在匣上，照得到它自己吗？得有人在别处替它举着。';
+  // 冷玩 2026-12-12 #5：镜在小样顶台上时读到「镜子放在匣上」，和眼下对不上。照镜子眼下在哪说，意思不变（匣照不了自己、得有人替它举着）：
+  // 镜在别的托上，先说它眼下搁在哪、光回不到匣上；已经在铜人手里，「得有人举着」做到了，只说还差月光落到镜上（朝哪、怎么摆留给第二、三档）
+  const where = L8_HOLD[s[0]];
+  const h1 =
+    where === '人'
+      ? '镜子有人替它举着了。月光得先落到镜上，才折得回匣上。'
+      : where === '手' || where === '匣'
+        ? '镜子放在匣上，照得到它自己吗？得有人在别处替它举着。'
+        : `镜子搁在${HOLD_SAY[where]}，光回不到匣上；放到匣上，它又照不到自己。得有人在别处替它举着。`;
   // r4 以后补上怎么到子正（第二档本来就在讲子正，没说怎么到）
   const h2 = s[1]
     ? '放水让小样走到子正：那束直落的月光落在铜人身边，那里没有托。谁伸得出手？'
@@ -549,13 +557,27 @@ export const SAY = {
   noHeart: '它不动。胸口空着。',
   rightHand: '右手握着扇，腾不出来。',
   nightLocked: '小样在走，什么都扳不动。',
-  /** 第一夜自己演完以后（G5 冷玩 r4 以后：三轮冷玩里「不知道有夜」都是最长的坏卡） */
+  /** 第一次放水后，让玩家知道能够再试。 */
   firstNightDone: '小样走完一夜，回到了酉时。点小样，它再走一夜。',
   /** 拿着镜点到放不住的器物（G5 冷玩 r3：托的点区小，点偏了没有回应） */
   noHold: '这里放不住镜子。',
   /** 子正停住（G5 冷玩 r3 以后，退路甲） */
   ziPause: '子正，小样停在这一刻：月光还落着，扳得动铜人。走开或点小样，它接着走。',
 } as const;
+
+/** 假落点落在哪，字幕里怎么叫 */
+export const LAND_SAY: Readonly<Record<Surface, string>> = { 匣: '匣上', 藻顶: '顶上的藻井', 壁: '墙上', 镜案: '南窗下的镜案上', 地: '地上' };
+/**
+ * 镜在固定的托上、到它亮的时辰说的那一句（诚实条件 3：假落点看得见；小样顶台那面折上藻顶，小样机位看不到）。
+ * 冷玩 2026-12-12 #2：原来只说「落在顶上的藻井」，读成做对了一半，空转了约四十个动作。
+ * 补上两样：光没有回到匣上（目标在案头的信里：「当以镜照之」）；差的是哪一类东西——镜子搁在这儿转不了向（主 session：
+ * 说出缺的是哪一类，不说让谁举）。镜就放在匣上的那一夜，说匣照不了自己（DESIGN 流程 3「匣上那一下最要紧」）。
+ * 不说该交给谁、该朝哪、该在哪个时辰
+ */
+export function fakeSay(hold: string, on: Surface): string {
+  const head = `镜子亮了一下：月光从镜里折出去，落在${LAND_SAY[on]}`;
+  return hold === '匣' ? `${head}。匣上的镜子，照不到匣子自己。` : `${head}，没有回到匣上。镜子搁在这儿，转不了向。`;
+}
 
 /**
  * 「它面朝 X」后面带的参照物（G5 冷玩 r4 以后：r3、r4 都说朝向的字和画面对不上；镜像世界，不用左右）。
@@ -671,3 +693,29 @@ export function chartFromDirs(inp: ChartIn, maxQuji = CHART_MAX_QUJI): Chart {
   stars.push(guest);
   return { stars, links, jiao: found.jiao!, guest };
 }
+
+// 子正，客星在角。旧图上每一枚孔对应天球中的一颗星，唯独不刻客星。
+// 图层与投影都使用真天极为原点。同一批点参与渲染、拾取、验算，避免「点到画出来的星却没中」。
+export const PLATE8 = { pending: 'l8_plate', rotation: 'l8_map_angle', choice: 'l8_map_star', divisions: 12, initial: 4 } as const;
+export const mapTurn = (angle: number) => ((Math.round(angle) % PLATE8.divisions) + PLATE8.divisions) % PLATE8.divisions;
+export const mapAngle = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? mapTurn(v) : PLATE8.initial;
+export const measureMap = (angle: number, star: ChartStar | null) =>
+  mapTurn(angle) !== 0 ? 'skew' : !star ? 'empty' : star.guest ? 'guest' : 'charted';
+
+/** 按盘上的真实角距留白。先保留斗口、北斗、角宿和客星，再取别的星官做参照。 */
+export function mapPoints(chart: Chart) {
+  const important = ['北斗', '北辰', '角', '大角', '心'];
+  const stars = chart.stars.filter(s => s !== chart.guest);
+  const points: ChartStar[] = [chart.guest];
+  for (const s of [...stars.filter(s => important.includes(s.name ?? '')), ...stars]) {
+    if (s.quji < 6 || s.quji > 108 || points.includes(s)) continue;
+    if (points.every(b => Math.hypot(s.x - b.x, s.z - b.z) >= .105)) points.push(s);
+  }
+  return points.sort((a,b) => a.ru - b.ru);
+}
+
+export const mapHints = [
+  '铜环托着一幅旧星图。金线连着空孔，月光洒下的星点却是白的。两幅图该怎样重叠？',
+  '拖动铜环，先让北斗落进金孔。想起观星簿那句「诸图不载」了吗？找一颗身下没有金孔的星。',
+  '旧图与镜影对齐后，在盘心正左的角宿外侧选星。量得入角三度、去极百一度，按「留印」。',
+];

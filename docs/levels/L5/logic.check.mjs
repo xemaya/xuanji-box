@@ -121,16 +121,15 @@ const reach = (t, cap) => {
 }
 {
   const all = reach(L.BI, 1e5);
-  let seed = 5;
-  const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+  // 全量验证。每一步都是真的合法操作，剩余距离严格递减且只在完成时为零。
   let bad = 0, worst = 0;
-  const N = 150;
-  for (let i = 0; i < N; i++) {
-    const [d, c] = follow(L.BI, all[Math.floor(rnd() * all.length)]);
-    if (!d) bad++;
-    worst = Math.max(worst, c);
+  for (const s of all) {
+    const [m, n] = L.nextMoveN(L.BI, s);
+    const next = m && L.apply(L.BI, s, m);
+    if (L.done(L.BI, s) ? (m !== null || n !== 0) : (!next || L.nextMoveN(L.BI, next)[1] !== n - 1)) bad++;
+    worst = Math.max(worst, n);
   }
-  ok(all.length === 31120 && bad === 0, `合璧第三档：随手抽 ${N} 个摆法（共 ${all.length} 个）跟着走全部做对（最多 ${worst} 手）`);
+  ok(all.length === 31120 && !bad, `合璧第三档：${all.length} 个摆法全部逐步走向解，最多 ${worst} 手，失败 ${bad}`);
   const sol = L.solution(L.BI);
   ok(sol.length >= 7 && L.done(L.BI, sol.reduce((s, m) => L.apply(L.BI, s, m), L.BI.start)), `从开局照第三档：${sol.length} 手（${sol.join(' ')}）`);
 }
@@ -186,7 +185,7 @@ const reach = (t, cap) => {
   ok(sc5.phase === 'done' && !sc5.lensOnDesk && sc5.inHand.length === 0 && sc5.pastNoon, '结局：透光镜收回物品栏，师父的两面留在镜台上');
   ok(same(L.parseSt(L.BI, [[0, 2], [-1, 0], [1, 0]]), L.BI.start) && same(L.parseSt(L.BI, [[1, 0], [1, 1], [-1, 0]]), L.BI.start) && same(L.parseSt(L.MEN, 'x'), L.MEN.start), '坏存档（铜座回窗外那一档、两面同座、乱写）回到这一段的开局');
 }
-ok(L.MASTER_NOTE === '自非亭午夜分', '师父那一条只抄「自非亭午夜分」半句（主 session G0 评审）');
+ok(L.MASTER_NOTE.startsWith('自非亭午夜分') && L.MASTER_NOTE.includes('夜以月照匣') && L.MASTER_NOTE.includes('黄钟'), '璧中尺素连到黄钟和照匣');
 
 // ---- 给第八关的镜案坐标（L5_DESK）：结局以后的摆法就是合璧的答案收走透光镜；承日座的斜角真把正午的日送到各档
 {

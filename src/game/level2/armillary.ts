@@ -851,7 +851,8 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     const slit = new THREE.Mesh(slitGeo, sMat);
     slit.position.y = 0.05;
     seam.add(slit);
-    // 合符：只在镜下显形的两列竖字，跨在两环上。框左一列「入角三度」、框右一列「去极百一度」；
+    // 合符：只在镜下显形的两列竖字，跨在两环上。框左「大角」、框右「角宿」——要认的两颗星。
+    // 2026-12-20 用户定：寻星不再量度数、不再输坐标，合符改成给星名和先后。
     // 放在 ±15°：环上的大字每 30° 一个（推合时两环的大字对齐），这里正好是空当
     const N = 2048;
     const c = document.createElement('canvas');
@@ -862,18 +863,23 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
     g.fillStyle = '#fff';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    const CH = 0.118;
+    const CH = 0.126;
     g.font = `600 ${Math.round(CH * U)}px ${FONT_SEAL}`;
     // 描一圈边，字画粗一点：镜下要一眼读得出
     g.strokeStyle = '#fff';
-    g.lineWidth = Math.round(CH * U * 0.05);
+    g.lineWidth = Math.round(CH * U * 0.08);
     g.lineJoin = 'round';
     const D2R = Math.PI / 180;
-    const column = (text: string, phi: number) => {
+    // outside：缝外（律环上）排几个字，其余排在缝里侧。缝永远落在两个字之间：
+    // 旧排法五个字按中点对缝，「百」正压在发亮的缝上、「去」探出律环外沿到 2.07（2026-12-12 冷玩：这一行认不出）
+    // 「一」只有一横，占半格：末一个「度」就留在旧排法的位置（半径 1.512，大半在辰环的环面上），不再往环内沿外面悬
+    const tall = (ch: string) => (ch === '一' ? 0.5 : 1);
+    const column = (text: string, phi: number, outside: number) => {
       const chars = [...text];
-      const r0 = SEAM_R + ((chars.length - 1) / 2) * CH * 1.05;
+      let r = SEAM_R + (outside - 0.5) * CH * 1.05;
       chars.forEach((ch, k) => {
-        const r = r0 - k * CH * 1.05; // 从外往里读
+        // 从外往里读
+        if (k) r -= ((tall(chars[k - 1]) + tall(ch)) / 2) * CH * 1.05;
         g.save();
         g.translate(Math.sin(phi) * r * U, Math.cos(phi) * r * U);
         g.rotate(Math.PI - phi); // 字头朝外
@@ -882,8 +888,9 @@ export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
         g.restore();
       });
     };
-    column('入角三度', 15 * D2R);
-    column('去极百一度', -15 * D2R);
+    column('大角', 23 * D2R, 2);
+    // 两列的头一个字齐平，都不出律环外沿
+    column('角宿', -23 * D2R, 2);
     const m = flatDecal(c, S, ctx.lens.glowMat(canvasTex(c), 0x8fe9ff, 1.5));
     m.position.y = 0.07;
     seam.add(m);

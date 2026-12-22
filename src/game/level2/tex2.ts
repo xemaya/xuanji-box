@@ -1,33 +1,16 @@
 import * as THREE from 'three';
+import { loadChapterTexture as load } from '../chapterTextures';
 
 /**
  * 第二关自己的 AI 贴图（art/prompts.tsv 的 l2_*，art/process.py 转成 public/tex/l2_*.webp）。
- * 不进 mats.ts 的全局预载：浑仪在第一关只是暗处的摆设，贴图晚到一两秒看不出来。
+ * 浑仪在第一关就能看见，和匣子一起加载，避免首次转头时才传整套铜器贴图。
  * 加载失败就不换——材质保留原来的程序化/通用铜贴图，游戏照样能玩。
  */
-export type L2Tex = 'l2_shuifu' | 'l2_dragon' | 'l2_jiugong' | 'l2_plaque' | 'l2_band' | 'l2_jade';
+const maps = ['l2_shuifu', 'l2_dragon', 'l2_jiugong', 'l2_plaque', 'l2_band', 'l2_jade'] as const;
+export type L2Tex = (typeof maps)[number];
 
-const loader = new THREE.TextureLoader();
-const cache = new Map<L2Tex, Promise<THREE.Texture | null>>();
-
-function load(name: L2Tex): Promise<THREE.Texture | null> {
-  let p = cache.get(name);
-  if (!p) {
-    p = new Promise((resolve) =>
-      loader.load(
-        `./tex/${name}.webp`,
-        (t) => {
-          t.colorSpace = THREE.SRGBColorSpace;
-          t.anisotropy = 8;
-          resolve(t);
-        },
-        undefined,
-        () => resolve(null),
-      ),
-    );
-    cache.set(name, p);
-  }
-  return p;
+export function preloadArmillary() {
+  for (const name of maps) void load(name);
 }
 
 export interface TexUse {

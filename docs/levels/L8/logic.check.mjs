@@ -214,6 +214,24 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
     '转座那一手第三档报终点「面朝南」（G5 冷玩 r3：只说下一格读成了终点；不说左右，这个世界的东西是镜像的）');
   const [h3, g3] = store({ l8_zhao: true });
   ok(L.hintsL8(h3, g3).length === 1, '照过匣以后提示只剩收尾那一下');
+  // 冷玩 2026-12-12 #5：第一档照镜子眼下在哪说（镜在小样顶台上时读到「镜子放在匣上」，和眼下对不上）
+  const first = (pose) => L.hintsL8(...store({ l8_xin: true, l8_pose: pose }))[0];
+  const fixed = ['仪', '台', '座', '镜台'].map((h) => first([L.L8_HOLD.indexOf(h), 6, 0]));
+  ok(first([0, 6, 0]) === H0[0] && first([L.L8_HOLD.indexOf('匣'), 6, 0]) === H0[0] &&
+    fixed.every((t, i) => t.startsWith(`镜子搁在${L.HOLD_SAY[['仪', '台', '座', '镜台'][i]]}`) && t.includes('回不到匣上') && t.endsWith('得有人在别处替它举着。')),
+    `第一档照镜子眼下在哪说：在手里、在匣上照旧；在别的托上先说它搁在哪（「${fixed[1]}」）`);
+  const inHand = first([L.L8_HOLD.indexOf('人'), 6, 1]);
+  ok(!inHand.includes('得有人') && inHand.includes('月光') && !/[左右]|南|转|臂|子正/.test(inHand) && [H0[0], ...fixed, inHand].every((t) => !/铜人|左手/.test(t)),
+    `镜已在铜人手里时第一档不再说「得有人举着」，只说还差月光落到镜上；哪一种第一档都不点铜人、不说朝向：「${inHand}」`);
+}
+
+// ---- 假落点的那句话（冷玩 2026-12-12 #2）：说得出差在哪一样（光没回到匣上），不说该交给谁
+{
+  const says = ['匣', '仪', '台'].map((h) => [h, L.fakeSay(h, L.castFixed(h).land.on)]);
+  says.push(['座', L.fakeSay('座', L.castFixed('座', L.ZUO_K).land.on)], ['镜台', L.fakeSay('镜台', L.castFixed('镜台', L.JINGTAI_K).land.on)]);
+  ok(says.every(([h, t]) => t.startsWith('镜子亮了一下：月光从镜里折出去，落在') && (h === '匣' ? t.includes('照不到匣子自己') : t.includes('没有回到匣上。') && t.endsWith('转不了向。'))),
+    `五处假落点各一句，都说光没回到匣上、镜子在这儿转不了向（匣上那句说照不到自己）：${says.map(([h, t]) => `${h}「${t}」`).join(' ')}`);
+  ok(says.every(([, t]) => !/铜人|手|举|托|子正|面朝|[左右]/.test(t)), '假落点那句不说该交给谁、该朝哪、哪个时辰');
 }
 
 // ---- 读档
@@ -258,6 +276,11 @@ ok(!L.l8Goal(L.L8_START) && L.L8_START[1] === 0 && L.L8_FACE[L.L8_START[2]] === 
     ],
     guest,
   });
+  const visible = L.mapPoints(ch);
+  const hits = [];
+  for (let turn = 0; turn < L.PLATE8.divisions; turn++)
+    for (const star of visible) if (L.measureMap(turn, star) === 'guest') hits.push([turn, star]);
+  ok(visible.includes(ch.jiao) && hits.length === 1 && hits[0][0] === 0 && hits[0][1] === ch.guest, '青龙方向的角宿和客星都可选，十二档里只有图合、星对才留下客星印');
   const rj = Math.hypot(ch.jiao.x, ch.jiao.z);
   ok(rj > 1.3 && rj < 1.36 && ch.jiao.x < -1.29 && Math.abs(ch.jiao.z) < 1e-6, `角宿距星（去极九十一度）在天盘分度圈上、正对 −X（青龙面）：r = ${rj.toFixed(3)}`);
   const rg = Math.hypot(ch.guest.x, ch.guest.z);

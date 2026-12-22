@@ -12,8 +12,11 @@ function latheUp(points: [number, number][], mat: THREE.Material, seg = 32): THR
   return m;
 }
 
-/** 案上照常摆着的东西：一摞线装书、一方砚和一锭墨、一张写了几行的纸压着镇纸、笔筒里几支笔、北沿一只小香炉 */
-export function deskProps(root: THREE.Object3D, mats: Mats, zitanEdge: THREE.Material): void {
+/**
+ * 案上照常摆着的东西：一摞线装书、一方砚和一锭墨、一张写了几行的纸压着镇纸、笔筒里几支笔、北沿一只小香炉。
+ * 返回点得着的两样（纸、书）：关卡给它们各挂一句话（冷玩 2026-12-12：开局点纸、点书全无回应）
+ */
+export function deskProps(root: THREE.Object3D, mats: Mats, zitanEdge: THREE.Material): { paper: THREE.Object3D; books: THREE.Object3D } {
   // 藏青书衣（调色以后原来那色成了灰蓝，像几块灰盒子：G3 美术评审 r3 复核）
   const cloth = new THREE.MeshStandardMaterial({ color: 0x18244e, roughness: 0.85 });
   const pages = new THREE.MeshStandardMaterial({ color: 0xbfae88, roughness: 0.95 });
@@ -155,6 +158,7 @@ export function deskProps(root: THREE.Object3D, mats: Mats, zitanEdge: THREE.Mat
   censer.position.set(-0.75, 0, 19.3);
   censer.scale.setScalar(1.6);
   root.add(shadowed(censer));
+  return { paper: sheet, books };
 }
 
 /** 笔筒里的几支笔（笔头朝上） */

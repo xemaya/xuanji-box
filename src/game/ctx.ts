@@ -31,7 +31,16 @@ export type FaceId = keyof typeof FACE;
 export const SEAL_ORDER: FaceId[] = ['left', 'right', 'back', 'front'];
 
 export const SAVE_KEY = 'xuanji-box-save-v1';
+// 标题页重游用本标签页独立的暂存。刷新仍能接着玩，回卷首时正篇的谜题和物品原封不动。
+export let replay = typeof location !== 'undefined' && new URLSearchParams(location.search).has('replay');
+export function enterReplay() { replay = true; }
+export const saveStore = () => replay ? sessionStorage : localStorage;
 const KEY = SAVE_KEY;
+export function goHome() {
+  const u = new URL(location.href);
+  for (const key of ['play', 'replay', 'level']) u.searchParams.delete(key);
+  location.replace(u);
+}
 /**
  * 存档格式版本。
  * 2：砍掉了原第四关《卧游》——老存档里它留下的 flag 与物品在读档时清掉。
@@ -48,7 +57,7 @@ export class State {
 
   load(): boolean {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = saveStore().getItem(KEY);
       if (!raw) return false;
       const d = JSON.parse(raw);
       // 结构不对的存档（手改过、别的版本写坏了）当坏档：不让启动崩在空进度条上
@@ -87,17 +96,34 @@ export class State {
     }
   }
 
-  save(): void {
+  private batching = false;
+  saveFailed = false;
+
+  /** 只用于同步操作。多个标记和物品的一次变更只写一份存档。 */
+  batch(change: () => void): void {
+    if (this.batching) return change();
+    this.batching = true;
     try {
-      localStorage.setItem(KEY, JSON.stringify({ v: SAVE_VERSION, flags: this.flags, items: this.items }));
+      change();
+    } finally {
+      this.batching = false;
+    }
+    this.save();
+  }
+
+  save(): void {
+    if (this.batching) return;
+    try {
+      saveStore().setItem(KEY, JSON.stringify({ v: SAVE_VERSION, flags: this.flags, items: this.items }));
+      this.saveFailed = false;
     } catch {
-      /* 隐私模式下存不了就算了 */
+      this.saveFailed = true;
     }
   }
 
   static hasSave(): boolean {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = saveStore().getItem(KEY);
       return !!raw && Object.keys(JSON.parse(raw).flags ?? {}).length > 0;
     } catch {
       return false;
@@ -106,7 +132,7 @@ export class State {
 
   static clear(): void {
     try {
-      localStorage.removeItem(KEY);
+      saveStore().removeItem(KEY);
     } catch {
       /* noop */
     }
@@ -141,6 +167,8 @@ export interface Ctx {
   seals: Seals;
   /** 读档复原期间为 true：机关直接落到终态，不出声不演出 */
   restoring: boolean;
+  /** 为当前章节在同一间书斋里装好下一关的器物。 */
+  prepareRoom(current: number): void;
   /** 透光镜当前是否举着 */
   lensOn: boolean;
   /** 第一关留给第二关的把手：匣顶升起的小仪 */
@@ -156,11 +184,11 @@ export interface Ctx {
    */
   l1Drawer?: { set(open: boolean, lensIn: boolean, instant?: boolean): Promise<void>; pad: THREE.Mesh; at: THREE.Vector3 };
   /** 进第二关（由第二关自己挂上来） */
-  startL2?: () => void;
+  startL2?: () => Promise<void>;
   /** 第二关留给第三关的把手：收起终章的星空，浑仪回到一件安静的陈设 */
   l2?: { dormant(): void };
   /** 进第三关 */
-  startL3?: () => void;
+  startL3?: () => Promise<void>;
   /** 第三关留给第四关的把手：小样回到一件安静的陈设 */
   l3?: {
     dormant(): void;
@@ -171,14 +199,14 @@ export interface Ctx {
     /** 第八关：水闸（放水的地方）的世界坐标 */
     gate?: THREE.Vector3;
   };
-  startL4?: () => void;
+  startL4?: () => Promise<void>;
   /** night8：第八关夜里关掉第四关结局的金光（光带、斜阳和光路、暖补光）；只由第八关在 l8_start 以后调 */
   l4?: { dormant(): void; night8(): void };
   /** 进第五关；第五关留给后面的把手：镜案的日光熄掉（第五关看见 l6_start 也会自己睡下） */
-  startL5?: () => void;
+  startL5?: () => Promise<void>;
   /** show8：第八关夜里把镜案摆成第五关结局以后的样子（光不亮、不收输入）；各座坐标见 level5/logic.ts 的 L5_DESK */
   l5?: { dormant(): void; show8(): void };
-  startL6?: () => void;
+  startL6?: () => Promise<void>;
   /** 第六关留给后面的把手：钟磬架、候气案休眠；strike 让一口钟（或磬）响一声、同律管口灰飞；puff 只让一管灰飞 */
   /**
    * 第六关：`strike(律序号, 侧?)` 钟或磬响一声；`puff(律序号)` 只飞灰（黄钟 0 … 林钟 7）；`qing(长?)` 挂着的特磬自己嗡一声、林钟管飞灰；
@@ -195,7 +223,7 @@ export interface Ctx {
     night8(): void;
   };
   /** 进第七关 */
-  startL7?: () => void;
+  startL7?: () => Promise<void>;
   /** 第七关留给后面的把手：铜人朝西窗站着，不亮 */
   l7?: {
     dormant(): void;
@@ -203,5 +231,6 @@ export interface Ctx {
     figure?(): { fig: Figure; root: THREE.Group; fill: THREE.Light; rim: THREE.Light };
   };
   /** 进第八关 */
-  startL8?: () => void;
+  startL8?: () => Promise<void>;
+  visit?: (n: number) => (() => void) | undefined;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadChapterTexture as load } from '../chapterTextures';
 
 /**
  * 第四关自己的 AI 贴图（art/prompts.tsv 的 l4_*，art/process.py 转成 public/tex/l4_*.webp）。
@@ -6,29 +7,6 @@ import * as THREE from 'three';
  * 加载失败就不换——材质保留原来的通用贴图，游戏照样能玩。
  */
 export type L4Tex = 'l4_lacquer' | 'l4_panel' | 'l4_stone' | 'l4_wheel' | 'l4_oldlac' | 'l4_sand' | 'l4_plinth' | 'l4_bronze';
-
-const loader = new THREE.TextureLoader();
-const cache = new Map<L4Tex, Promise<THREE.Texture | null>>();
-
-function load(name: L4Tex): Promise<THREE.Texture | null> {
-  let p = cache.get(name);
-  if (!p) {
-    p = new Promise((resolve) =>
-      loader.load(
-        `./tex/${name}.webp`,
-        (t) => {
-          t.colorSpace = THREE.SRGBColorSpace;
-          t.anisotropy = 8;
-          resolve(t);
-        },
-        undefined,
-        () => resolve(null),
-      ),
-    );
-    cache.set(name, p);
-  }
-  return p;
-}
 
 export interface TexUse {
   repeat?: [number, number];
