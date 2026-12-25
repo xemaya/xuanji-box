@@ -701,22 +701,7 @@ export function buildTop(ctx: Ctx, room: Room): void {
     coreLight.intensity = taken ? 0 : 2.5;
     arm.visible = coreLight.visible = !taken;
   };
-  /** 第八关的把手（只在 l8_start 以后由第八关调）：天心合拢——三枚卡榫收回来压住玉璧，绿光熄掉 */
-  const seal = async (instant = false) => {
-    const close = (k: number) => {
-      ctx.seals.reseal(k);
-      setPins(1 - k);
-      clamps.forEach(c => {
-        const a = c.userData.a, r = 1.36 - .2 * k;
-        c.position.set(Math.cos(a) * r, Math.sin(a) * r, .08 + .05 * k);
-      });
-    };
-    if (instant) return close(1);
-    sfx.slide(0.8, 1.2);
-    await tween(2.2, close, ease.inOutSine);
-    sfx.clunk();
-  };
-  ctx.l1 = { arm, dormant, seal };
+  ctx.l1 = { arm, dormant };
 
   // ---- 读档 ----
   if (aligned) void align(true);

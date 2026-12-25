@@ -1,165 +1,101 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { buildJadeDisc } from '../items';
-import { ripples, type Ripples } from '../../engine/water';
-import { box, canvasTex, FONT_SEAL, fretCanvas, inlay, lathe, shadowed } from '../mats';
+import { fuse, Pile } from '../level3/craft3';
+import { FONT_SEAL, type Mats } from '../mats';
+import { MOON_L2 } from '../study';
 import { patina } from './clay';
-import { castDragons } from './dragon2';
-import { bridges, castHoops, gapLines, type Hoop, inlaidTicks, sleeves } from './hoops2';
-import { FINGER_AT, FINGER_HALF, RING_N, stopArc } from './logic';
-import { jadeL2, useL2Tex } from './tex2';
+import { buildEyes, castDragons, FOURTH, PEARL, type Dragons } from './dragon2';
+import { buildLever, type Lever } from './four2';
+import { bridges, castHoops, type Hoop, inlaidTicks, sleeves } from './hoops2';
+import { RING_START } from './logic';
+import { buildRings, SEAT_REL, type Rings2 } from './rings2';
+import { ARM_POS, BH, CUP_Y, CY, HEAD_Y, polar, R_MERID, RING_H, RING_STEP, BEV } from './size2';
+import { buildStand, goldInlay, type Stand } from './stand2';
+import { buildPearl } from './parts2';
+import { useL2Tex } from './tex2';
+import { buildTube } from './tube2';
 
 /**
  * 案旁高几上的浑仪。结构照着传世浑仪简化：
- *   水趺（十字底座，带水槽与四根螺柱）→ 四根云龙柱 → 六合仪（地平环 + 子午双环，固定）
- *   → 极轴上一只承盘托着三道同心环，各缺一口（月光从缺口里平着射进来）→ 最里面是四游仪（璇玑）与玉衡。
- * 本文件只管造型和「把某个量摆到某个值」；谁能动、何时动，在 level2.ts。
- *
- * 局部坐标：+Y 朝上，-Z 是仪器的「北」（北辰的方位）。这个世界里东在 -X、西在 +X（跟着匣子的青龙/白虎走）。
+ *   水趺（stand2.ts）→ 四根云龙柱（dragon2.ts，第四条握着一根杠杆 four2.ts）→ 六合仪（地平环 + 子午双环，固定）
+ *   → 极轴上一只承盘托着三道缺口环（rings2.ts）→ 最里面断了一截的极轴，等着璇玑和玉衡。
+ * 本文件只管造型和「把某个量摆到某个值」；谁能动、何时动，在各机关模块。
  */
 
-export const ARM_POS = new THREE.Vector3(-19.5, 0, -2);
-/** 球心离几面的高度 */
-export const CY = 3.2;
-const R_MERID = 2.3;
-/** 四根螺柱的顺序：子（北）、酉、午（南）、卯——俯视顺时针 */
-export const SCREW_NAME = ['子', '酉', '午', '卯'];
-export const SCREW_DIR: [number, number][] = [
-  [0, -1],
-  [1, 0],
-  [0, 1],
-  [-1, 0],
-];
-const ARM_LEN = 2.45;
-
-/** 一格的弧度 */
-export const RING_STEP = (Math.PI * 2) / RING_N;
-/** 三道环 [外, 中, 内] 各自的内外半径。玉衡两端离环心 1.45，内环让开它 */
-export const RING_R: readonly (readonly [number, number])[] = [
-  [1.86, 2.02],
-  [1.68, 1.82],
-  [1.5, 1.64],
-];
-/** 环高（顺着极轴）的一半 */
-const RING_H = 0.1;
-/** 缺口半宽 */
-const GAP = 0.155;
-
-/**
- * 平环：躺在 XY 平面里、法线朝 Z 的扁环。
- * face：两个大面换成环带贴图（l2_band：外沿云纹、中间素地、内沿刻度），UV 按极坐标绕一圈——
- * G3 美术评审说环面平、哑、像大理石；第一关的铜都有纹、有亮边。
- */
-function band(rIn: number, rOut: number, thick: number, mat: THREE.Material, face?: THREE.Material): THREE.Mesh {
-  const s = new THREE.Shape();
-  s.absarc(0, 0, rOut, 0, Math.PI * 2, false);
-  const h = new THREE.Path();
-  h.absarc(0, 0, rIn, 0, Math.PI * 2, true);
-  s.holes.push(h);
-  const g = new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2, curveSegments: 96 });
-  g.translate(0, 0, -thick / 2);
-  const uv = g.attributes.uv;
-  for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) / 2.4 + 0.5, uv.getY(k) / 2.4 + 0.5);
-  if (!face) return shadowed(new THREE.Mesh(g, mat));
-  // 大面另做：ExtrudeGeometry 的大面是 earcut 三角化的，三角形跨得很开，极坐标 UV 一插值就把贴图抹成一圈圈「木纹」。
-  // 换成 RingGeometry 的规整网格（接缝处顶点本来就重复），u 绕一圈 n 段（贴图 4:1，每段长约环宽 4 倍），v 从内沿到外沿
-  g.groups = g.groups.filter((gr) => gr.materialIndex === 1);
-  const m = shadowed(new THREE.Mesh(g, [face, mat]));
-  const width = rOut - rIn;
-  const n = Math.max(3, Math.round((Math.PI * (rIn + rOut)) / (4 * width)));
-  const TH = 192;
-  const PH = 2;
-  const cg = new THREE.RingGeometry(rIn, rOut, TH, PH);
-  const cuv = cg.attributes.uv;
-  for (let i = 0; i <= PH; i++) for (let j = 0; j <= TH; j++) cuv.setXY(i * (TH + 1) + j, (j / TH) * n, i / PH);
-  for (const sz of [1, -1]) {
-    const lid = shadowed(new THREE.Mesh(cg, face));
-    lid.position.z = sz * (thick / 2 + 0.012);
-    if (sz < 0) lid.rotation.y = Math.PI;
-    m.add(lid);
-  }
-  return m;
+export interface Armillary extends Rings2 {
+  /** 这座仪器自己的一套材质：金、铜都比匣子上的哑 */
+  mats: Mats;
+  root: THREE.Group;
+  /** 球心（世界坐标），调平之后的位置 */
+  centre: THREE.Vector3;
+  /** 仪器的「北」在世界里的偏航，用来摆机位 */
+  yaw: number;
+  stand: Stand;
+  /** 水趺之上的一切；歪的就是它 */
+  tilt: THREE.Group;
+  sphere: THREE.Group;
+  axis: THREE.Group;
+  /** 极轴外头那一截：方头长在它上面，跟着曲柄转 */
+  shaft: THREE.Group;
+  /** 璇玑整组（里头有玉璧）、赤纬架（玉衡装在它上面，局部 +Y 就是衡所指）、玉衡 */
+  core: THREE.Group;
+  dec: THREE.Group;
+  tube: THREE.Group;
+  jade: THREE.Object3D;
+  tubeMat: THREE.MeshPhysicalMaterial;
+  dragons: Dragons;
+  /** 龙眼：亮多少；第四条低头时跟着 */
+  eyes: ReturnType<typeof buildEyes>;
+  lever: Lever;
+  /** 内环槽里滚着的那颗火珠 */
+  pearl: THREE.Group;
+  /** 罩住三道环的一圈、环心的一只球（点它们凑近看） */
+  ringZone: THREE.Mesh;
+  coreZone: THREE.Mesh;
+  /** 赤道以上：玉衡绕极轴转 alpha、离赤道 delta */
+  setAim(alpha: number, delta: number): void;
+  /** 玉衡所指的方向（世界坐标，单位向量） */
+  tubeDir(out: THREE.Vector3): THREE.Vector3;
 }
 
-/**
- * 绕圈排字的透明画布，覆盖 [-S, S]²。字头朝外。
- * 画布上方 = 贴图上方；角度 a 从贴图「下方」起顺着贴图逆时针量（配合环面朝 +Y 的摆法）。
- */
-function ringCanvas(S: number, r: number, labels: string[], px: number, opts: { ticks?: [number, number, number]; color?: string; along?: boolean } = {}): HTMLCanvasElement {
+/** 绕圈排字的透明画布，覆盖 [-S, S]²。字头朝外；角度从画布下方起逆时针量（配合环面朝 +Y 的摆法） */
+function ringCanvas(S: number, r: number, labels: string[], px: number): HTMLCanvasElement {
   const N = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = N;
   const g = c.getContext('2d')!;
-  const U = N / (2 * S);
   g.translate(N / 2, N / 2);
-  g.fillStyle = g.strokeStyle = opts.color ?? '#fff';
+  g.fillStyle = '#fff';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.font = `${px}px ${FONT_SEAL}`;
-  const n = labels.length;
   labels.forEach((t, i) => {
-    if (!t) return;
-    const a = (i / n) * Math.PI * 2;
     g.save();
-    // 贴图下方 = 画布 +y。a=0 落在正下方，字头朝外（朝下）
-    g.rotate(-a);
-    g.translate(0, r * U);
+    g.rotate((-i / labels.length) * Math.PI * 2);
+    g.translate(0, (r * N) / (2 * S));
     g.rotate(Math.PI);
-    // along：几个字沿着环横排（窄环上两个字竖着排会挤出环面）
-    if (opts.along) g.fillText(t, 0, 0);
-    else [...t].forEach((ch, k) => g.fillText(ch, 0, (k - (t.length - 1) / 2) * px * -1.02));
+    g.fillText(t, 0, 0);
     g.restore();
   });
-  if (opts.ticks) {
-    const [count, r0, r1] = opts.ticks;
-    g.lineWidth = 2.5;
-    for (let i = 0; i < count; i++) {
-      // 刻线落在两个字之间
-      const a = ((i + 0.5) / count) * Math.PI * 2;
-      g.beginPath();
-      g.moveTo(Math.sin(a) * r0 * U, Math.cos(a) * r0 * U);
-      g.lineTo(Math.sin(a) * r1 * U, Math.cos(a) * r1 * U);
-      g.stroke();
-    }
-  }
   return c;
 }
 
-/** 把一张 [-S,S]² 的画布平铺在朝 +Y 的面上 */
-function flatDecal(c: HTMLCanvasElement, S: number, mat: THREE.Material): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * S, 2 * S), mat);
-  m.rotation.x = -Math.PI / 2;
-  return m;
-}
-
-/** glow：字自己微微发亮，不靠反光也读得清（要人读的刻度用） */
-function goldInlay(c: HTMLCanvasElement, glow = 0): THREE.MeshStandardMaterial {
-  const map = canvasTex(c);
-  const m = new THREE.MeshStandardMaterial({ map, color: 0xf0c874, metalness: 1, roughness: 0.3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-  if (glow) {
-    m.emissive = new THREE.Color(0xf2c56c);
-    m.emissiveMap = map;
-    m.emissiveIntensity = glow;
-  }
-  return m;
-}
-
-/** 鳞：一排压一排的半圆瓦，亮处是鳞尖。当凹凸贴图用 */
+/** 程序化的龙鳞：贴图没到之前顶着 */
 function scaleTexture(): THREE.CanvasTexture {
   const W = 256;
-  const H = 256;
+  const H = 512;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#3a3a3a';
+  g.fillStyle = '#6a6a6a';
   g.fillRect(0, 0, W, H);
-  const cols = 8;
-  const rows = 8;
+  const cols = 7;
+  const rows = 22;
   const sw = W / cols;
   const sh = H / rows;
-  // 画布上方 = 靠头的一端；从头往尾画，后画的压住先画的，鳞尖朝尾
-  for (let j = -1; j <= rows; j++) {
+  for (let j = -1; j <= rows; j++)
     for (let i = -1; i <= cols; i++) {
       const cx = (i + (j % 2 ? 0.5 : 0)) * sw + sw / 2;
       const cy = j * sh;
@@ -173,684 +109,234 @@ function scaleTexture(): THREE.CanvasTexture {
       g.ellipse(cx, cy + sh * 0.35, sw * 0.62, sh * 1.05, 0, 0, Math.PI * 2);
       g.fill();
     }
-  }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(2, 2);
   return t;
 }
 
-export interface Armillary {
-  root: THREE.Group;
-  /** 球心（世界坐标） */
-  centre: THREE.Vector3;
-  /** 仪器的「北」在世界里的偏航，用来摆机位 */
-  yaw: number;
-  screws: THREE.Group[];
-  floats: THREE.Mesh[];
-  /** 十字槽里的水面细波 */
-  ripple: Ripples;
-  drawer: THREE.Group;
-  drawerBay: THREE.Group;
-  eye: THREE.Object3D;
-  coreZone: THREE.Mesh;
-  /** 三道缺口环 [外, 中, 内]：绕局部 +Y（极轴）转，转角 0 时缺口朝局部 +Z */
-  rings: THREE.Group[];
-  jade: THREE.Object3D;
-  base: THREE.Group;
-  /** 四游仪（璇玑）整组、赤纬架（玉衡装在它上面，局部 +Y 就是衡所指）、玉衡、极轴架 */
-  core: THREE.Group;
-  dec: THREE.Group;
-  tube: THREE.Group;
-  axis: THREE.Group;
-  tubeMat: THREE.MeshPhysicalMaterial;
-  /** 四根螺柱的高度（0..6）→ 螺柱、浮标、水面、整体的歪斜 */
-  /** rot：四个旋钮此刻的转角（拧到一半时带着余量）；不给就按格数摆 */
-  setLevel(h: number[], wet: number, rot?: number[]): void;
-  /** 三道环缺口两侧包金的材质 [外, 中, 内] */
-  cheeks: THREE.MeshStandardMaterial[];
-  /** 四条龙：正对三环时，挡在镜头前的两条要淡开 */
-  dragons: THREE.Group[];
-  /** 罩住三道环的一圈（凑近三环的点击区） */
-  ringZone: THREE.Mesh;
-  /** 极轴出地的角度（弧度） */
-  setPolar(phi: number): void;
-  /** 四游仪：绕极轴的转角 alpha、玉衡离赤道的角度 delta */
-  setAim(alpha: number, delta: number): void;
-  showCore(on: boolean): void;
-  showTube(on: boolean): void;
-  setDrawer(k: number): void;
-  /** 玉衡所指的方向（世界坐标，单位向量） */
-  tubeDir(out: THREE.Vector3): THREE.Vector3;
-  axisDir(out: THREE.Vector3): THREE.Vector3;
-}
+/** 车件的截面要从下往上写，面才朝外：倒着的翻过来 */
+const rising = (line: number[][]): [number, number][] => (line[0][1] > line[line.length - 1][1] ? [...line].reverse() : line) as [number, number][];
 
-export function buildArmillary(ctx: Ctx, northYaw: number): Armillary {
+/** phi：极轴出地的角度 */
+export function buildArmillary(ctx: Ctx, northYaw: number, phi: number): Armillary {
   // 细环、细杆到处是弧面，哪儿都接得住灯：比匣子上的铜件再哑一些，否则满眼高光
   const bronze = ctx.mats.bronze.clone();
+  bronze.onBeforeCompile = ctx.mats.bronze.onBeforeCompile;
+  bronze.customProgramCacheKey = ctx.mats.bronze.customProgramCacheKey;
   bronze.roughness = 0.52;
   bronze.color = new THREE.Color(1.22, 1.03, 0.78);
   const gold = ctx.mats.gold.clone();
+  gold.onBeforeCompile = ctx.mats.gold.onBeforeCompile;
+  gold.customProgramCacheKey = ctx.mats.gold.customProgramCacheKey;
   gold.roughness = 0.4;
   const mats = { ...ctx.mats, bronze, gold };
-  /** 时辰环：鎏金，和外面那道青铜的节气环一眼分得开 */
   const gilt = new THREE.MeshStandardMaterial({ map: bronze.map, color: new THREE.Color(1.5, 1.12, 0.52), metalness: 1, roughness: 0.46 });
-  // 环面：AI 环带贴图（兼作凹凸），贴图没到之前就是原来的铜
-  const ringFace = bronze.clone();
-  useL2Tex(ringFace, 'l2_band', { bump: 0.5 });
-  const ringFaceGilt = gilt.clone();
-  useL2Tex(ringFaceGilt, 'l2_band', { bump: 0.5 });
+  // 环面：环带贴图（兼作凹凸），贴图没到之前就是原来的铜
+  const face = bronze.clone();
+  useL2Tex(face, 'l2_band', { bump: 0.5 });
+  const faceGilt = gilt.clone();
+  useL2Tex(faceGilt, 'l2_band', { bump: 0.5 });
+  const cast = patina(bronze.clone());
+  cast.roughness = 0.5;
+
   const root = new THREE.Group();
   root.position.copy(ARM_POS);
   root.rotation.y = northYaw;
   ctx.stage.scene.add(root);
+  const tilt = new THREE.Group();
+  tilt.position.y = BH;
+  root.add(tilt);
+  const stand = buildStand(mats, root, tilt);
 
-  // ---------- 高几 ----------
-  const TABLE = 6.6;
-  // 案面：清漆反的是冷的月光，红木会泛紫（G3 美术评审）。漆薄一点、底色偏红褐，回到第一关那种深红木
-  const topMat = (mats.woodDark as THREE.MeshPhysicalMaterial).clone();
-  topMat.color = new THREE.Color(0.6, 0.41, 0.29);
-  topMat.clearcoat = 0.22;
-  topMat.clearcoatRoughness = 0.5;
-  const slab = box(TABLE, 0.3, TABLE, topMat, 0.04);
-  slab.position.y = -0.15;
-  root.add(slab);
-  for (const sx of [-1, 1])
-    for (const sz of [-1, 1]) {
-      const leg = box(0.42, 9.2, 0.42, mats.woodDark, 0.03);
-      leg.position.set(sx * (TABLE / 2 - 0.34), -4.9, sz * (TABLE / 2 - 0.34));
-      root.add(leg);
-    }
-  // 牙板（南面留出暗屉的口）
-  const apron = (w: number, x: number, z: number, ry: number) => {
-    const a = box(w, 0.62, 0.14, mats.wood, 0.02);
-    a.position.set(x, -0.61, z);
-    a.rotation.y = ry;
-    root.add(a);
-  };
-  const AZ = TABLE / 2 - 0.34;
-  apron(TABLE - 1.1, 0, -AZ, 0);
-  apron(TABLE - 1.1, -AZ, 0, Math.PI / 2);
-  apron(TABLE - 1.1, AZ, 0, Math.PI / 2);
-  const DW = 2.3;
-  for (const sx of [-1, 1]) apron((TABLE - 1.1 - DW) / 2, sx * (DW / 2 + (TABLE - 1.1 - DW) / 4), AZ, 0);
-
-  // 暗屉
-  const drawerBay = new THREE.Group();
-  drawerBay.position.set(0, -0.61, AZ);
-  root.add(drawerBay);
-  const drawer = new THREE.Group();
-  drawerBay.add(drawer);
-  const dFront = box(DW - 0.04, 0.58, 0.12, mats.wood, 0.02);
-  const dFret = inlay(fretCanvas(DW - 0.2, 0.44), DW - 0.2, 0.44);
-  dFret.position.z = 0.062;
-  drawer.add(dFret);
-  drawer.add(dFront);
-  const dPull = lathe(
-    [
-      [0, 0],
-      [0.1, 0],
-      [0.12, 0.04],
-      [0.06, 0.09],
-      [0, 0.1],
-    ],
-    mats.gold,
-    24,
-  );
-  dPull.position.z = 0.06;
-  drawer.add(dPull);
-  const dFloor = box(DW - 0.2, 0.05, 1.7, mats.woodDark);
-  dFloor.position.set(0, -0.24, -0.9);
-  drawer.add(dFloor);
-  const dFelt = box(DW - 0.3, 0.02, 1.6, mats.felt);
-  dFelt.position.set(0, -0.2, -0.9);
-  drawer.add(dFelt);
-  for (const sx of [-1, 1]) {
-    const side = box(0.06, 0.4, 1.7, mats.woodDark);
-    side.position.set(sx * (DW / 2 - 0.1), -0.06, -0.9);
-    drawer.add(side);
-  }
-
-  // ---------- 水趺 ----------
-  const base = new THREE.Group();
-  root.add(base);
-  const BH = 0.34;
-  // 十字臂面上铸云水纹（AI 贴图 l2_shuifu：水趺，取「水」）
-  const waveNS = mats.bronze.clone();
-  const waveEW = mats.bronze.clone();
-  // AI 图在 art/process.py 里套过暖铜色阶（原图偏青灰）
-  useL2Tex(waveNS, 'l2_shuifu', { repeat: [0.5, 3], bump: 2.2 });
-  useL2Tex(waveEW, 'l2_shuifu', { repeat: [3, 0.5], bump: 2.2 });
-  const beamNS = box(0.9, BH, 5.4, waveNS, 0.04);
-  beamNS.position.y = BH / 2;
-  const beamEW = box(5.4, BH, 0.9, waveEW, 0.04);
-  beamEW.position.y = BH / 2;
-  base.add(beamNS, beamEW);
-  const boss = lathe(
-    [
-      [0, 0],
-      [0.78, 0],
-      [0.78, 0.06],
-      [0.7, 0.12],
-      [0.62, 0.12],
-      [0.62, 0.02],
-      [0.3, 0.02],
-      [0.3, 0.2],
-      [0, 0.2],
-    ],
-    mats.bronze,
-    48,
-  );
-  boss.rotation.x = -Math.PI / 2;
-  boss.position.y = BH;
-  base.add(boss);
-  // 水槽：槽底是暗的，两侧起棱
-  const chanMat = new THREE.MeshStandardMaterial({ color: 0x0b0d0e, roughness: 0.9, metalness: 0.2 });
-  // 水面不能太镜：顶灯的镜面反射一进泛光就是一团白，正好盖住浮标
-  const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x1c3a40, roughness: 0.2, metalness: 0, specularIntensity: 0.35, transparent: true, opacity: 0, clearcoat: 0.25, clearcoatRoughness: 0.2 });
-  const ripple = ripples(waterMat, { up: 'z', size: 1.1, still: 0.3 });
-  const waters: THREE.Mesh[] = [];
-  // 「注水取平」竖排一行，字头朝中柱（从外往里看是正的）
-  const mottoCanvas = (() => {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 1024;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#fff';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = `190px ${FONT_SEAL}`;
-    [...'注水取平'].forEach((ch, k) => g.fillText(ch, 128, 128 + k * 256));
-    return c;
-  })();
-  const mottoMat = goldInlay(mottoCanvas);
-  // 金线画在槽的外半段：浮标来回都在龙身遮不到的地方
-  const MARK_Z = 0.3;
-  const DRY_Z = [0.3, -0.24, 0.2, -0.3];
-  // 每一头槽沿靠螺柱处刻一个方位字：提示按「子位那一头」点名螺柱，场上得看得到这个字
-  const dirCanvas = (ch: string) => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#fff';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = `200px ${FONT_SEAL}`;
-    g.fillText(ch, 128, 132);
-    return c;
-  };
-  const channel = (alongZ: boolean, sign: number, name: string) => {
-    const g = new THREE.Group();
-    const len = 1.62;
-    const bed = box(0.26, 0.02, len, chanMat);
-    bed.position.y = BH + 0.004;
-    g.add(bed);
-    for (const s of [-1, 1]) {
-      const rail = box(0.045, 0.06, len + 0.05, mats.gold);
-      rail.position.set(s * 0.155, BH + 0.03, 0);
-      g.add(rail);
-    }
-    const cap = box(0.36, 0.06, 0.045, mats.gold);
-    cap.position.set(0, BH + 0.03, len / 2 + 0.02);
-    g.add(cap);
-    const w = new THREE.Mesh(new THREE.PlaneGeometry(0.26, len), waterMat);
-    w.rotation.x = -Math.PI / 2;
-    w.position.y = BH + 0.03;
-    g.add(w);
-    waters.push(w);
-    // 槽中央的刻线：浮标停在它上面时亮起来
-    const markMat = mats.gold.clone();
-    markMat.emissive = new THREE.Color(0xffc45a);
-    markMat.emissiveIntensity = 0;
-    const mark = box(0.4, 0.014, 0.03, markMat);
-    mark.position.set(0, BH + 0.064, MARK_Z);
-    g.add(mark);
-    g.userData.markMat = markMat;
-    // 槽沿的铭文：这座仪器自己说它要什么
-    const motto = flatDecal(mottoCanvas, 0.42, mottoMat);
-    motto.scale.x = 0.25;
-    motto.position.set(0.315, BH + 0.003, 0);
-    g.add(motto);
-    const dc = dirCanvas(name);
-    const dir = flatDecal(dc, 0.13, goldInlay(dc, 0.6));
-    dir.position.set(-0.315, BH + 0.003, 0.42);
-    g.add(dir);
-    g.position.set(alongZ ? 0 : sign * 1.5, 0, alongZ ? sign * 1.5 : 0);
-    // 槽的局部 +Z 一律朝外：浮标往高的一头跑，就是往 +Z 跑
-    if (!alongZ) g.rotation.y = (sign * Math.PI) / 2;
-    else if (sign < 0) g.rotation.y = Math.PI;
-    base.add(g);
-    return g;
-  };
-  // 顺序与螺柱一致：子、酉、午、卯
-  const chans = SCREW_DIR.map(([dx, dz], i) => channel(dx === 0, dx === 0 ? dz : dx, SCREW_NAME[i]));
-  // 中池（绕着中柱的一圈）
-  const pool = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.62, 48), waterMat);
-  pool.rotation.x = -Math.PI / 2;
-  pool.position.y = BH + 0.06;
-  base.add(pool);
-  waters.push(pool);
-  pool.onBeforeRender = () => ripple.tick(performance.now() / 1000);
-  // 浮标：朱漆小球，带一根金针
-  const floatMat = new THREE.MeshPhysicalMaterial({ color: 0xa3211a, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 });
-  const floats: THREE.Mesh[] = [];
-  for (const ch of chans) {
-    const f = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), floatMat));
-    f.scale.y = 0.7;
-    const pin = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.16, 8), mats.gold);
-    pin.position.y = 0.13;
-    f.add(pin);
-    f.position.y = BH + 0.05;
-    ch.add(f);
-    floats.push(f);
-  }
-  // 中柱上的水线刻环
-  const waterMark = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.012, 8, 48), mats.gold);
-  waterMark.rotation.x = Math.PI / 2;
-  base.add(waterMark);
-
-  // 螺柱
-  const screws: THREE.Group[] = [];
-  SCREW_DIR.forEach(([dx, dz]) => {
-    const g = new THREE.Group();
-    g.position.set(dx * ARM_LEN, BH, dz * ARM_LEN);
-    const knob = new THREE.Group();
-    // 丝杆挂在旋钮底下，跟着它升降：旋钮永远是最高的那一截，手绕着转的圆心就是眼睛看到的圆心
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.7, 16), mats.iron);
-    post.position.y = -0.38;
-    knob.add(shadowed(post));
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.16, 8), mats.gold);
-    knob.add(shadowed(body));
-    for (let i = 0; i < 4; i++) {
-      const lug = box(0.1, 0.1, 0.1, mats.bronze, 0.02);
-      const a = (i / 4) * Math.PI * 2;
-      lug.position.set(Math.cos(a) * 0.25, 0, Math.sin(a) * 0.25);
-      lug.rotation.y = -a;
-      knob.add(lug);
-    }
-    // 横把：一根穿过钮顶的短杆，两头带珠。一眼看得出这东西是「拧」的，转了多少也看得出
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.84, 10), mats.iron);
-    bar.rotation.z = Math.PI / 2;
-    bar.position.y = 0.12;
-    knob.add(shadowed(bar));
-    for (const sx of [-1, 1]) {
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), mats.gold);
-      ball.position.set(sx * 0.42, 0.12, 0);
-      knob.add(ball);
-    }
-    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), mats.gold);
-    hub.scale.y = 0.6;
-    hub.position.y = 0.13;
-    knob.add(hub);
-    knob.position.y = 0.16;
-    g.add(knob);
-    g.userData.knob = knob;
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 1.0, 12), new THREE.MeshBasicMaterial({ visible: false }));
-    grip.position.y = 0.2;
-    g.add(grip);
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.08, 16), mats.bronzeDark);
-    foot.position.y = -BH + 0.02;
-    g.add(foot);
-    base.add(g);
-    screws.push(g);
-  });
-
-  // ---------- 歪斜的支点：水趺之上的一切 ----------
-  const tiltG = new THREE.Group();
-  tiltG.position.y = BH;
-  root.add(tiltG);
-
-  // 中柱（鳌云柱）
-  const column = lathe(
-    [
-      [0, 0],
-      [0.3, 0],
-      [0.26, 0.1],
-      [0.16, 0.22],
-      [0.14, 0.42],
-      [0.22, 0.5],
-      [0.3, 0.56],
-      [0.22, 0.62],
-      [0, 0.64],
-    ],
-    mats.bronze,
-    32,
-  );
-  column.rotation.x = -Math.PI / 2;
-  tiltG.add(column);
-
-  // 四条云龙：尾巴绕着云座盘一圈，身子拧着往上，头顶住地平环，一只前爪从外沿扣住（dragon2.ts）
+  // ---------- 四条云龙 ----------
   const RING_Y = CY - BH - 0.062; // 地平环的底面
-  const dragonSkin = patina(bronze.clone());
-  dragonSkin.metalness = 0.85;
-  dragonSkin.roughness = 0.58;
-  dragonSkin.color.setRGB(1.25, 1.12, 0.84);
-  // AI 贴图 l2_dragon（铜鳞，颜色 + 凹凸同一张）；没到之前用程序化的鳞
-  dragonSkin.bumpMap = scaleTexture();
-  dragonSkin.bumpScale = 1.6;
-  useL2Tex(dragonSkin, 'l2_dragon', { bump: 1.4 });
+  const skin = patina(bronze.clone());
+  skin.metalness = 0.85;
+  skin.roughness = 0.58;
+  skin.color.setRGB(1.25, 1.12, 0.84);
+  skin.bumpMap = scaleTexture();
+  skin.bumpScale = 1.6;
+  useL2Tex(skin, 'l2_dragon', { bump: 1.4 });
   const dragonCast = patina(bronze.clone());
   dragonCast.roughness = 0.56;
-  const dragons = castDragons(RING_Y, dragonSkin, dragonCast);
-  tiltG.add(...dragons);
+  const dragons = castDragons(RING_Y, skin, dragonCast);
+  tilt.add(...dragons.all);
+  const eyes = buildEyes(RING_Y, dragons);
+  // 南边两条托着的火珠（第二条左右相反）
+  for (const i of [0, 1]) {
+    const b = buildPearl(mats);
+    b.position.set(PEARL[0], PEARL[1], PEARL[2] * (i ? -1 : 1));
+    b.rotation.set(0.3, 0.6 + i, 0);
+    dragons.all[i].add(b);
+  }
 
-  // ---------- 六合仪 ----------
+  // ---------- 六合仪：固定的几道环并成两张网 ----------
   const sphere = new THREE.Group();
   sphere.position.y = CY - BH;
-  tiltG.add(sphere);
-  // 地平环、子午双环、卯酉环固定在一起，并成两张网：素铜的环身（起线、凹槽、卡箍、铆钉、嵌金刻度）和带云纹的大面
+  tilt.add(sphere);
   const lie = new THREE.Matrix4().makeRotationX(Math.PI / 2);
-  const stand = new THREE.Matrix4().makeRotationY(Math.PI / 2);
+  const upright = new THREE.Matrix4().makeRotationY(Math.PI / 2);
   const horizon: Hoop = { rIn: 2.08, rOut: 2.44, thick: 0.1, at: lie, face: true, seg: 128 };
-  const merid = [-1, 1].map((sx): Hoop => ({ rIn: 2.14, rOut: R_MERID + 0.02, thick: 0.055, at: new THREE.Matrix4().makeTranslation(sx * 0.075, 0, 0).multiply(stand), face: true }));
+  const merid = [-1, 1].map((sx): Hoop => ({ rIn: 2.14, rOut: R_MERID + 0.02, thick: 0.055, at: new THREE.Matrix4().makeTranslation(sx * 0.075, 0, 0).multiply(upright), face: true }));
   const pv: Hoop = { rIn: 2.2, rOut: 2.3, thick: 0.05, at: new THREE.Matrix4(), face: false };
   const D = Math.PI / 180;
-  const ringCast = patina(bronze.clone());
-  ringCast.roughness = 0.5;
   sphere.add(
-    ...castHoops([horizon, ...merid, pv], ringCast, ringFace, [
+    ...castHoops([horizon, ...merid, pv], cast, face, [
       // 卡箍夹在两支之间，让开龙爪
       ...sleeves(horizon, [75, 165, 255, 345].map((v) => v * D)),
-      ...bridges(R_MERID + 0.02, 0.118, stand, [62, 90, 118, 242, 298].map((v) => v * D)),
+      ...bridges(R_MERID + 0.02, 0.118, upright, [62, 90, 118, 242, 298].map((v) => v * D)),
       ...inlaidTicks(horizon, 24, 2.108, 2.158, 7.5 * D, 0.007),
       ...inlaidTicks(horizon, 120, 2.112, 2.13, 1.5 * D, 0.003),
     ]),
   );
-  // 地平环上的十二支
-  const dirs = ['午', '未', '申', '酉', '戌', '亥', '子', '丑', '寅', '卯', '辰', '巳'];
-  const hzC = ringCanvas(2.6, 2.26, dirs, 76);
-  const hz = flatDecal(hzC, 2.6, goldInlay(hzC));
+  const hzC = ringCanvas(2.6, 2.26, ['午', '未', '申', '酉', '戌', '亥', '子', '丑', '寅', '卯', '辰', '巳'], 76);
+  const hz = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 5.2).rotateX(-Math.PI / 2), goldInlay(hzC));
   hz.position.y = 0.068;
   sphere.add(hz);
 
-  // ---------- 极轴及其上的各环 ----------
-  const axisG = new THREE.Group();
-  sphere.add(axisG);
-  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 4.36, 12), mats.bronzeDark);
-  axisG.add(shadowed(rod));
-  for (const sy of [-1, 1]) {
-    const piv = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), mats.gold);
-    piv.position.y = sy * 2.2;
-    axisG.add(piv);
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.34, 12), mats.bronze);
-    collar.rotation.z = Math.PI / 2;
-    collar.position.y = sy * 2.2;
-    axisG.add(collar);
-  }
-
-  // 承盘：赤道面里一只薄盘托着三道环，四只托脚搭在子午环上。压暗一档，缺口和拨齿才跳得出来
-  const trayMat = mats.bronzeDark.clone();
-  trayMat.color.multiplyScalar(0.12);
-  trayMat.roughness = 0.9;
-  const tray = band(1.46, 2.06, 0.05, trayMat);
-  tray.rotation.x = Math.PI / 2;
-  tray.position.y = -RING_H - 0.06;
-  axisG.add(tray);
-  for (const rim of [1.46, 2.06]) {
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(rim, 0.018, 8, 96), mats.bronze);
-    lip.rotation.x = Math.PI / 2;
-    lip.position.y = tray.position.y + 0.02;
-    axisG.add(shadowed(lip));
-  }
-  for (let i = 0; i < 4; i++) {
-    const foot = box(0.05, 0.05, 0.26, mats.bronze, 0.01);
-    foot.rotation.y = (i * Math.PI) / 2;
-    foot.position.set(Math.sin((i * Math.PI) / 2) * 2.17, tray.position.y, Math.cos((i * Math.PI) / 2) * 2.17);
-    axisG.add(foot);
-  }
-
-  // 三道缺口环：外环鎏金（带把手的那道）、中环乌铜、内环青铜，相邻两道一眼分得开。
-  // 拨齿（朱漆）长在外面那道环的顶面上，伸进来悬在里面那道的上方；挡条（金）立在里面那道的顶面上，两样高低相同，撞得上。
-  const ringTrim = mats.gold.clone();
-  ringTrim.emissive = new THREE.Color(0xffb44a);
-  ringTrim.emissiveIntensity = 0.12;
-  /** 三道环缺口两侧的包金：各用各的材质，对准月光的那一道单独亮起冷光 */
-  const cheeks = RING_R.map(() => {
-    const m = ringTrim.clone();
-    m.emissiveIntensity = 0.55;
-    return m;
-  });
-  // 中环压暗：夹在两道亮环中间，三道一眼分得开
-  const ringFaceDark = ringFace.clone();
-  ringFaceDark.color.setRGB(0.4, 0.36, 0.34);
-  ringFaceDark.roughness = 0.6;
-  const wallDark = bronze.clone();
-  wallDark.color.setRGB(0.4, 0.36, 0.34);
-  const fingerMat = new THREE.MeshPhysicalMaterial({ color: 0xb3261a, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2, emissive: 0x7a120a, emissiveIntensity: 0.5 });
-  const TOP = RING_H + 0.012;
-  const giltLine = patina(gilt.clone());
-  const at = (r: number, a: number, y: number) => new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r);
-  const rings = RING_R.map(([r0, r1], k) => {
-    const g = new THREE.Group();
-    axisG.add(g);
-    const mid = (r0 + r1) / 2;
-    const half = Math.asin(GAP / mid);
-    const face = [ringFaceGilt, ringFaceDark, ringFace][k];
-    const wall = [gilt, wallDark, mats.bronze][k];
-    // 环身：从缺口一侧绕到另一侧的一段宽弧。局部 XY 里画、挤出，再放平（-Y 转到 +Z，缺口在 +Z）
-    const s = new THREE.Shape();
-    s.absarc(0, 0, r1, -Math.PI / 2 + half, Math.PI * 1.5 - half, false);
-    s.absarc(0, 0, r0, Math.PI * 1.5 - half, -Math.PI / 2 + half, true);
-    s.closePath();
-    const geo = new THREE.ExtrudeGeometry(s, { depth: RING_H * 2, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2, curveSegments: 120 });
-    geo.translate(0, 0, -RING_H);
-    // 大面换规整网格（原因见 band）
-    geo.groups = geo.groups.filter((q) => q.materialIndex === 1);
-    const body = shadowed(new THREE.Mesh(geo, [face, wall]));
-    const reps = Math.round((Math.PI * 2 * mid) / (4 * (r1 - r0)));
-    const cg = new THREE.RingGeometry(r0, r1, 180, 2, -Math.PI / 2 + half, Math.PI * 2 - half * 2);
-    const uv = cg.attributes.uv;
-    for (let i = 0; i <= 2; i++) for (let j = 0; j <= 180; j++) uv.setXY(i * 181 + j, (j / 180) * reps, i / 2);
-    const lid = shadowed(new THREE.Mesh(cg, face));
-    lid.position.z = TOP + 0.001;
-    body.add(lid);
-    body.rotation.x = -Math.PI / 2;
-    g.add(body);
-    // 两沿各起一道细线（矮过拨齿的底）
-    const lines = new THREE.Mesh(gapLines(r0, r1, TOP + 0.001, -Math.PI / 2 + half, Math.PI * 1.5 - half), k === 0 ? giltLine : ringCast);
-    lines.receiveShadow = true;
-    body.add(lines);
-    // 缺口两侧包金：远看也认得出口在哪儿
-    for (const sx of [-1, 1]) {
-      const cheek = box(0.03, RING_H * 2 + 0.05, r1 - r0 + 0.035, cheeks[k], 0.008);
-      cheek.position.copy(at(mid, sx * (half + 0.008), 0));
-      cheek.rotation.y = sx * half;
-      g.add(shadowed(cheek));
+  // ---------- 极轴：当中断了一截，两头各一只圆座 ----------
+  const axis = new THREE.Group();
+  axis.rotation.x = -(Math.PI / 2 - phi);
+  sphere.add(axis);
+  const poles = new THREE.Group();
+  axis.add(poles);
+  const shaft = new THREE.Group();
+  axis.add(shaft);
+  const fixedP = new Pile();
+  const turnP = new Pile();
+  /** 圆座：朝环心张着口，口里一只浅窝，沿上三道线、一圈小钉 */
+  const cup = (q: Pile, s: number) => {
+    const y = (v: number) => s * (CUP_Y + v);
+    const line: [number, number][] = [[0, 0.055], [0.055, 0.055], [0.062, 0.0], [0.115, -0.004], [0.128, 0.012], [0.122, 0.04], [0.098, 0.052], [0.092, 0.072], [0.1, 0.084], [0.092, 0.1], [0.058, 0.118], [0.05, 0.16], [0.036, 0.172], [0.034, 0.2], [0, 0.2]];
+    q.turned(gold, rising(line.map(([r, h]) => [r, y(h)])), [0, 0, 0], 'y', 34);
+    for (let i = 0; i < 12; i++) {
+      const v = polar(0.094, (i / 12) * Math.PI * 2, y(-0.004));
+      q.ball(bronze, 0.0095, [v.x, v.y, v.z]);
     }
-    // 拨齿：根座在自己这道环的顶上，齿往里伸到里面那道环的外半边。
-    // 中环自己的根座只占内半边：外环的红齿要从它外侧扫过去，两枚齿一样高，不能撞
-    if (k < 2) {
-      const [i0, i1] = RING_R[k + 1];
-      const reach = (i0 + i1) / 2 + 0.035;
-      const a = FINGER_AT * RING_STEP;
-      const deep = k ? 0.05 : r1 - r0 - 0.02;
-      const root = box(0.2, 0.08, deep, fingerMat, 0.012);
-      root.position.copy(at(r0 + 0.005 + deep / 2, a, TOP + 0.04));
-      root.rotation.y = a;
-      const tooth = box(0.13, 0.075, r0 + 0.02 - reach, fingerMat, 0.012);
-      tooth.position.copy(at((reach + r0 + 0.02) / 2, a, TOP + 0.052));
-      tooth.rotation.y = a;
-      const tip = box(2 * FINGER_HALF * RING_STEP * reach - 0.02, 0.075, 0.055, fingerMat, 0.02);
-      tip.rotation.y = a;
-      tip.position.copy(at(reach, a, TOP + 0.052));
-      g.add(shadowed(root), shadowed(tooth), shadowed(tip));
-    }
-    // 挡条：立在环顶靠外半边的一段弧，两头各一枚金柱
-    if (k > 0) {
-      const [a0, a1] = stopArc((k - 1) as 0 | 1).map((x) => x * RING_STEP);
-      const r = mid + 0.035;
-      const w = 0.024;
-      const bar = new THREE.Shape();
-      bar.absarc(0, 0, r + w, -Math.PI / 2 + a0, -Math.PI / 2 + a1, false);
-      bar.absarc(0, 0, r - w, -Math.PI / 2 + a1, -Math.PI / 2 + a0, true);
-      bar.closePath();
-      const bg = new THREE.ExtrudeGeometry(bar, { depth: 0.085, bevelEnabled: false, curveSegments: 96 });
-      const rail = shadowed(new THREE.Mesh(bg, ringTrim));
-      rail.rotation.x = -Math.PI / 2;
-      rail.position.y = TOP;
-      g.add(rail);
-      for (const [a, sgn] of [[a0, 1], [a1, -1]] as const) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.125, 16), ringTrim);
-        post.position.copy(at(r, a + (sgn * 0.036) / r, TOP + 0.062));
-        g.add(shadowed(post));
-      }
-    }
-    // 外环的把手：八枚金钮，告诉人只有这一道能推
-    if (k === 0)
-      for (let i = 0; i < 8; i++) {
-        const a = ((i + 0.5) / 8) * Math.PI * 2;
-        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.052, 16, 12), mats.gold);
-        knob.position.copy(at(r1 + 0.03, a, 0.02));
-        g.add(shadowed(knob));
-      }
-    // 一圈看不见的粗环，好抓
-    const grip = new THREE.Mesh(new THREE.TorusGeometry(mid, k ? 0.1 : 0.17, 8, 48), new THREE.MeshBasicMaterial({ visible: false }));
-    grip.rotation.x = Math.PI / 2;
-    g.add(grip);
-    return g;
-  });
+  };
+  cup(turnP, 1);
+  cup(fixedP, -1);
+  // 两截轴。上头那截一直穿出子午环外，外头是一截方头
+  turnP.rod(mats.bronzeDark, 0.034, HEAD_Y[0] - CUP_Y - 0.18, [0, (HEAD_Y[0] + CUP_Y + 0.18) / 2, 0], 'y', 16);
+  fixedP.rod(mats.bronzeDark, 0.034, 2.2 - CUP_Y - 0.1, [0, -(2.2 + CUP_Y + 0.1) / 2, 0], 'y', 16);
+  for (const h of [1.72, 1.98]) turnP.hoop(gold, 0.036, 0.011, [0, h, 0], 'y', 22);
+  turnP.turned(gold, [[0.03, 2.36], [0.078, 2.37], [0.084, 2.385], [0.084, 2.42], [0.07, 2.44], [0.064, 2.47], [0.05, 2.5], [0.03, 2.5]], [0, 0, 0], 'y', 30);
+  const hl = HEAD_Y[1] - HEAD_Y[0];
+  turnP.block(gold, [0.094, hl, 0.094], [0, HEAD_Y[0] + hl / 2 - 0.01, 0], { c: 0.014 });
+  for (const s of [-1, 1]) {
+    // 子午环上的轴承：夹在两道环当中
+    fixedP.turned(gold, [[0.036, -0.09], [0.1, -0.09], [0.112, -0.075], [0.112, 0.075], [0.1, 0.09], [0.036, 0.09]], [0, s * 2.23, 0], 'y', 30);
+    fixedP.block(bronze, [0.24, 0.07, 0.13], [0, s * 2.23, 0], { c: 0.012 });
+    if (s < 0) fixedP.ball(gold, 0.07, [0, -2.34, 0], [1, 0.8, 1]);
+  }
+  fixedP.build(poles);
+  turnP.build(shaft);
 
-  // 从球体那边点环，就凑到三环的机位去：一圈看不见的扁环
-  const ringZone = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.5, 8, 40), new THREE.MeshBasicMaterial());
-  ringZone.rotation.x = Math.PI / 2;
-  ringZone.scale.z = 0.35;
-  axisG.add(ringZone);
+  // ---------- 三道环 ----------
+  const r2 = buildRings(mats, { bronze, gold, gilt, face, faceGilt, cast }, axis);
+  const ringZone = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.45, 8, 40).rotateX(Math.PI / 2).scale(1, 0.35, 1), new THREE.MeshBasicMaterial());
+  axis.add(ringZone);
+  const coreZone = new THREE.Mesh(new THREE.SphereGeometry(1.15, 16, 12), new THREE.MeshBasicMaterial());
+  axis.add(coreZone);
 
-  // ---------- 四游仪（璇玑）+ 玉衡 ----------
-  const four = new THREE.Group();
-  four.visible = false;
-  axisG.add(four);
-  four.add(
+  // ---------- 璇玑：极轴当中那一截。双环夹着玉衡转，一道横环落进内环的叉座 ----------
+  const core = new THREE.Group();
+  axis.add(core);
+  core.add(
     ...castHoops(
       [
-        { rIn: 1.24, rOut: 1.36, thick: 0.07, at: new THREE.Matrix4(), face: true },
-        { rIn: 1.14, rOut: 1.24, thick: 0.055, at: stand, face: true },
+        ...[-1, 1].map((s): Hoop => ({ rIn: 1.25, rOut: 1.36, thick: 0.04, at: new THREE.Matrix4().makeTranslation(0, 0, s * 0.128), face: true })),
+        { rIn: 1.14, rOut: 1.23, thick: 0.05, at: upright, face: true },
       ],
-      ringCast,
-      ringFace,
+      cast,
+      face,
+      [90, 270, 30, 150, 210, 330].flatMap((v) => bridges(1.35, 0.15, new THREE.Matrix4(), [v * D])),
     ),
   );
-  const decG = new THREE.Group();
-  four.add(decG);
+  const coreP = new Pile();
+  for (const s of [-1, 1]) {
+    // 两极的短轴，落进圆座
+    coreP.turned(gold, rising([[0, 0], [0.05, 0], [0.056, 0.01], [0.056, 0.05], [0.036, 0.06], [0.034, 0.13], [0.02, 0.142], [0, 0.144]].map(([r, h]) => [r, s * (1.355 + h)])), [0, 0, 0], 'y', 22);
+    coreP.block(gold, [0.12, 0.05, 0.3], [0, s * 1.33, 0], { c: 0.012 });
+  }
+  coreP.build(core);
+  const dec = new THREE.Group();
+  core.add(dec);
   const giltCast = patina(gilt.clone());
-  decG.add(...castHoops([{ rIn: 0.64, rOut: 0.74, thick: 0.05, at: new THREE.Matrix4(), face: false, seg: 96 }], giltCast, giltCast));
+  dec.add(...castHoops([{ rIn: 0.64, rOut: 0.74, thick: 0.05, at: new THREE.Matrix4(), face: false, seg: 96 }], giltCast, giltCast));
   const jade = buildJadeDisc(mats);
   jade.rotation.x = -Math.PI / 2;
   jade.scale.setScalar(1.25);
-  decG.add(jade);
-  for (const sx of [-1, 1]) {
-    const gimbal = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.36, 8), mats.gold);
-    gimbal.rotation.x = Math.PI / 2;
-    gimbal.position.set(0, 0, sx * 0.94);
-    decG.add(gimbal);
+  dec.add(jade);
+  fuse(jade as THREE.Group);
+  const pivots = new Pile();
+  for (const s of [-1, 1]) {
+    pivots.rod(gold, 0.024, 0.36, [0, 0, s * 0.94], 'z', 12);
+    pivots.ball(gold, 0.04, [0, 0, s * 0.77]);
   }
-  const tube = new THREE.Group();
-  tube.visible = false;
-  decG.add(tube);
-  const TL = 2.9;
-  // 和玉衡物件同一种谷纹青玉
-  const tubeMat = jadeL2(mats.jadeTube, [1, 5]);
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, TL, 8, 1, true), tubeMat);
-  tube.add(shadowed(barrel));
-  for (const sy of [-1, 1]) {
-    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 8, 1, true), mats.gold);
-    ferrule.position.y = sy * (TL / 2 - 0.07);
-    tube.add(ferrule);
-  }
-  // 目端：一只小小的金盏，镜子正好能扣上去
-  const eye = lathe(
-    [
-      [0.08, 0],
-      [0.2, 0.05],
-      [0.22, 0.09],
-      [0.19, 0.09],
-      [0.09, 0.04],
-    ],
-    mats.gold,
-    28,
-  );
-  eye.rotation.x = Math.PI / 2;
-  eye.position.y = -TL / 2;
-  tube.add(eye);
-  const eyeGrip = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
-  eyeGrip.position.y = -TL / 2;
-  tube.add(eyeGrip);
+  pivots.build(dec);
 
-  // 点球心用的隐形靶
-  const coreZone = new THREE.Mesh(new THREE.SphereGeometry(1.3, 16, 12), new THREE.MeshBasicMaterial({ visible: false }));
-  axisG.add(coreZone);
+  // ---------- 玉衡 ----------
+  const { root: tube, mat: tubeMat } = buildTube(mats);
+  dec.add(tube);
+
+  // ---------- 第四条龙的杠杆 ----------
+  const fourth = dragons.all[FOURTH];
+  // 照调平以后的位置量：外环停在开局那一格，座眼在哪儿，里爪就扣到哪儿
+  root.updateWorldMatrix(true, true);
+  const beta = moonAngle(axis);
+  r2.seatTray(beta);
+  const seat = polar(1.985, beta + (RING_START[2] + SEAT_REL) * RING_STEP, RING_H[2] + BEV + 0.045);
+  const inDragon = (v: THREE.Vector3) => fourth.worldToLocal(axis.localToWorld(v));
+  const tip = inDragon(seat.clone());
+  const away = inDragon(seat.clone().add(new THREE.Vector3(0, 1, 0))).sub(tip);
+  // 离开环面的时候再往天上带一点
+  away.addScaledVector(new THREE.Vector3(0, 1, 0), 0.35).normalize();
+  const lever = buildLever(mats, bronze, gold, fourth, tip, away);
+
+  // ---------- 滚在内环里的火珠 ----------
+  const pearl = buildPearl(mats);
+  axis.add(pearl);
 
   root.updateWorldMatrix(true, true);
   const centre = sphere.getWorldPosition(new THREE.Vector3());
-
-  const arm: Armillary = {
+  return {
+    ...r2,
+    mats,
     root,
     centre,
     yaw: northYaw,
-    screws,
-    floats,
-    ripple,
-    drawer,
-    drawerBay,
-    eye,
-    coreZone,
-    ringZone,
-    rings,
-    cheeks,
-    dragons,
-    jade,
-    base,
-    core: four,
-    dec: decG,
+    stand,
+    tilt,
+    sphere,
+    axis,
+    shaft,
+    core,
+    dec,
     tube,
-    axis: axisG,
+    jade,
     tubeMat,
-    setLevel(h, wet, rot) {
-      screws.forEach((s, i) => {
-        (s.userData.knob as THREE.Group).position.y = 0.1 + h[i] * 0.045;
-        (s.userData.knob as THREE.Group).rotation.y = rot ? rot[i] : h[i] * (Math.PI / 2);
-      });
-      const ns = h[0] - h[2];
-      const ew = h[1] - h[3];
-      tiltG.rotation.x = ns * 0.016;
-      tiltG.rotation.z = ew * 0.016;
-      // 四槽各一枚浮标，像水准泡：自己这一头高就往槽头跑，对面高就往中柱退；没有水就沉在槽底
-      const off = [ns, ew, -ns, -ew];
-      floats.forEach((f, i) => {
-        const dry = MARK_Z + DRY_Z[i];
-        f.position.z = dry + (MARK_Z + THREE.MathUtils.clamp(off[i] * 0.07, -0.42, 0.42) - dry) * wet;
-        f.position.y = BH + 0.02 + wet * 0.045;
-        (chans[i].userData.markMat as THREE.MeshStandardMaterial).emissiveIntensity = wet > 0.95 && Math.abs(off[i]) < 0.3 ? 1.7 : 0;
-      });
-      waterMat.opacity = wet * 0.86;
-      for (const w of waters) w.visible = wet > 0.01;
-      pool.position.y = BH + 0.02 + wet * 0.09;
-      waterMark.position.y = BH + 0.112;
-    },
-    setPolar(phi) {
-      axisG.rotation.x = -(Math.PI / 2 - phi);
-    },
+    dragons,
+    eyes,
+    lever,
+    pearl,
+    ringZone,
+    coreZone,
     setAim(alpha, delta) {
-      four.rotation.y = alpha;
-      decG.rotation.z = delta - Math.PI / 2;
-    },
-    showCore(on) {
-      four.visible = on;
-    },
-    showTube(on) {
-      tube.visible = on;
-    },
-    setDrawer(k) {
-      drawer.position.z = k * 1.5;
+      core.rotation.y = alpha;
+      dec.rotation.z = delta - Math.PI / 2;
     },
     tubeDir(out) {
       root.updateWorldMatrix(true, true);
-      return out.set(0, 1, 0).transformDirection(decG.matrixWorld);
-    },
-    axisDir(out) {
-      root.updateWorldMatrix(true, true);
-      return out.set(0, 1, 0).transformDirection(axisG.matrixWorld);
+      return out.set(0, 1, 0).transformDirection(dec.matrixWorld);
     },
   };
-  return arm;
 }
+
+/** 窗里那轮月到环心的方向，在极轴架里的方位角 */
+function moonAngle(axis: THREE.Group): number {
+  const v = moonDir(axis.getWorldPosition(new THREE.Vector3())).applyQuaternion(axis.getWorldQuaternion(new THREE.Quaternion()).invert());
+  return Math.atan2(v.x, v.z);
+}
+export const moonDir = (from: THREE.Vector3) => MOON_L2.clone().sub(from).normalize();

@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { forge, forgeDone } from '../../engine/forge';
 import { canvasTex, type Mats } from '../mats';
+import { buildShou, type Shou } from './shou6';
 import { envScale } from './tex6';
 
 /** 石台高。铜座从台面上起 */
@@ -129,29 +130,6 @@ function sound(g: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
-const spline = (pts: [number, number][]) => new THREE.Shape(new THREE.SplineCurve([...pts, pts[0]].map(([x, y]) => new THREE.Vector2(x, y))).getPoints(pts.length * 5));
-const slab = (s: THREE.Shape, half: number, bevel: number) =>
-  sound(new THREE.ExtrudeGeometry(s, { depth: half * 2 - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelOffset: -bevel * 0.8, bevelSegments: 3, curveSegments: 4 }).translate(0, 0, -half + bevel));
-
-/** 梁头：一只张口、卷唇、独角后掠的兽头，朝 +X。原点在梁下沿 */
-function beast(): { bronze: THREE.BufferGeometry[]; gold: THREE.BufferGeometry[] } {
-  const head = slab(spline([[-0.1, -0.04], [0.36, -0.05], [0.62, -0.16], [0.98, -0.12], [1.26, 0.02], [1.3, 0.16], [1.06, 0.16], [0.84, 0.24], [0.98, 0.34], [1.3, 0.33], [1.56, 0.42], [1.68, 0.64], [1.56, 0.82], [1.4, 0.76], [1.42, 0.62], [1.26, 0.66], [1.1, 0.84], [0.86, 0.94], [0.6, 0.84], [0.3, 0.68], [-0.1, 0.66]]), 0.29, 0.07);
-  const mane = slab(spline([[0.0, 0.3], [0.34, 0.34], [0.6, 0.5], [0.66, 0.72], [0.52, 0.86], [0.36, 0.78], [0.44, 0.62], [0.28, 0.5], [0.0, 0.52]]), 0.36, 0.06);
-  const horn = slab(spline([[0.92, 0.84], [0.8, 1.06], [0.5, 1.2], [0.18, 1.18], [-0.04, 1.36], [0.1, 1.42], [0.24, 1.32], [0.56, 1.38], [0.92, 1.2], [1.08, 0.92]]), 0.09, 0.035);
-  const jaw = slab(spline([[0.5, 0.0], [0.82, 0.02], [1.02, 0.1], [0.98, 0.0], [0.74, -0.08], [0.52, -0.08]]), 0.34, 0.04);
-  const bronze = [head, mane, jaw];
-  for (const z of [-0.17, 0.17]) bronze.push(horn.clone().rotateX(z * 0.5).translate(0, 0, z));
-  const gold: THREE.BufferGeometry[] = [];
-  for (const z of [-0.29, 0.29]) {
-    bronze.push(new THREE.TorusGeometry(0.1, 0.03, 8, 20).translate(0.94, 0.62, z));
-    gold.push(new THREE.SphereGeometry(0.075, 14, 10).scale(1, 1, 0.7).translate(0.94, 0.62, z));
-    // 上下各两颗牙
-    for (const [x, y, d] of [[1.12, 0.31, -1], [1.32, 0.33, -1], [1.0, 0.19, 1], [1.18, 0.17, 1]] as [number, number, number][])
-      gold.push(new THREE.ConeGeometry(0.035, 0.1, 6).rotateX(d < 0 ? Math.PI : 0).translate(x, y + d * 0.04, z * 0.62));
-  }
-  return { bronze, gold };
-}
-
 /** 贴图按尺寸铺：挤出、方块的 UV 原来是 0…1 或原坐标，换成每单位几格 */
 function lay(g: THREE.BufferGeometry, k = 0.45): THREE.BufferGeometry {
   const p = g.attributes.position, n = g.attributes.normal, uv = new Float32Array(p.count * 2);
@@ -170,7 +148,7 @@ const flat = (gs: THREE.BufferGeometry[]) => mergeGeometries(gs.map((g) => {
 }))!;
 const block = (w: number, h: number, d: number, x: number, y: number, z = 0) => lay(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
 
-export function buildFrame(mats: Mats, beamLen: number, beamY: number): THREE.Group {
+export function buildFrame(mats: Mats, beamLen: number, beamY: number): { root: THREE.Group; shou: Shou } {
   const root = new THREE.Group();
   const pan = pair(PANHUI, 1024, 512), rock = pair(STONE, 512, 512);
   forgeDone();
@@ -182,7 +160,7 @@ export function buildFrame(mats: Mats, beamLen: number, beamY: number): THREE.Gr
   const lac = new THREE.MeshPhysicalMaterial({ map: postMap, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.35, envMapIntensity: 0.7 });
   const stone = new THREE.MeshStandardMaterial({ map: rock.map, bumpMap: rock.bump, bumpScale: 5, roughness: 0.86, metalness: 0 });
 
-  const br: THREE.BufferGeometry[] = [], la: THREE.BufferGeometry[] = [], go: THREE.BufferGeometry[] = [], st: THREE.BufferGeometry[] = [], he: THREE.BufferGeometry[] = [];
+  const br: THREE.BufferGeometry[] = [], la: THREE.BufferGeometry[] = [], go: THREE.BufferGeometry[] = [], st: THREE.BufferGeometry[] = [];
   const b0 = beamY - 0.31, end = beamLen / 2;
   // ---- 石台：五块条石，前沿磨圆；石缝里落着影
   const W = [3.9, 4.3, 3.6, 4.1, 3.7];
@@ -197,8 +175,6 @@ export function buildFrame(mats: Mats, beamLen: number, beamY: number): THREE.Gr
     x += w;
   });
 
-  const { bronze: bh, gold: gh } = beast();
-  bh.forEach((g) => lay(g, 0.62));
   const prof = [[0, 0], [1.16, 0], [1.22, 0.05], [1.22, 0.14], [1.1, 0.2], [1.08, 0.24], [1.16, 0.34], [1.18, 0.46], [1.1, 0.6], [0.96, 0.7], [0.84, 0.74], [0.84, 0.8], [0.74, 0.84], [0.62, 0.92], [0.52, 1.02], [0.5, 1.12], [0.42, 1.16], [0, 1.16]].map(([r, y]) => new THREE.Vector2(r, y));
   for (const sx of [-1, 1]) {
     const px = sx * (end - 0.9);
@@ -231,17 +207,10 @@ export function buildFrame(mats: Mats, beamLen: number, beamY: number): THREE.Gr
     br.push(block(0.95, 0.74, 0.74, sx * (end - 0.42), beamY));
     for (const d of [-0.9, 0.05]) for (const y of [-0.375, 0.375]) go.push(new THREE.BoxGeometry(0.05, 0.03, 0.78).translate(sx * (end + d), beamY + y, 0));
     for (const d of [-0.9, 0.05]) for (const z of [-0.38, 0.38]) go.push(new THREE.BoxGeometry(0.05, 0.76, 0.03).translate(sx * (end + d), beamY, z));
-    const turn = (g: THREE.BufferGeometry) => (sx > 0 ? g.clone() : g.clone().rotateY(Math.PI)).translate(sx * end, b0, 0);
-    he.push(...bh.map(turn));
-    go.push(...gh.map(turn));
   }
   // 梁上下各一道金线
   for (const z of [-0.312, 0.312]) for (const y of [-0.24, 0.24]) go.push(new THREE.BoxGeometry(beamLen - 1.8, 0.022, 0.012).translate(0, beamY + y, z));
 
-  // 兽头是素铜的：满铺花纹以后远看只剩一团碎点，认不出是头
-  const plain = mats.bronze.clone();
-  plain.color.setRGB(0.5, 0.37, 0.23);
-  plain.roughness = 0.58;
   const add = (gs: THREE.BufferGeometry[], m: THREE.Material, env: number) => {
     const o = new THREE.Mesh(flat(gs), m);
     o.castShadow = o.receiveShadow = true;
@@ -250,8 +219,7 @@ export function buildFrame(mats: Mats, beamLen: number, beamY: number): THREE.Gr
   };
   add(st, stone, 0);
   add(br, bronze, 2.2);
-  add(he, plain, 1.6);
   add(la, lac, 0);
   add(go, mats.gold, 0);
-  return root;
+  return { root, shou: buildShou(mats, root, end, b0) };
 }

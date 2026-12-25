@@ -535,7 +535,8 @@ dialog::backdrop {
 }
 .slot {
   border-radius: 2px;
-  background: linear-gradient(140deg, #412a18c9, #100b08ed);
+  /* 不透光：后头的烛火、窗子透进来，深色的木件就看不清了；当中亮一点，把暗的东西托出来 */
+  background: radial-gradient(circle at 50% 40%, #6b4d31 0, #38261a 48%, #150e09 100%);
   border-color: #c297556e;
   box-shadow:
     inset 0 0 0 3px #190e07a0,
@@ -757,8 +758,10 @@ body.lens-on .paper .hid {
 .ending-row[inert] {
   visibility: hidden;
 }
+/* 靠右下角，不和「下一关」占同一处：字自己放完那一下点过来，不能变成选了下一关（冷玩 2026-12-24） */
 .ending .read-all {
   position: absolute;
+  right: 3vw;
   bottom: 4vh;
   font: 16px var(--kai);
   color: #f1dca7;
@@ -851,6 +854,10 @@ body.lens-on .paper .hid {
   }
   .ending-row {
     gap: 10px;
+  }
+  .ending .read-all {
+    right: 8px;
+    bottom: calc(4vh + 58px);
   }
   .ending .title-btn {
     font-size: 16px;

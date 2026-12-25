@@ -234,8 +234,11 @@ export class Input {
     // 与 GradeShader 中镜缘的桶形畸变同向取样，否则镜下越靠边越点不准。
     const lens = this.stage.grade.uniforms.uLens.value as number;
     if (lens) {
-      const x = this.ndc.x * r.width / r.height;
-      this.ndc.multiplyScalar(1 + 0.015 * lens * (x * x + this.ndc.y * this.ndc.y));
+      const aspect = r.width / r.height;
+      const x = this.ndc.x * aspect;
+      const far = Math.hypot(aspect, 1) / 2;
+      const fit = 1 + lens * (0.06 * far * far + 0.0025 * (0.4 + far * 2));
+      this.ndc.multiplyScalar((1 + 0.015 * lens * (x * x + this.ndc.y * this.ndc.y)) / fit);
     }
     this.ray.setFromCamera(this.ndc, cam);
     return this.ray.ray;
@@ -311,9 +314,20 @@ export class Input {
     return true;
   }
 
+  /** 这一点上有没有「点了就凑近看」的地方：有就过去，返回 true。远处拿着零件放过来时用 */
+  approach(x: number, y: number): boolean {
+    if (this.locked || this.overlayHandler || this.grab || this.rig.busy || this.down) return false;
+    this.setRay({ clientX: x, clientY: y }, this.stage.camera);
+    const z = this.pickZone();
+    if (!z) return false;
+    void this.rig.go(z.view);
+    return true;
+  }
+
   cancel(id?: number): void {
     if (id === undefined) this.pointers.clear();
     else this.pointers.delete(id);
+    if (id === undefined || this.early?.id === id) this.early = null;
     if (this.pointers.size < 2) this.pinch = null;
     const d = this.down;
     if (!d || (id !== undefined && d.id !== id)) return;
@@ -328,8 +342,41 @@ export class Input {
     } else this.grab?.end?.(false);
   }
 
+  /** 镜头还在走的时候按下的那一下：点中的是谁、松了没有 */
+  private early: { id: number; type: string; x: number; y: number; x0: number; y0: number; t: number; up: boolean; hit: ReturnType<Input['pick']>; ctx: DragCtx | null } | null = null;
+
+  /**
+   * 镜头还在走的时候点的，不白费（冷玩 2026-12-24：第六、八关都有人连点两下落空）。
+   * 点中的是当时眼前那件东西：到了以后它还点得着，就补上；一直按着没松的，到了接着拖；什么也没点中的，不补。
+   */
+  private pressEarly(e: PointerEvent): void {
+    const ray = this.setRay(e, this.stage.camera);
+    const hit = this.pick();
+    const q = (this.early = {
+      id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), up: false, hit,
+      ctx: hit && { ray: ray.clone(), point: hit.hit.point.clone(), object: hit.hit.object, dx: 0, dy: 0, totalDx: 0, totalDy: 0, click: true },
+    });
+    const arrive = () => {
+      if (this.early !== q) return;
+      if (this.locked || this.overlayHandler || this.grab || this.stage.paused || (q.up && performance.now() - q.t > 2500)) return void (this.early = null);
+      if (this.rig.busy) return void requestAnimationFrame(arrive);
+      this.early = null;
+      if (!q.up) return this.onDown({ button: 0, pointerId: q.id, pointerType: q.type, clientX: q.x, clientY: q.y } as PointerEvent);
+      if (!q.hit || !q.ctx || !this.viewActive(q.hit.ia)) return;
+      for (let o: THREE.Object3D | null = q.hit.obj; o; o = o.parent) if (!o.visible) return;
+      q.hit.ia.onDragStart?.(q.ctx);
+      q.hit.ia.onDragEnd?.(q.ctx);
+      q.hit.ia.onClick?.(q.ctx);
+    };
+    requestAnimationFrame(arrive);
+  }
+
   private onDown(e: PointerEvent): void {
-    if (e.button !== 0 || this.locked || this.stage.paused || (this.rig.busy && !this.overlayHandler)) return;
+    if (e.button !== 0 || this.locked || this.stage.paused) return;
+    if (this.rig.busy && !this.overlayHandler) {
+      if (!this.grab && !this.down && !this.early) this.pressEarly(e);
+      return;
+    }
     if (this.pointers.size >= 2) return;
     try {
       this.stage.canvas.setPointerCapture(e.pointerId);
@@ -367,6 +414,7 @@ export class Input {
   private onMove(e: PointerEvent): void {
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.stage.paused) return;
+    if (this.early?.id === e.pointerId) [this.early.x, this.early.y] = [e.clientX, e.clientY];
     if (this.pinch && this.pointers.size === 2 && this.pointers.has(e.pointerId)) {
       const [a, b] = [...this.pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -416,6 +464,11 @@ export class Input {
   private onUp(e: PointerEvent): void {
     this.pointers.delete(e.pointerId);
     if (this.pointers.size < 2) this.pinch = null;
+    const q = this.early;
+    if (q?.id === e.pointerId) {
+      q.up = true;
+      if (Math.hypot(q.x - q.x0, q.y - q.y0) > 8 || performance.now() - q.t > 700) this.early = null;
+    }
     const d = this.down;
     if (!d || d.id !== e.pointerId) return;
     this.down = null;

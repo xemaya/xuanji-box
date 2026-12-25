@@ -8,7 +8,7 @@
 export default {
   id: 'L3',
   name: '天枢',
-  status: 'design',
+  status: 'build',
   minutes: '10–15',
   // 一架机器，绕着转；每处凑近看算一个地点
   places: {

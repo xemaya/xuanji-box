@@ -132,8 +132,12 @@ export class Rig {
     const s = v.yawRange === Infinity ? 0.0055 : 0.0022;
     this.gYaw -= dx * s;
     this.gPitch += dy * s;
+    const want = this.gYaw;
     this.limit();
+    if (this.onEdge) this.onEdge(want - this.gYaw, s);
   }
+  /** 环视时左右拖到头了还在拖：rest 是多出来的那点角度（没到头是 0），s 是一个像素合多少弧度 */
+  onEdge: ((rest: number, s: number) => void) | null = null;
 
   /** 滚轮/捏合；返回 true 表示已经拉到头（用于"拉远即退回"） */
   zoom(delta: number): boolean {

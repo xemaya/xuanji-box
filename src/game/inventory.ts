@@ -172,7 +172,7 @@ export class Inventory {
     const hit = this.thumbs.get(key);
     if (hit) return hit;
     // 师信、镜铭、朱雀笺都用同一张纸的模型。保留纸色，用各自的墨题、印记辨认。
-    if (['letter', 'note2', 'note3', 'page'].includes(id)) {
+    if (['letter', 'note2', 'note3'].includes(id)) {
       const cv = document.createElement('canvas');
       cv.width = cv.height = 160;
       const g = cv.getContext('2d')!;
@@ -198,7 +198,7 @@ export class Inventory {
       return url;
     }
     const { renderer } = this.ctx.stage;
-    const size = 160;
+    const size = 256;
     const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
     rt.texture.colorSpace = THREE.SRGBColorSpace;
     const scene = new THREE.Scene();
@@ -231,12 +231,28 @@ export class Inventory {
     renderer.shadowMap.enabled = prevShadow;
     rt.dispose();
     this.disposeModel(model);
+    const raw = document.createElement('canvas');
+    raw.width = raw.height = size;
+    const g0 = raw.getContext('2d')!;
+    const img = g0.createImageData(size, size);
+    for (let y = 0; y < size; y++) img.data.set(buf.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
+    g0.putImageData(img, 0, 0);
+    // 取景按包围球留的空，扁的、长的物件在格子里只剩一小点。照画出来的边裁紧，放大到最多一倍六
+    let x0 = size, y0 = size, x1 = 0, y1 = 0;
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++)
+        if (img.data[(y * size + x) * 4 + 3] > 12) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
     const cv = document.createElement('canvas');
     cv.width = cv.height = size;
+    const k = x1 > x0 ? Math.min(1.6, (size * 0.86) / Math.max(x1 - x0 + 1, y1 - y0 + 1)) : 1;
     const g = cv.getContext('2d')!;
-    const img = g.createImageData(size, size);
-    for (let y = 0; y < size; y++) img.data.set(buf.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
-    g.putImageData(img, 0, 0);
+    g.imageSmoothingQuality = 'high';
+    if (x1 > x0) g.drawImage(raw, size / 2 - ((x0 + x1 + 1) / 2) * k, size / 2 - ((y0 + y1 + 1) / 2) * k, size * k, size * k);
     const url = cv.toDataURL('image/png');
     this.thumbs.set(key, url);
     return url;

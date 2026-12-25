@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { dipperSvg } from './puzzles/dipper';
 import { JADE_NUBS, JADE_RI, JADE_RO, JADE_SPAN, NUB_R } from './jade';
 import { box, canvasTex, disc, FONT_SEAL, gearGeometry, lathe, shadowed, type Mats } from './mats';
-import { jadeL2 } from './level2/tex2';
 import { lensBackTex } from './level5/flower5';
+import { ITEMS2 } from './level2/parts2';
 import { ITEMS3 } from './level3/parts3';
-import { ITEMS5 } from './level5/items5';
+import { ITEMS5 } from './level5/parts5';
 import { ITEMS6 } from './level6/items6';
 import { ITEMS7 } from './level7/items7';
-import { makeGear, makeWedge, polishedBronze } from './level4/gears4';
+import { ITEMS4 } from './level4/parts4';
 
 export interface ItemDef {
   id: string;
@@ -21,7 +21,7 @@ export interface ItemDef {
   examine?: { scale?: number; dim?: number };
 }
 
-function paperSheet(m: Mats, lines = true): THREE.Object3D {
+function paperSheet(m: Mats): THREE.Object3D {
   const g = new THREE.Group();
   const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.9, 8, 1), m.paper);
   // 一点纸的弧度
@@ -30,42 +30,12 @@ function paperSheet(m: Mats, lines = true): THREE.Object3D {
   sheet.geometry.computeVertexNormals();
   g.add(sheet);
   const lineMat = new THREE.MeshBasicMaterial({ color: 0x2a1c12, transparent: true, opacity: 0.75 });
-  for (let i = 0; i < (lines ? 6 : 0); i++) {
+  for (let i = 0; i < 6; i++) {
     const l = new THREE.Mesh(new THREE.PlaneGeometry(0.012, 0.5 + ((i * 37) % 20) / 100), lineMat);
     l.position.set(0.22 - i * 0.088, 0.1 - ((i * 13) % 10) / 100, 0.035);
     g.add(l);
   }
   return shadowed(g);
-}
-
-/** 写了字的纸：竖排、自右向左，淡朱界栏。抽屉里一眼看得出是一页簿子，不是一张白纸 */
-function textSheet(m: Mats, body: string): THREE.Object3D {
-  const g = paperSheet(m, false);
-  const c = document.createElement('canvas');
-  c.width = 620;
-  c.height = 900;
-  const x = c.getContext('2d')!;
-  const cols = body.split('\n').map((l) => [...l.replace(/[，。「」、；：]/g, '')]);
-  const colW = 62;
-  const x0 = c.width - 70;
-  x.strokeStyle = 'rgba(150,52,32,0.55)';
-  x.lineWidth = 2;
-  x.strokeRect(36, 50, c.width - 72, c.height - 100);
-  for (let i = 1; i < cols.length; i++) {
-    x.beginPath();
-    x.moveTo(x0 + colW / 2 - i * colW, 50);
-    x.lineTo(x0 + colW / 2 - i * colW, c.height - 50);
-    x.stroke();
-  }
-  x.fillStyle = 'rgba(34,22,14,0.9)';
-  x.font = `44px ${FONT_SEAL}`;
-  x.textAlign = 'center';
-  x.textBaseline = 'middle';
-  cols.forEach((col, i) => col.forEach((ch, k) => x.fillText(ch, x0 - i * colW, 92 + k * 58)));
-  const sheet = g.children[0] as THREE.Mesh;
-  const ink = new THREE.Mesh(sheet.geometry, new THREE.MeshStandardMaterial({ map: canvasTex(c), transparent: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false }));
-  g.add(ink);
-  return g;
 }
 
 /** 星钥：齿高可调。teeth 组挂在 userData 上给察看层和钥孔用 */
@@ -245,7 +215,7 @@ export function buildLens(m: Mats): THREE.Object3D {
   );
   face.position.z = 0.034;
   g.add(face);
-  // 镜背：钮 + 一只绕着钮飞的鸟（第五关：日光一照，透在墙上的就是它）
+  // 镜背：钮 + 一只落枝的长尾鸟，尾巴绕着钮（第五关：日光一照，透出来的就是它）
   const knob = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 14), m.gold);
   knob.position.z = -0.03;
   knob.scale.z = 0.7;
@@ -362,149 +332,6 @@ export function buildEwer(m: Mats): THREE.Object3D {
   return shadowed(g);
 }
 
-/** 玉衡：八棱青玉管，两端包金；一侧的棱面上刻着字（要转过来才看得见） */
-/**
- * 玉衡管身的刻字（不加标点，一行到底）。读给人听时用 YUHENG_READ。
- * 2026-12-22：说的就是最后要做成的样子，不用懂典故（DESIGN「2026-12-22 月光穿环」）。
- */
-export const YUHENG_TEXT = '月过三环光入玉衡';
-export const YUHENG_READ = '月过三环，光入玉衡';
-export function buildYuheng(m: Mats): THREE.Object3D {
-  const g = new THREE.Group();
-  const L = 1.7;
-  const R = 0.125;
-  // 奖励物要全场细节最高（ART）：谷纹青玉、两端錾花包金箍、目端联珠金盏
-  const mat = jadeL2(m.jadeTube, [1, 3]);
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(R, R, L, 8, 1, true), mat);
-  barrel.rotation.z = Math.PI / 2;
-  barrel.rotation.x = Math.PI / 8; // 让一个棱面正对 ±Z
-  g.add(barrel);
-  // 包金：旧金色、哑一点（亮金在端详灯下会泛成两团光）
-  // 包金带一层旧：借铜贴图的麻点与锈当底，金色压在上面，不是一块干净的 CG 黄金（G3 美术复审）
-  const gilt = m.gold.clone();
-  gilt.map = m.bronze.map;
-  gilt.bumpMap = m.bronze.map;
-  gilt.bumpScale = 1.2;
-  gilt.color = new THREE.Color(2.3, 1.85, 1.15);
-  gilt.roughness = 0.38;
-  for (const s of [-1, 1]) {
-    // 箍：两道凸棱夹一圈联珠
-    const ferrule = lathe(
-      [
-        [R * 1.04, 0],
-        [R * 1.17, 0.008],
-        [R * 1.19, 0.022],
-        [R * 1.1, 0.03],
-        [R * 1.1, 0.1],
-        [R * 1.19, 0.108],
-        [R * 1.17, 0.122],
-        [R * 1.04, 0.13],
-      ],
-      gilt,
-      40,
-    );
-    // lathe 的轴是 +Z：转到 ±X
-    ferrule.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2;
-    ferrule.position.x = s * (L / 2 - 0.135);
-    g.add(ferrule);
-    for (let k = 0; k < 14; k++) {
-      const a = (k / 14) * Math.PI * 2;
-      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), gilt);
-      bead.position.set(s * (L / 2 - 0.07), Math.cos(a) * R * 1.12, Math.sin(a) * R * 1.12);
-      g.add(bead);
-    }
-    // 管口一道细金线压住玉
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(R * 1.02, 0.008, 6, 32), gilt);
-    lip.rotation.y = Math.PI / 2;
-    lip.position.x = s * (L / 2 - 0.15);
-    g.add(lip);
-  }
-  const cup = lathe(
-    [
-      [0.07, 0],
-      [0.115, 0.012],
-      [0.12, 0.026],
-      [0.17, 0.05],
-      [0.19, 0.075],
-      [0.2, 0.088],
-      [0.185, 0.096],
-      [0.165, 0.086],
-      [0.08, 0.035],
-    ],
-    gilt,
-    36,
-  );
-  cup.rotation.y = -Math.PI / 2;
-  cup.position.x = -L / 2;
-  g.add(cup);
-  const tail = lathe(
-    [
-      [0.06, 0],
-      [0.125, 0.01],
-      [0.13, 0.03],
-      [0.11, 0.045],
-      [0.06, 0.05],
-    ],
-    gilt,
-    36,
-  );
-  tail.rotation.y = Math.PI / 2;
-  tail.position.x = L / 2;
-  g.add(tail);
-  // 正面（+Z）棱面：一行错金星度刻，五度一长划——像量过天的尺
-  {
-    const tc = document.createElement('canvas');
-    tc.width = 1024;
-    tc.height = 64;
-    const tx = tc.getContext('2d')!;
-    tx.strokeStyle = '#fff';
-    for (let i = 0; i <= 60; i++) {
-      const x = 40 + (i * (tc.width - 80)) / 60;
-      const long = i % 5 === 0;
-      tx.lineWidth = long ? 4 : 2.5;
-      tx.beginPath();
-      tx.moveTo(x, 6);
-      tx.lineTo(x, long ? 46 : 26);
-      tx.stroke();
-    }
-    tx.lineWidth = 2;
-    tx.beginPath();
-    tx.moveTo(40, 6);
-    tx.lineTo(tc.width - 40, 6);
-    tx.stroke();
-    const fw = 2 * R * Math.sin(Math.PI / 8);
-    const ticks = new THREE.Mesh(
-      new THREE.PlaneGeometry(L - 0.42, fw * 0.7),
-      new THREE.MeshStandardMaterial({ map: canvasTex(tc), color: 0xe9c070, metalness: 0.8, roughness: 0.35, transparent: true, depthWrite: false }),
-    );
-    ticks.position.z = R * Math.cos(Math.PI / 8) + 0.002;
-    g.add(ticks);
-  }
-  // 刻字：贴在背面（-Z）那个棱面上
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 96;
-  const x = c.getContext('2d')!;
-  x.font = `600 70px ${FONT_SEAL}`;
-  x.textAlign = 'center';
-  x.textBaseline = 'middle';
-  x.fillStyle = '#fff';
-  const chars = [...YUHENG_TEXT];
-  // 字数跟着刻字多少缩：加长到十四字之后，原来的 70px 会挤在一起
-  const fs = Math.min(70, Math.round((c.width - 200) / Math.max(1, chars.length - 0.2)));
-  x.font = `600 ${fs}px ${FONT_SEAL}`;
-  chars.forEach((ch, i) => x.fillText(ch, 100 + (i * (c.width - 200)) / (chars.length - 1), 52));
-  const face = 2 * R * Math.sin(Math.PI / 8);
-  const ins = new THREE.Mesh(
-    new THREE.PlaneGeometry(L - 0.42, face * 0.92),
-    new THREE.MeshStandardMaterial({ map: canvasTex(c), color: 0xffe2a0, emissive: 0xffd27a, emissiveMap: canvasTex(c), emissiveIntensity: 0.75, metalness: 0.6, roughness: 0.4, transparent: true, depthWrite: false }),
-  );
-  ins.rotation.y = Math.PI;
-  ins.position.z = -(R * Math.cos(Math.PI / 8) + 0.002);
-  g.add(ins);
-  return shadowed(g);
-}
-
 /** 漏箭上每一个时辰占的长度 */
 export const SEG_STEP = 0.26;
 export const SEG_W = 0.2;
@@ -598,13 +425,6 @@ function segmentItem(m: Mats, hours: string[], finial: boolean): THREE.Object3D 
   g.add(s);
   g.scale.setScalar(1.55);
   return g;
-}
-
-/** 第四关的齿轮：和装在车里的是同一只模型，大小也照着来（三种一眼分得出） */
-function gearItem(_m: Mats, teeth: number): THREE.Object3D {
-  const g = makeGear(teeth, polishedBronze());
-  g.scale.setScalar(teeth === 12 ? 2.1 : teeth === 24 ? 1.75 : 1.55);
-  return shadowed(g);
 }
 
 export const ITEMS: Record<string, ItemDef> = {
@@ -718,32 +538,8 @@ export const ITEMS: Record<string, ItemDef> = {
     desc: '一把细嘴的铜水壶，沉甸甸的，里面盛满了清水。嘴细，正好往窄处注水。',
     build: buildEwer,
   },
-  yuheng: {
-    id: 'yuheng',
-    name: '玉衡',
-    desc: '八棱青玉管，两端包金，中空，对着一头能从另一头望出去。管身有一面似乎刻着字——转过来看看。',
-    build: buildYuheng,
-  },
-  page: {
-    id: 'page',
-    name: '观星簿残页',
-    desc: '从一本簿子上撕下来的一页。',
-    note: {
-      title: '观星簿 · 残页',
-      // 八行：竖持手机上正好一页放得下，不用横向拖
-      // 2026-12-22：白话，说清三道环怎么动、光要到哪儿；先后要玩家自己想
-      body: `璇玑、玉衡都归了位，还差一步。
-三道环，各缺一口。
-月光连过三口，才照得进玉衡。
-只有外环推得动。
-环上伸出一枚红齿，顶着了，
-里头一道才跟着走。
-当年我从外头一道一道往里对，
-里头刚对好，外头又跑了。`,
-      sign: '观星者 记',
-    },
-    build: (m) => textSheet(m, ITEMS.page.note!.body),
-  },
+  // ---- 第二关（玉衡）：曲柄、铜钩、火珠、玉衡，见 level2/parts2.ts
+  ...ITEMS2,
   seg2: {
     id: 'seg2',
     name: '漏箭·中截',
@@ -757,48 +553,11 @@ export const ITEMS: Record<string, ItemDef> = {
     build: (m) => segmentItem(m, ['寅', '卯'], true),
   },
   // ---- 第四关（司南）
-  chi12: {
-    id: 'chi12',
-    name: '小齿轮',
-    desc: '铜齿轮，十二个齿，最小的一只。中间一个方孔。',
-    build: (m) => gearItem(m, 12),
-  },
-  chi24: {
-    id: 'chi24',
-    name: '中齿轮',
-    desc: '铜齿轮，二十四个齿，和铸在车轮轴上的那只一样大。中间一个方孔。',
-    build: (m) => gearItem(m, 24),
-  },
-  chi36a: {
-    id: 'chi36a',
-    name: '大齿轮',
-    desc: '铜齿轮，三十六个齿，最大的一只。中间一个方孔。',
-    build: (m) => gearItem(m, 36),
-  },
-  chi36b: {
-    id: 'chi36b',
-    name: '大齿轮',
-    desc: '铜齿轮，三十六个齿，和车门里那只一样大。中间一个方孔。',
-    build: (m) => gearItem(m, 36),
-  },
-  muxie: {
-    id: 'muxie',
-    name: '木楔',
-    desc: '一块硬木，一头薄一头厚。塞在轮子下面，轮子就滚不动。',
-    build: () => {
-      const g = new THREE.Group();
-      const w = makeWedge();
-      w.position.set(0, -0.23, -0.4);
-      g.add(w);
-      g.scale.setScalar(1.35);
-      g.rotation.y = -2.1;
-      return g;
-    },
-  },
-  // ---- 第五关（昭明）：师父的两面镜子，见 level5/items5.ts
+  ...ITEMS4,
+  // ---- 第五关（昭明）：镜奁上掉下来的五样零件，见 level5/parts5.ts
   ...ITEMS3,
   ...ITEMS5,
-  // ---- 第六关（律吕）：玉磬、师父的铜管，见 level6/items6.ts
+  // ---- 第六关（律吕）：五样零件、师父的铜管，见 level6/items6.ts
   ...ITEMS6,
   // ---- 第七关（流注）：木心，见 level7/items7.ts
   ...ITEMS7,

@@ -151,6 +151,8 @@ export interface Sky {
   guest: THREE.Vector3;
   /** 客星的亮度，第二关终章用 */
   setGuest(k: number): void;
+  /** 星官的连线和名字淡到几成（第二关终章：让多出来的那颗星独自亮着）。缺省 1 */
+  setLines(k: number): void;
   /** 把天球的球心挪到世界里的某一点（第二关：挪到浑仪的球心） */
   setCentre(p: THREE.Vector3): void;
   /** 平常视角也画上地平线以下的那一半星（整片天要转起来的时候用） */
@@ -401,6 +403,7 @@ export function buildSky(): Sky {
 
   let night = 0;
   let guestNight = 0;
+  let lines = 1;
   let drift = true;
   const C0 = new THREE.Vector3(0, 0.5, 0);
   const origin = C0.clone();
@@ -416,10 +419,10 @@ export function buildSky(): Sky {
       // 星官一个接一个亮起来
       const o = Math.min(1, Math.max(0, (night - 0.5 - i * 0.009) * 6));
       p.pts.opacity = o;
-      p.line.opacity = o * p.base;
-      if (p.tag) p.tag.opacity = o * 0.5;
+      p.line.opacity = o * p.base * lines;
+      if (p.tag) p.tag.opacity = o * 0.5 * lines;
     });
-    pointerMat.opacity = Math.min(1, Math.max(0, (night - 0.7) * 5)) * 0.55;
+    pointerMat.opacity = Math.min(1, Math.max(0, (night - 0.7) * 5)) * 0.55 * lines;
     guestMat.opacity = guestNight * night;
   };
 
@@ -436,6 +439,10 @@ export function buildSky(): Sky {
     setGuest(k: number) {
       guestNight = k;
       guestStar.scale.setScalar(1.25 + k * 3.2);
+      apply();
+    },
+    setLines(k: number) {
+      lines = k;
       apply();
     },
     setCentre(p: THREE.Vector3) {

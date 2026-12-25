@@ -97,6 +97,10 @@ interface ShellSpec {
   wear?: number;
   uvP?: number;
   band?: number;
+  /** 甲片断口的明暗，不写就照 wear 磨亮 */
+  rim?: number;
+  /** 一片叶子样的甲：第 k 成高处（0 下 … 1 上）收到多宽（0 … 1） */
+  taper?: (k: number) => number;
 }
 
 /** 回转甲片：截面绕 Y 轴转一段角度（phi=0 朝 +Z，phi 增大转向 +X），再按椭圆压扁，有厚度、有包边 */
@@ -154,7 +158,7 @@ export class Shell {
     const arc: number[] = [0];
     for (let i = 1; i < R; i++) arc.push(arc[i - 1] + pts[i].distanceTo(pts[i - 1]));
     const total = arc[R - 1];
-    const tans = pts.map((p, i) => {
+    const tans = pts.map((_, i) => {
       const a = pts[Math.max(0, i - 1)];
       const b = pts[Math.min(R - 1, i + 1)];
       return b.clone().sub(a).normalize();
@@ -162,6 +166,9 @@ export class Shell {
     const rMax = Math.max(...pts.map((p) => p.x));
     const phis: number[] = [];
     for (let j = 0; j <= S; j++) phis.push(lerp(this.phi0, this.phi1, j / S));
+    // 收窄的甲：每一行的角度往中间收
+    const mid = (this.phi0 + this.phi1) / 2;
+    const ph = (i: number, j: number) => (this.s.taper ? mid + (phis[j] - mid) * this.s.taper(i / (R - 1)) : phis[j]);
     const edgeCol = (i: number, j: number) => {
       let d = Math.min(arc[i], total - arc[i]);
       if (!this.full) d = Math.min(d, Math.min(phis[j] - this.phi0, this.phi1 - phis[j]) * pts[i].x);
@@ -172,7 +179,7 @@ export class Shell {
       const tan = tans[i];
       const r = inner ? pr.x - t * tan.y : pr.x;
       const y = inner ? pr.y + t * tan.x : pr.y;
-      return V(r * this.sx * Math.sin(phis[j]), y, r * this.sz * Math.cos(phis[j]));
+      return V(r * this.sx * Math.sin(ph(i, j)), y, r * this.sz * Math.cos(ph(i, j)));
     };
     const outer: number[][] = [];
     const inner: number[][] = [];
@@ -180,7 +187,7 @@ export class Shell {
     for (let i = 0; i < R; i++) {
       outer.push([]);
       for (let j = 0; j <= S; j++) {
-        const n = this.normal(tans[i], phis[j]);
+        const n = this.normal(tans[i], ph(i, j));
         const u = this.s.band ? (j / S) * this.s.band : (phis[j] * rMax * (this.sx + this.sz)) / 2 / P;
         const v = this.s.band ? arc[i] / total : arc[i] / P;
         outer[i].push(gb.vert(pos(i, j, false), n, u, v, edgeCol(i, j)));
@@ -191,13 +198,13 @@ export class Shell {
     for (let i = 0; i < R; i++) {
       inner.push([]);
       for (let j = 0; j <= S; j++) {
-        const n = this.normal(tans[i], phis[j]).negate();
+        const n = this.normal(tans[i], ph(i, j)).negate();
         inner[i].push(gb.vert(pos(i, j, true), n, (phis[j] * rMax) / P, arc[i] / P, 0.7));
       }
     }
     for (let i = 0; i < R - 1; i++) for (let j = 0; j < S; j++) gb.quad(inner[i][j], inner[i][j + 1], inner[i + 1][j + 1], inner[i + 1][j]);
     gb.group(0);
-    const rim = 1 + wear * 1.1;
+    const rim = this.s.rim ?? 1 + wear * 1.1;
     for (const [i, sgn] of [
       [0, -1],
       [R - 1, 1],
@@ -219,8 +226,8 @@ export class Shell {
       ] as const) {
         const a: number[] = [];
         const b: number[] = [];
-        const ph = phis[j];
-        const n = V(Math.cos(ph) * this.sx, 0, -Math.sin(ph) * this.sz)
+        const e = phis[j];
+        const n = V(Math.cos(e) * this.sx, 0, -Math.sin(e) * this.sz)
           .multiplyScalar(sgn)
           .normalize();
         for (let i = 0; i < R; i++) {
@@ -267,4 +274,76 @@ export function ringOn(sh: Shell, y: number, p0: number, p1: number, off: number
   const pts: [number, number][] = [];
   for (let k = 0; k <= n; k++) pts.push([y, lerp(p0, p1, k / n)]);
   return tube(curveOn(sh.at, pts, off), r, mat);
+}
+
+/** 几件几何并成一件（有索引的和没有的不能并，先都拆开） */
+export function joined(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  return mergeGeometries(
+    parts.map((g) => {
+      const n = g.index ? g.toNonIndexed() : g;
+      for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(k)) n.deleteAttribute(k);
+      n.clearGroups();
+      return n;
+    }),
+  )!;
+}
+
+/** 一段一段的截面放样：每一截是 z 处的一圈（宽、上高、下高），超椭圆。鞋、绦带用 */
+export interface Rib {
+  z: number;
+  /** 半宽 */
+  w: number;
+  /** 底、顶的高 */
+  y0: number;
+  y1: number;
+  /** 往旁边偏多少 */
+  x?: number;
+}
+export function loft(ribs: Rib[], seg = 28, pow = 2.6): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const n = ribs.length;
+  const ring = (r: Rib) => {
+    for (let j = 0; j <= seg; j++) {
+      const a = (j / seg) * PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const x = Math.sign(c) * Math.pow(Math.abs(c), 2 / pow) * r.w + (r.x ?? 0);
+      const y = (r.y0 + r.y1) / 2 + (Math.sign(s) * Math.pow(Math.abs(s), 2 / pow) * (r.y1 - r.y0)) / 2;
+      pos.push(x, y, r.z);
+      uv.push((j / seg) * 1.4, r.z * 1.6);
+    }
+  };
+  ribs.forEach(ring);
+  const S = seg + 1;
+  for (let i = 0; i < n - 1; i++)
+    for (let j = 0; j < seg; j++) {
+      const a = i * S + j;
+      const b = a + S;
+      idx.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+  // 两头封口
+  for (const [i, flip] of [[0, true], [n - 1, false]] as const) {
+    const r = ribs[i];
+    pos.push(r.x ?? 0, (r.y0 + r.y1) / 2, r.z);
+    uv.push(0.5, r.z);
+    const c = pos.length / 3 - 1;
+    for (let j = 0; j < seg; j++) flip ? idx.push(c, i * S + j + 1, i * S + j) : idx.push(c, i * S + j, i * S + j + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 剪影、点区：看不见、不投影 */
+export function pad(geo: THREE.BufferGeometry, parent: THREE.Object3D, at?: THREE.Vector3): THREE.Mesh {
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ visible: false }));
+  if (at) m.position.copy(at);
+  m.userData.noShadow = true;
+  parent.add(m);
+  return m;
 }

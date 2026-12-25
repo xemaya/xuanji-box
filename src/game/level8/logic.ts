@@ -1,729 +1,294 @@
 /**
- * 第八关《尘封》（终章）的纯逻辑：不碰 three、不碰 DOM（照 src/game/puzzles/logic.ts）。
- * 设计、诚实条件见 docs/levels/L8/DESIGN.md；自检 docs/levels/L8/logic.check.mjs；
- * 求解器模型 tools/solver/mechs.mjs 的 ye8 从这里 import——求解器算的就是玩家玩的那一份。
+ * 第八关《尘封》（终章）的纯逻辑：没有 three、没有 DOM。场景（level8.ts 和 base8、seats8、trips8、show8）、
+ * 求解器、自检（docs/levels/L8/logic.check.mjs）都从这里取数。设计见 docs/levels/L8/DESIGN.md「2026-12-24 修好它」。
  *
- * 坐标照全作：东 −X、西 +X、北 −Z、南 +Z、上 +Y；书案面、各张条案面 y = 0，地面 y = −9（room.ts）。
- * 方位角自北起、朝东为正（sky.ts 的 dir()）。别关器物的世界坐标照各关 station 抄来，旁边注明出处；logic.check 能核的都核。
- *
- * 这一关只有一个机关 ye8：镜子放在哪个托上 × 铜人的心在不在 × 铜人面向（八方），外加「照过匣没有」。
- * 左臂不归玩家扳（2026-12-22 简化）：心在、镜在左手里，它自己平伸托住；别的时候垂着（armOf）。St8 里那一位留着，旧存档照样读。
- * 一夜是一整步：放水以后小样从酉走到寅，一口气走完，夜里什么都扳不动（诚实条件 1）；照匣只在走夜时判（诚实条件 2）。
- * 例外（G5 冷玩 r3 以后，轻关）：镜在铜人手里时子正停住，当场扳铜人（`ziPauses`）。求解器的模型不变：停住时摆对，等于先摆对再走一夜。
+ * 匣底还有一层，六个空座。前六关的六件器物各交一件信物，嵌回去一件，匣子多活一截，正好带开下一座。
+ * 三个座一开头就敞着，另外三个各由前头一件带开：
+ *   火珠 → 灯亮到北面，铜莲张开 → 玉鸟
+ *   齿轮 → 转着它让开滑板     → 金钉
+ *   画片 → 拨到窗口，月色到正面 → 护心镜
  */
 
-// =====================================================================
-//  小向量（不用 three）
-// =====================================================================
-
-export type V3 = readonly [number, number, number];
-const D2R = Math.PI / 180;
-export const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
-export const norm = (a: V3): V3 => {
-  const l = len(a) || 1;
-  return [a[0] / l, a[1] / l, a[2] / l];
-};
-/** 光 d 打在法线为 n 的镜面上折出去的方向 */
-export const reflect = (d: V3, n: V3): V3 => add(d, n, -2 * dot(d, n));
-/** 两方向的夹角（度） */
-export const angleDeg = (a: V3, b: V3) => Math.acos(Math.max(-1, Math.min(1, dot(norm(a), norm(b))))) / D2R;
-/** 方位角 az（自北起、朝东为正）、高度角 alt（度）→ 朝那里的单位向量（同 sky.ts 的 dir()） */
-export const azDir = (az: number, alt: number): V3 => [
-  -Math.sin(az * D2R) * Math.cos(alt * D2R),
-  Math.sin(alt * D2R),
-  -Math.cos(az * D2R) * Math.cos(alt * D2R),
-];
+type Has = (flag: string) => boolean;
 
 // =====================================================================
-//  月：冬至前后的望月，汴梁
+//  六件信物、六个座
 // =====================================================================
 
-/** 汴梁的纬度、望月的赤纬（冬至前后，和日相对，约 +20°）。只为定方位，取整数就够 */
-export const LAT = 34.8;
-export const DEC = 20;
-/** 时角 H（度；0 = 子正，月过子午；一个时辰 30°）→ 月的方位、高度（度） */
-export function moonAltAz(H: number): { az: number; alt: number } {
-  const p = LAT * D2R;
-  const d = DEC * D2R;
-  const h = H * D2R;
-  const alt = Math.asin(Math.sin(p) * Math.sin(d) + Math.cos(p) * Math.cos(d) * Math.cos(h));
-  const az = Math.atan2(-Math.cos(d) * Math.sin(h), Math.sin(d) * Math.cos(p) - Math.cos(d) * Math.sin(p) * Math.cos(h));
-  return { az: (az / D2R + 360) % 360, alt: alt / D2R };
-}
-/** 朝月的方向 */
-export const moonDir = (H: number): V3 => {
-  const m = moonAltAz(H);
-  return azDir(m.az, m.alt);
-};
-/** 月光走的方向（从月往下） */
-export const lightDir = (H: number): V3 => add([0, 0, 0], moonDir(H), -1);
+/** 火珠、齿轮、画片、玉鸟、金钉、护心镜：也是物品栏里的 id */
+export const PARTS = ['zhu8', 'chi8', 'yue8', 'niao8', 'ding8', 'jing8'] as const;
+export type Part = (typeof PARTS)[number];
+export const got = (p: Part) => `got_${p}`;
+export const fixed = (p: Part) => `l8_on_${p}`;
+/** 那件器物已经动过，信物递出来了 */
+export const acted = (p: Part) => `l8_act_${p}`;
 
-// =====================================================================
-//  一夜（小样放水）
-// =====================================================================
-
-export const HOURS = ['酉', '戌', '亥', '子', '丑', '寅'] as const;
-export type Hour = (typeof HOURS)[number];
-export const ZI = 3;
-/** 第 i 个时辰正中的时角 */
-export const hourMid = (i: number) => (i - ZI) * 30;
-/**
- * 一夜的节奏（诚实条件 1）：酉初（时角 −105°）走到寅末（+75°），一个时辰 1.4 秒；子正停 2.6 秒；走完回拨到酉 1.2 秒。
- * 「转动要短，不加人为的等待」（G0 评审）。2026-12-22 又收短一截：落点已经画在屋里，一夜只是把它们点亮一遍，不靠它记。
- */
-export const NIGHT = { from: -105, to: 75, perHour: 1.4, ziHold: 2.6, rewind: 1.2, fastHour: 0.8 } as const;
-const RUN = ((NIGHT.to - NIGHT.from) / 30) * NIGHT.perHour;
-/** 一夜从放水到走完（不含回拨）：11 秒 */
-export const NIGHT_SEC = RUN + NIGHT.ziHold;
-/** 连回拨一共多久 */
-export const NIGHT_TOTAL = NIGHT_SEC + NIGHT.rewind;
-
-export interface NightAt {
-  /** 时角（度） */
-  H: number;
-  /** 第几个时辰（0 酉 … 5 寅） */
-  hour: number;
-  /** 正停在子正 */
-  hold: boolean;
-  /** 走完了（在回拨，或回拨完） */
-  done: boolean;
-}
-/** 放水以后第 t 秒，小样走到哪 */
-/**
- * 一夜里走到哪（第一夜照整夜走）。G5 第二次评审（轻关）以后，第二夜起：
- * - `fast`：酉到亥（H −105 → −15）一个时辰 0.8 秒；
- * - `endH`：子正停过、走到 endH 就算完（后面没有亮着的托就不干等；镜在小样顶台上走到丑末 45）。
- */
-export interface NightOpt {
-  fast?: boolean;
-  endH?: number;
-}
-export function nightAt(t: number, o: NightOpt = {}): NightAt {
-  const toHai = 3 * (o.fast ? NIGHT.fastHour : NIGHT.perHour);
-  const toZi = toHai + NIGHT.perHour / 2;
-  let H: number;
-  let hold = false;
-  if (t < toHai) H = NIGHT.from + (t / toHai) * 90;
-  else if (t < toZi) H = -15 + ((t - toHai) / NIGHT.perHour) * 30;
-  else if (t < toZi + NIGHT.ziHold) {
-    H = 0;
-    hold = true;
-  } else H = Math.min(NIGHT.to, ((t - toZi - NIGHT.ziHold) / NIGHT.perHour) * 30);
-  const end = toZi + NIGHT.ziHold + (Math.max(0, Math.min(NIGHT.to, o.endH ?? NIGHT.to)) / 30) * NIGHT.perHour;
-  const hour = Math.max(0, Math.min(HOURS.length - 1, Math.floor((H - NIGHT.from) / 30)));
-  return { H, hour, hold, done: t >= end };
+export interface Seat8 {
+  /** 物品栏里的名字 */
+  name: string;
+  /** 哪一关的器物交出来的 */
+  from: number;
+  /** 器物的叫法、它的机位 */
+  home: string;
+  view: string;
+  /** 座在哪个机位看得见 */
+  seat: string;
+  /** 空座的说法（悬停时显示） */
+  gap: string;
+  /** 空着手点它 */
+  miss: string;
+  /** 拿着这一件点错了座 */
+  wrong: string;
 }
 
-// =====================================================================
-//  书斋里的器物（世界坐标，抄自各关；logic.check 核得到的都核）
-// =====================================================================
-
-/** 匣顶天盘的中心：ctx.ts 的 YTOP + LID */
-export const BOX_TOP: V3 = [0, 3.44, 0];
-/** 天盘盘面（top.ts 的 plateCanvas，4.0 × 3.0）：光落在这块里才算「落在匣上」 */
-export const PLATE = { w: 4.0, d: 3.0 } as const;
-/** 浑仪的球心（level2/armillary.ts 的 ARM_POS + CY） */
-export const ARMILLARY: V3 = [-19.5, 3.2, -2];
-/** 小样顶台正中空着的铜座（level3：XY_POS = onTable(6.35, 0, 2.55)，木阁 TX/TZ，顶台面 Y2 + 0.22 ≈ 3.54） */
-export const XY_TOP: V3 = [21.35, 3.6, -2.25];
-/** 第三关的条案（level3/station3.ts 的 L3_TABLE） */
-export const L3_TABLE: V3 = [20.5, 0, -1.5];
-/** 指南车停的地方：第四关结局车停在 DOCK_GOAL (5, 9)，世界 X = −19.4 + 5 × 0.4，Z = 16.2 − 9 × 0.4（level4/station4.ts 的 toWorld）；
- *  只被月光照到，不是托。G3 改：原来抄成 ORIGIN 一带，月光落在车前三米的空台上（美术评审 r1 第 3 条） */
-export const CAR: V3 = [-17.4, -1.0, 12.6];
-/** 第五关的镜案（level5/station5.ts：格点 → 世界 X = (3.5 − x) × 1.5，Z = 27 − y × 1.5；光走在案面上方 BH = 2.4） */
-export const L5 = {
-  cell: 1.5,
-  bh: 2.4,
-  edge: { w: 6.35, e: -6.35, n: 18.4, s: 28.15 },
-  /** 正午的日（station5.ts 的 SUN_POS）：承日座的斜角是给它定的 */
-  sun: [3.75, 15.4, 49] as V3,
-} as const;
-export const l5World = (x: number, y: number): V3 => [(3.5 - x) * L5.cell, L5.bh, 27 - y * L5.cell];
-/**
- * 这里是抄的一份：本文件要能被 node 直接跑（logic.check.mjs），不能 import 别的源文件。
- * 游戏里摆镜用的是 level5/logic.ts 的 L5_DESK（第五关导出的那一份）；logic.check.mjs 逐座、逐个朝向核这份和 L5_DESK 对得上。
- */
-/** 画面上的镜台离格点往南北偏一点（level5 的 L5_NUDGE） */
-export const L5_NUDGE = [0, 0.12, 0.18, -0.1, -0.16, 0, 0.14, 0] as const;
-/** 第 i 座的镜心（世界） */
-export const l5Seat = (i: number): V3 => {
-  const p = l5World(...(L5_SEATS[i] as [number, number]));
-  return [p[0], p[1], p[2] + L5_NUDGE[i]];
-};
-/** 第五关的镜座（level5/logic.ts 的 SEATS；0 是承日座，其余是木镜台） */
-export const L5_SEATS: readonly (readonly [number, number])[] = [
-  [3, 0],
-  [5, 0],
-  [7, 0],
-  [5, 4],
-  [7, 4],
-  [3, 4],
-  [1, 0],
-  [1, 4],
-];
-/** 承日座把正午的日光平送出去的三档：北、东、西（level5/logic.ts 的 SUN_FACES；station5.ts 的 pose()） */
-export const SUN_OUT: readonly V3[] = [
-  [0, 0, -1],
-  [-1, 0, 0],
-  [1, 0, 0],
-];
-/** 承日座第 k 档的镜面法线：出光方向 − 入光方向（station5.ts 的 pose()） */
-export function sunSeatN(k: number): V3 {
-  const din = norm(sub(l5Seat(0), L5.sun));
-  return norm(sub(SUN_OUT[k], din));
-}
-/** 木镜台的镜子竖着、朝四个斜角（level5/logic.ts：朝向 0..3 = 东北、东南、西南、西北） */
-export const STAND_N: readonly V3[] = [
-  norm([-1, 0, -1]),
-  norm([-1, 0, 1]),
-  norm([1, 0, 1]),
-  norm([1, 0, -1]),
-];
-/**
- * 第五关结局以后镜案怎么立着（L5_DESK.end.faces：承日座朝东，西窗下的镜台朝东南）。第八关的镜子放上去就照这个朝向，
- * ctx.l5.show8() 摆出来的座和镜子对得上（西窗下这只空座第五关照第八关的请求立成朝东南，2026-12-10）。ZUO_K 是 SUN_OUT 的下标（东 = 1），JINGTAI_K 照 castFixed 的编号：4 ×（座号 − 1）+ 朝向
- */
-export const L5_END_FACES = [1, 3, 0, 2, 0, 0, 1, 0] as const;
-export const ZUO_K = 1;
-export const JINGTAI_SEAT = 6;
-export const JINGTAI_K = 4 * (JINGTAI_SEAT - 1) + L5_END_FACES[JINGTAI_SEAT];
-/** 房间：没有顶，本关加一片藻顶；四壁是半径 46 的画布圆筒（room.ts） */
-export const ROOM = { floor: -9, ceil: 19, wallR: 46 } as const;
-
-// =====================================================================
-//  铜人（第七关）：转座八方、左臂三档
-// =====================================================================
-
-/** 面向：自北起顺时针，每格 45°。开局照第七关结局朝西窗 */
-export const L8_FACE = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'] as const;
-export const L8_ARM = ['垂', '平', '举'] as const;
-/**
- * 铜人的尺寸（level7/station7.ts 的 F、figure7.ts 的 SH 和臂长、ANG.arm）。
- * 臂是侧平举（rotation.z = 外展角：0 垂直向下，π/2 平，150° 举）。
- * 左臂在铜人自己的 +X 一侧：面南时，左手在它的 +X 那边（这个世界里叫西边）。G3 用 figure.handWorld 再核一次。
- */
-export const FIG = {
-  at: [24, 0, 18] as V3,
-  shoulderLat: 0.78,
-  // 量的是游戏里的铜人（DEV __l8.palm）：掌心托镜那一点，肩高 4.42、臂长 1.911，掌心比臂轴靠前 0.196
-  shoulderY: 4.42,
-  armLen: 1.911,
-  palmFwd: 0.196,
-  arm: [0.47, Math.PI / 2, (150 / 180) * Math.PI] as const,
-} as const;
-/** 面向 f 时的「前」「左」（水平单位向量） */
-export function faceAxes(f: number): { fwd: V3; left: V3 } {
-  const az = f * 45;
-  const fwd = azDir(az, 0);
-  // 铜人的局部 +Z 是前、+X 是左；绕 Y 转 ψ = az + π
-  const psi = (az + 180) * D2R;
-  const left: V3 = [Math.cos(psi), 0, -Math.sin(psi)];
-  return { fwd, left };
-}
-/** 左手（托镜的掌心）在哪 */
-export function handAt(f: number, a: number): V3 {
-  const { fwd, left } = faceAxes(f);
-  const al = FIG.arm[a];
-  const sh = add(add(add(FIG.at, [0, FIG.shoulderY, 0]), left, FIG.shoulderLat), fwd, FIG.palmFwd);
-  return add(add(sh, left, FIG.armLen * Math.sin(al)), [0, -FIG.armLen * Math.cos(al), 0]);
-}
-/** 要照对的那个姿势：面南、左臂平 */
-export const AIM = { f: 4, a: 1 } as const;
-/** 子正的月光 */
-export const ZI_LIGHT = lightDir(0);
-/** 月柱：子正从南面高处直落，正好经过「面南、左臂平」那只左手（落点是摆出来的，诚实条件 4） */
-export const COLUMN = { at: handAt(AIM.f, AIM.a), dir: ZI_LIGHT, r: 0.45 } as const;
-/** 一个点离月柱中轴多远 */
-export function columnDist(p: V3): number {
-  const w = sub(p, COLUMN.at);
-  return len(add(w, COLUMN.dir, -dot(w, COLUMN.dir)));
-}
-export const inColumn = (p: V3) => columnDist(p) < COLUMN.r;
-/**
- * 开局右手指着子正的落点（G1 设计评审 r1「最好的一处」，G5 第二次评审写成有意的设计）：
- * 铜人照第七关结局面西、朝西窗伸着右手，右臂外展 R_ARM_START；右手和扇最靠月柱的那一点是在游戏里量的
- * （`__l8.fig.arms.R.hand` 下所有网格的顶点，2026-12-10），离柱轴 0.43，月柱正好擦着扇梢落下。
- * 改开局的面向、右臂角，或者挪月柱，都要重量这一点（logic.check 守着）
- */
-export const R_ARM_START = 0.25;
-export const R_TIP_START: V3 = [26.45, 4.2, 18.5];
-
-/** 局部坐标（+X 左、+Y 上、+Z 前）↔ 世界 */
-function toWorld(f: number, v: V3): V3 {
-  const { fwd, left } = faceAxes(f);
-  return add(add(add([0, 0, 0], left, v[0]), [0, 1, 0], v[1]), fwd, v[2]);
-}
-function toLocal(f: number, v: V3): V3 {
-  const { fwd, left } = faceAxes(f);
-  return [dot(v, left), v[1], dot(v, fwd)];
-}
-/** 绕铜人自己的前后轴转（外展的方向：从 −Y 转向 +X） */
-function rotFwd(v: V3, ang: number): V3 {
-  const c = Math.cos(ang);
-  const s = Math.sin(ang);
-  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
-}
-/**
- * 左手托镜的斜角：定在「面南、左臂平」时，子正直落的月光从镜里折回匣顶天盘的正中（G2 定）。
- * 镜子在掌心里不动，臂抬到别的档、转座转到别的面，镜面跟着手一起转。
- */
-const N_AIM_WORLD = norm(sub(norm(sub(BOX_TOP, handAt(AIM.f, AIM.a))), ZI_LIGHT));
-const N_HAND = rotFwd(toLocal(AIM.f, N_AIM_WORLD), -FIG.arm[AIM.a]);
-/** 左手里那面镜子的法线 */
-export const handMirrorN = (f: number, a: number): V3 => toWorld(f, rotFwd(N_HAND, FIG.arm[a]));
-
-// =====================================================================
-//  月光走过哪里（摆出来的落点，方向照真天象）
-// =====================================================================
-
-export interface Spot {
-  id: string;
-  /** 第几个时辰 */
-  hour: number;
-  /** 圆：中心和半径（只看水平距离）。镜案那块是矩形，柱是斜的，另判 */
-  at: V3;
-  r: number;
-  what: string;
-}
-/** 各时辰月光落下的地方（DESIGN「月路」）。子时另有一道月柱（COLUMN）和南窗下的镜案 */
-export const SPOTS: readonly Spot[] = [
-  { id: '仪', hour: 0, at: ARMILLARY, r: 1.8, what: '浑仪的环' },
-  { id: '案', hour: 1, at: [0, 0, 0], r: 3.2, what: '书案和匣子' },
-  { id: '车', hour: 2, at: CAR, r: 1.6, what: '指南车' },
-  { id: '条案', hour: 4, at: L3_TABLE, r: 3.2, what: '小样的条案' },
-  { id: '地', hour: 5, at: [32, -9, 3], r: 2.5, what: '西窗下的空地' },
-];
-const hdist = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[2] - b[2]);
-const onL5Desk = (p: V3) => p[0] <= L5.edge.w && p[0] >= L5.edge.e && p[2] >= L5.edge.n && p[2] <= L5.edge.s;
-/** 第 hour 个时辰，p 这一点有没有月光 */
-export function litAt(hour: number, p: V3): boolean {
-  if (hour === ZI) return inColumn(p) || onL5Desk(p);
-  return SPOTS.some((s) => s.hour === hour && hdist(s.at, p) <= s.r);
-}
-
-// =====================================================================
-//  托和光：镜子放上去，亮的那个时辰把光折到哪
-// =====================================================================
-
-/** 托：手里（不在托上）、匣顶天心、浑仪的环、小样顶台、承日座、镜台、铜人左手 */
-export const L8_HOLD = ['手', '匣', '仪', '台', '座', '镜台', '人'] as const;
-export type HoldId = (typeof L8_HOLD)[number];
-/** 每个托在哪个时辰亮（logic.check 用 litAt 核） */
-export const L8_LIT: Readonly<Record<string, Hour>> = { 匣: '戌', 仪: '酉', 台: '丑', 座: '子', 镜台: '子' };
-
-export type Surface = '匣' | '藻顶' | '壁' | '镜案' | '地';
-export interface Landing {
-  on: Surface;
-  at: V3;
-  /** 从镜子到落点多远：越远映出来越大、越淡 */
-  dist: number;
-}
-/** 从 p 沿 r 走，先碰到什么 */
-export function land(p: V3, r: V3): Landing {
-  const hits: Landing[] = [];
-  const plane = (y: number, on: Surface, ok: (q: V3) => boolean) => {
-    if (Math.abs(r[1]) < 1e-9) return;
-    const t = (y - p[1]) / r[1];
-    if (t <= 1e-3) return;
-    const q = add(p, r, t);
-    if (ok(q)) hits.push({ on, at: q, dist: t });
-  };
-  plane(BOX_TOP[1], '匣', (q) => Math.abs(q[0] - BOX_TOP[0]) <= PLATE.w / 2 && Math.abs(q[2] - BOX_TOP[2]) <= PLATE.d / 2);
-  plane(0, '镜案', onL5Desk);
-  plane(ROOM.ceil, '藻顶', (q) => Math.hypot(q[0], q[2]) <= ROOM.wallR);
-  plane(ROOM.floor, '地', (q) => Math.hypot(q[0], q[2]) <= ROOM.wallR);
-  // 四壁：水平方向和半径 46 的圆筒求交
-  const a = r[0] * r[0] + r[2] * r[2];
-  if (a > 1e-9) {
-    const b = 2 * (p[0] * r[0] + p[2] * r[2]);
-    const c = p[0] * p[0] + p[2] * p[2] - ROOM.wallR * ROOM.wallR;
-    const t = (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a);
-    const q = add(p, r, t);
-    if (t > 1e-3 && q[1] >= ROOM.floor && q[1] <= ROOM.ceil) hits.push({ on: '壁', at: q, dist: t });
-  }
-  hits.sort((x, y) => x.dist - y.dist);
-  return hits[0];
-}
-
-export interface Cast {
-  /** 镜子在哪 */
-  from: V3;
-  /** 亮的那个时辰 */
-  hour: number;
-  /** null：光打在镜背上，不亮 */
-  land: Landing | null;
-}
-/** 镜子放在固定的托上（不是铜人手里）：亮的那个时辰光折到哪。座、镜台有好几种摆法，k 选第几种 */
-export function castFixed(h: Exclude<HoldId, '手' | '人'>, k = 0): Cast {
-  const hour = HOURS.indexOf(L8_LIT[h]);
-  const d = lightDir(hourMid(hour));
-  let from: V3;
-  let n: V3;
-  if (h === '匣') [from, n] = [BOX_TOP, [0, 1, 0]];
-  else if (h === '仪') [from, n] = [ARMILLARY, [0, 1, 0]];
-  else if (h === '台') [from, n] = [XY_TOP, [0, 1, 0]];
-  else if (h === '座') [from, n] = [l5Seat(0), sunSeatN(k % 3)];
-  else {
-    const seat = 1 + (Math.floor(k / 4) % 7);
-    [from, n] = [l5Seat(seat), STAND_N[k % 4]];
-  }
-  if (dot(d, n) >= 0) return { from, hour, land: null };
-  return { from, hour, land: land(from, reflect(d, n)) };
-}
-/** 座、镜台各有几种摆法（承日座三档；七只镜台 × 四个朝向） */
-export const FIXED_KINDS: Readonly<Record<string, number>> = { 匣: 1, 仪: 1, 台: 1, 座: 3, 镜台: 28 };
-
-/** 铜人左手托着镜，子正：手在月柱里才亮；亮了光折到哪 */
-export function castHand(f: number, a: number): Cast {
-  const from = handAt(f, a);
-  if (!inColumn(from)) return { from, hour: ZI, land: null };
-  const n = handMirrorN(f, a);
-  if (dot(ZI_LIGHT, n) >= 0) return { from, hour: ZI, land: null };
-  return { from, hour: ZI, land: land(from, reflect(ZI_LIGHT, n)) };
-}
-/** 假如手在月柱里，折出去的光离匣顶正中差几度（验「次好的姿势也差得远」） */
-export function handMissDeg(f: number, a: number): number {
-  const from = handAt(f, a);
-  const r = reflect(ZI_LIGHT, handMirrorN(f, a));
-  return angleDeg(r, sub(BOX_TOP, from));
-}
-/** 照对了：左手在月柱里，光落在匣顶天盘上 */
-export const zhaoHit = (f: number, a: number) => castHand(f, a).land?.on === '匣';
-
-// =====================================================================
-//  机关 ye8（求解器模型从这里 import）
-// =====================================================================
-
-/** [镜在哪个托, 心在不在, 面向, 左臂, 照过匣没有] */
-export type St8 = readonly [number, number, number, number, number];
-export const L8_START: St8 = [0, 0, 6, 0, 0];
-/**
- * 求解器给 `zhao` 用的开局：心已经在（安心是单独的一步 anxin，spec 里 zhao 要 open:铜人醒）。
- * G1 spec 复核 r1 1d：原来从心不在起算，把安心又数了一遍。游戏的开局照旧是 L8_START
- */
-export const L8_ZHAO_START: St8 = [0, 1, L8_START[2], L8_START[3], 0];
-export const l8InColumn = (f: number, a: number) => f === AIM.f && a === AIM.a;
-export type Move8 = string;
-/** 左臂在哪一档：心在、镜在左手里就平伸托住，别的时候垂着 */
-export const armOf = (hold: number, heart: number) => (L8_HOLD[hold] === '人' && heart ? AIM.a : 0);
-/**
- * 走法：镜子随时放上 / 取下（一次一个托）；木心安回去就不再取；心在时才转得动转座；
- * 「夜」放水走一整夜：只有镜在铜人左手、心在、面南、左臂平，子正才照到匣上（logic.check 用几何核 zhaoHit 只在这一个姿势成立）。
- * 照过匣以后这一段收尾，不再有走法。
- */
-export function l8Moves(s: St8): [Move8, St8][] {
-  const [m, x, f, a, z] = s;
-  if (z) return [];
-  const o: [Move8, St8][] = [];
-  const at = (m1: number, x1: number, f1: number): St8 => [m1, x1, f1, armOf(m1, x1), 0];
-  if (m === 0) for (let h = 1; h < L8_HOLD.length; h++) o.push([`放${L8_HOLD[h]}`, at(h, x, f)]);
-  else o.push(['取镜', at(0, x, f)]);
-  if (!x) o.push(['安心', at(m, 1, f)]);
-  else o.push(['左转', at(m, x, (f + 7) % 8)], ['右转', at(m, x, (f + 1) % 8)]);
-  o.push(['夜', L8_HOLD[m] === '人' && x && l8InColumn(f, a) ? [m, x, f, a, 1] : s]);
-  return o;
-}
-export const l8Goal = (s: St8) => s[4] === 1;
-const key = (s: St8) => s.join('');
-/** 从 s 到照对的最短走法（BFS）。已经照对了就是空的 */
-export function l8Path(s: St8): Move8[] {
-  if (l8Goal(s)) return [];
-  const prev = new Map<string, [string, Move8] | null>([[key(s), null]]);
-  let q: St8[] = [s];
-  while (q.length) {
-    const nq: St8[] = [];
-    for (const c of q)
-      for (const [mv, n] of l8Moves(c)) {
-        const k = key(n);
-        if (prev.has(k)) continue;
-        prev.set(k, [key(c), mv]);
-        if (l8Goal(n)) {
-          const path: Move8[] = [];
-          let cur: string | undefined = k;
-          while (cur && prev.get(cur)) {
-            const [pk, pm]: [string, Move8] = prev.get(cur)!;
-            path.unshift(pm);
-            cur = pk;
-          }
-          return path;
-        }
-        nq.push(n);
-      }
-    q = nq;
-  }
-  return [];
-}
-export const nextMove = (s: St8): Move8 | null => l8Path(s)[0] ?? null;
-
-// =====================================================================
-//  存档、读档、提示、反馈的话
-// =====================================================================
-
+/** l8_start、l8_feng、l8_finale 沿用旧名（main.ts、第一关都认）；其余是「修好它」这一版的新名 */
 export const L8_FLAG = {
-  /** 进了第八关：别关的把手只在它立了以后起作用 */
   start: 'l8_start',
-  xin: 'l8_xin',
-  zhao: 'l8_zhao',
-  /** 镜子从铜人手里接回来了 */
-  di: 'l8_di',
-  feng: 'l8_feng',
-  finale: 'l8_finale',
+  key: 'l8_key', // 钥匙转过了，匣子升起来了
+  gear: 'l8_gear', // 齿轮转到头，滑板让开了
+  moon: 'l8_moon', // 满月到了窗口，正面的盖子开了
+  heart: 'l8_heart', // 木心还给铜人了
+  lock: 'l8_lock', // 护心镜拧到头，镜托升起来了
+  lens: 'l8_lens', // 透光镜放上去了
+  star: 'l8_star', // 顶上的星和铜钉对上了
+  show: 'l8_show', // 满屋一起动，看过一圈了
+  feng: 'l8_feng', // 匣子合上了
+  finale: 'l8_finale', // 点灯
 } as const;
+
+export const SEATS: Readonly<Record<Part, Seat8>> = {
+  zhu8: {
+    name: '火珠', from: 2, home: '浑仪', view: 'yi8', seat: 'zuo_e',
+    gap: '空着的小圆窝', miss: '一圈小铜爪，围着一个圆窝，空着。', wrong: '火珠是圆的，这里放不住。',
+  },
+  chi8: {
+    name: '齿轮', from: 4, home: '指南车', view: 'che8', seat: 'zuo_s',
+    gap: '空着的圆轴', miss: '一根圆轴，空着。左右两只轮子挨不着。', wrong: '齿轮要套在轴上。这里没有轴。',
+  },
+  yue8: {
+    name: '满月画片', from: 3, home: '水钟', view: 'xy8', seat: 'zuo_w',
+    gap: '圆盘边上的缺口', miss: '圆盘上一圈月亮，缺了一片。', wrong: '画片是薄薄一片，这里没有缝能插。',
+  },
+  niao8: {
+    name: '玉鸟', from: 5, home: '镜奁', view: 'jing8', seat: 'zuo_n',
+    gap: '一只鸟的凹印', miss: '莲花心里一个浅浅的凹印，是一只鸟的样子，空着。', wrong: '玉鸟搁不下。它要的是一只鸟的凹印。',
+  },
+  ding8: {
+    name: '金钉', from: 6, home: '钟架', view: 'zhong8', seat: 'zuo_s',
+    gap: '小方眼', miss: '一个小方眼，空着。后头露着一只带刺的小铜筒。', wrong: '金钉的脚是方的，这里插不进去。',
+  },
+  jing8: {
+    name: '护心镜', from: 7, home: '铜人', view: 'ren8', seat: 'zuo_s',
+    gap: '空着的大圆座', miss: '一个大圆座，空着，边上两道卡口。', wrong: '护心镜太大，这里放不下。',
+  },
+};
+
+/** 这个座露出来了没有 */
+export function seatOpen(p: Part, has: Has): boolean {
+  if (!has(L8_FLAG.key)) return false;
+  if (p === 'niao8') return has(fixed('zhu8'));
+  if (p === 'ding8') return has(L8_FLAG.gear);
+  if (p === 'jing8') return has(L8_FLAG.moon);
+  return true;
+}
+export const missing = (has: Has): Part[] => PARTS.filter((p) => !has(fixed(p)));
+export const whole = (has: Has): boolean => missing(has).length === 0;
+
+// =====================================================================
+//  装上以后还要动手的三件：转齿轮、拨月亮、拧护心镜
+// =====================================================================
+
+/** 玩家那只齿轮要转几圈，滑板才全让开。往哪边转都行：顺着钟表转记正数，滑板往右让；逆着转记负数，往左让 */
+export const GEAR_TURNS = 1.25;
+/** 画片装在盘子最底下，窗口在最上头：转半圈（度） */
+export const MOON_START = 180;
+/** 护心镜装上去是倒着的，拧半圈才正（度） */
+export const LOCK_START = 180;
+/** 快对准了轻轻吸住（度） */
+export const SNAP = 12;
+
+/** 把角度收进 (−180, 180] */
+export const wrapDeg = (a: number) => {
+  const r = (((a + 180) % 360) + 360) % 360 - 180;
+  return r === -180 ? 180 : r;
+};
+/** 靠近 0 度时被吸过去：窗里头是 0，窗外照原样，边上连得上 */
+export function pull(deg: number, snap = SNAP): number {
+  const a = wrapDeg(deg);
+  const d = Math.abs(a);
+  if (d >= snap) return a;
+  const k = d / snap;
+  return a * k * k;
+}
+export const home0 = (deg: number, snap = SNAP) => Math.abs(wrapDeg(deg)) < snap;
+/**
+ * 透光镜刚放上去，顶上的星和铜钉错开多少（度）；差多少以内算对上。
+ * 路过不算：手慢到每秒 SKY_SLOW 度以下、停住或者松开，才吸住。
+ * 只会点的人，点一下转 SKY_STEP 度：比吸得住的那一段窄，不会从上头跨过去。
+ */
+export const SKY_START = 112;
+export const SKY_SNAP = 8;
+export const SKY_SLOW = 30;
+export const SKY_STEP = 15;
+
+/** 身上带着东西、却空着手点一处空位：头一回只说那儿长什么样，再点一次才说这一句（各关都一样，见 repair.ts 的 addGap） */
+export const PICK = '要拿东西试，先在右侧点它，再点这里。';
+
 export const L8_SAVE = {
-  /** [镜在哪个托, 面向, 左臂]；心看 L8_FLAG.xin，照过看 L8_FLAG.zhao */
-  pose: 'l8_pose',
-  /** 走过几夜：第一夜镜头跟着月光走，之后不抢镜头 */
-  nights: 'l8_nights',
+  gear: 'l8_gear_at', // −GEAR_TURNS … GEAR_TURNS
+  moon: 'l8_moon_at', // 度，0 = 满月正在窗口里
+  lock: 'l8_lock_at', // 度，0 = 拧正了
+  sky: 'l8_sky_at', // 度，0 = 光点全压在钉上
 } as const;
-type Has = (k: string) => boolean;
+
+const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : d);
 type Get = <T>(k: string, d: T) => T;
-
-/** 读档：存的摆法坏了（手改过、别的版本）就回开局；照过匣以后镜在铜人手里、姿势停在照对的那一下 */
-export function restoreL8(has: Has, get: Get): St8 {
-  const x = has(L8_FLAG.xin) ? 1 : 0;
-  if (has(L8_FLAG.zhao)) return [L8_HOLD.indexOf('人'), 1, AIM.f, AIM.a, 1];
-  if (has(PLATE8.pending)) return [L8_HOLD.indexOf('人'), 1, AIM.f, AIM.a, 0];
-  const v = get<unknown>(L8_SAVE.pose, null);
-  if (!Array.isArray(v) || v.length !== 3 || !v.every((e) => Number.isInteger(e))) return [0, x, L8_START[2], L8_START[3], 0];
-  const [m, f, a] = v as number[];
-  if (m < 0 || m >= L8_HOLD.length || f < 0 || f > 7 || a < 0 || a > 2) return [0, x, L8_START[2], L8_START[3], 0];
-  // 左臂照镜和心摆（旧存档里可能停在「举」）
-  return [m, x, f, armOf(m, x), 0];
+export interface L8Now {
+  gear: number;
+  moon: number;
+  lock: number;
+  sky: number;
 }
-export const savePose = (s: St8): [number, number, number] => [s[0], s[2], s[3]];
-
-/** 第三档提示里一手怎么说 */
-export function moveText(mv: Move8, s: St8): string {
-  if (mv === '安心') return '把木心安回铜人胸中。';
-  if (mv === '取镜') return `把镜子从${HOLD_SAY[L8_HOLD[s[0]]]}取下来。`;
-  if (mv === '放人') return '把镜子放进铜人的左手。';
-  if (mv.startsWith('放') && mv.length > 1 && mv !== '放') return `把镜子放到${HOLD_SAY[mv.slice(1)]}。`;
-  // 转座报终点，不报下一格（G5 冷玩 r3）；说看得见的东西，不说方位（2026-12-22）
-  if (mv === '左转' || mv === '右转') return '左右拖铜人脚下的转座，让托镜的手伸进那道银光里。';
-  if (mv === '夜') return '点水钟，放水走一夜。';
-  return mv;
-}
-export const HOLD_SAY: Readonly<Record<string, string>> = {
-  手: '手里',
-  匣: '匣顶的天心上',
-  仪: '浑仪的环上',
-  台: '水钟顶上的铜座里',
-  座: '南窗下的铜座上',
-  镜台: '南窗下的镜台上',
-  人: '铜人的左手里',
-};
-
-/**
- * 三档提示（DESIGN「提示」）。第一档讲「之」是匣；第二档讲子正那束月光落在没有托的地方、谁伸得出手（心还没安回就带一句心）；
- * 第三档从当前摆法算下一手。照过匣以后提示收尾那几下。
- */
-export function hintsL8(has: Has, get: Get): string[] {
-  if (has(L8_FLAG.feng)) return ['点亮案头的烛。'];
-  if (has(L8_FLAG.di)) return ['回到匣前，选中透光镜，放回匣子前面敞着的暗屉里。'];
-  if (has(L8_FLAG.zhao)) return ['铜人把镜子递过来了：接住它。'];
-  const s = restoreL8(has, get);
-  // 信回到了本关的案头（目标常显），第一档只留后半句（G5 第二次评审）；r3 以后补半句，和第二档「谁伸得出手？」接成一串
-  // 冷玩 2026-12-12 #5：镜在小样顶台上时读到「镜子放在匣上」，和眼下对不上。照镜子眼下在哪说，意思不变（匣照不了自己、得有人替它举着）：
-  // 镜在别的托上，先说它眼下搁在哪、光回不到匣上；已经在铜人手里，「得有人举着」做到了，只说还差月光落到镜上（朝哪、怎么摆留给第二、三档）
-  const where = L8_HOLD[s[0]];
-  const h1 =
-    where === '人'
-      ? '镜子有人替它举着了。月光得先落到镜上，才折得回匣上。'
-      : where === '手' || where === '匣'
-        ? '镜子放在匣上，照得到它自己吗？得有人在别处替它举着。'
-        : `镜子搁在${HOLD_SAY[where]}，光回不到匣上；放到匣上，它又照不到自己。得有人在别处替它举着。`;
-  // 落点开局就画在屋里（2026-12-22），第二档不用再叫人去看一夜
-  const h2 = `屋里最亮的那道银光，落在铜人身旁的空处，那里没有东西可以搁镜子。谁的手伸得到？${s[1] ? '' : '它的心还在你手里。'}`;
-  const mv = nextMove(s);
-  return [h1, h2, mv ? moveText(mv, s) : '点水钟，放水走一夜。'];
-}
-
-/** 反馈的话（诚实条件 5、6） */
-export const SAY = {
-  noHeart: '它不动。胸口空着。',
-  rightHand: '右手握着扇，腾不出来。',
-  /** 镜还在玩家手里时点右手、扇子 */
-  rightHandFree: '右手握着扇，腾不出来。左手还空着。',
-  nightLocked: '水钟在走，等它停下来。',
-  /** 第一夜走完：告诉人地上那几处印子是什么、还能再走 */
-  firstNightDone: '那几处淡银色的窗影，就是月光今夜要落的地方。点水钟，它再走一夜。',
-  /** 拿着镜点到放不住的器物（G5 冷玩 r3：托的点区小，点偏了没有回应） */
-  noHold: '这里放不住镜子。',
-  /** 子正停住（G5 冷玩 r3 以后，退路甲） */
-  ziPause: '夜半，水钟停住了，月光还落着。左右拖铜人脚下的转座试试。',
-  /** 还没放水就摆对了：手伸进那道淡银里，差的只是走一夜 */
-  armed: '镜子接在那道淡光里了。月亮还没走到这儿：点水钟，让它走过来。',
-  /** 书斋地上那圈印子（冷玩 2026-12-22：点了没反应） */
-  mark: '一圈淡银的窗影：月光今夜会落到这里。',
-  /** 读完信（2026-12-22）：本关要做成什么，用白话说明一次；交给谁、朝哪边不说 */
-  goal: '「照之」，照的是这只匣。得让月光经过镜子，落到匣顶上。',
-} as const;
-
-/** 假落点落在哪，字幕里怎么叫 */
-export const LAND_SAY: Readonly<Record<Surface, string>> = { 匣: '匣上', 藻顶: '屋顶上', 壁: '墙上', 镜案: '南窗下的镜案上', 地: '地上' };
-/**
- * 镜在固定的托上、到它亮的时辰说的那一句（诚实条件 3：假落点看得见；小样顶台那面折上藻顶，小样机位看不到）。
- * 冷玩 2026-12-12 #2：原来只说「落在顶上的藻井」，读成做对了一半，空转了约四十个动作。
- * 补上两样：光没有回到匣上（目标在案头的信里：「当以镜照之」）；差的是哪一类东西——镜子搁在这儿转不了向（主 session：
- * 说出缺的是哪一类，不说让谁举）。镜就放在匣上的那一夜，说匣照不了自己（DESIGN 流程 3「匣上那一下最要紧」）。
- * 不说该交给谁、该朝哪、该在哪个时辰
- */
-export function fakeSay(hold: string, on: Surface): string {
-  const head = `镜子亮了一下：月光从镜里折出去，落在${LAND_SAY[on]}`;
-  return hold === '匣' ? `${head}。匣上的镜子，照不到匣子自己。` : `${head}，没有回到匣上。镜子搁在这儿，转不了向。`;
-}
-
-/**
- * 「它面朝 X」后面带的参照物（G5 冷玩 r4 以后：r3、r4 都说朝向的字和画面对不上；镜像世界，不用左右）。
- * 照铜人（F）面朝那一方实际有什么挑的，在游戏里算过各件东西的方位角（2026-12-10）：
- * 北 小样 4°；东北 漆屏 10°（就在跟前）；东 指南车 2°；东南 镜案 31°（斜着）；南 南墙的窗（子正的月光从那边来）；西南 墙角；西 西窗（第七关结局它伸手指的那扇）；西北 西墙北头
- */
-export const FACE_MARK: readonly string[] = ['正对着水钟', '对着漆屏', '对着指南车', '斜对着南窗下的镜案', '对着南窗', '对着墙角', '对着西窗', '对着西墙的北头'];
-
-/**
- * 子正停住（G5 冷玩 r3 以后，主 session 走退路甲）：镜在铜人手里时，子正那一刻小样停住、镜头带到铜人机位，
- * 月柱留着，当场推转座、抬放左臂，手一进柱就照匣；离开铜人机位或点小样就接着走完这一夜。镜不在铜人手里时照旧不停（假落点那几夜不变）
- */
-export const ziPauses = (s: St8) => L8_HOLD[s[0]] === '人';
-
-// =====================================================================
-//  星图（DESIGN「星图」；画法在 starmap.ts）
-// =====================================================================
-
-/** 天盘二十八宿分度圈的半径（top.ts：1.30 到 1.36 两道圈之间） */
-export const CHART_R_EQ = 1.33;
-/** 赤道的去极度（古度：周天 365.25 度的四分之一） */
-export const QUJI_EQ = 365.25 / 4;
-/** 一古度（弧度） */
-export const GU = Math.PI / 182.625;
-/** 客星（和 sky.ts 画的同一处）：入角三度、去极百一度 */
-export const GUEST8 = { ru: 3, quji: 101 } as const;
-/** 盖图式：离中心的远近照去极度等比 */
-export const chartR = (quji: number) => (CHART_R_EQ * quji) / QUJI_EQ;
-/** 星图画到去极多少度为止 */
-export const CHART_MAX_QUJI = 115;
-
-export interface ChartIn {
-  /** 真天极（天球自身坐标里的单位向量：sky.ts 的 pole） */
-  pole: V3;
-  /** 星官（sky.ts 的 figures：每颗星是天球自身坐标里的单位向量） */
-  figures: readonly { name: string | null; stars: readonly V3[]; links: readonly (readonly number[])[]; color: number }[];
-  /** 客星（sky.ts 的 guest） */
-  guest: V3;
-}
-export interface ChartStar {
-  /**
-   * 「天往下压平」的位置（世界单位，相对中心）：x 朝 +X，z 朝 +Z。照在藻顶上、从下往上看，和玩家抬头看见的那片天同一个手性。
-   * 照在天盘上（从上往下看）要沿东西轴翻一次，见 onPlate。
-   */
-  x: number;
-  z: number;
-  /** 去极度、入角度（古度；入角度从角宿距星往东量，0..365.25） */
-  quji: number;
-  ru: number;
-  name: string | null;
-  color: number;
-  guest?: boolean;
-}
-export interface Chart {
-  stars: ChartStar[];
-  /** 连线：stars 里的下标 */
-  links: [number, number][];
-  jiao: ChartStar;
-  guest: ChartStar;
-}
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-/**
- * 星落在天盘上的位置（世界 x, z，相对匣顶正中）：沿东西轴翻一次。
- * 第一关天盘上刻的北斗（top.ts 的 DIPPER）是照「抬头看天」的手性刻的：从上往下看天盘，和抬头看天一样。
- * 压平的天从上往下看是反的，所以翻；翻过以后角→亢的绕向和三环上子→丑的绕向相反（辰序和宿序本来就反着走）。
- * DEV 下 level8.ts 拿 DIPPER 核一次手性（主 session 2026-12-10 要的：宿序绕向要和天盘一致）。
- */
-export const onPlate = (s: { x: number; z: number }): [number, number] => [s.x, -s.z];
-/**
- * 盖图：把第二关那片天（sky.ts）摊平（DESIGN「星图」）。
- * 北极在中心，离中心照去极度等比（赤道落在分度圈上）；方位照「把天极转到天顶、整片天往下压平」：
- * 结局照到藻顶上（从下往上看）就用这一套；照到天盘上用 onPlate 翻过的那一套。角宿距星都摆在 −X（青龙面）。
- */
-export function chartFromDirs(inp: ChartIn, maxQuji = CHART_MAX_QUJI): Chart {
-  const p = norm(inp.pole);
-  const horiz = (s: V3) => norm(add(s, p, -dot(s, p)));
-  const jiaoFig = inp.figures.find((f) => f.name === '角');
-  const kangFig = inp.figures.find((f) => f.name === '亢');
-  if (!jiaoFig || !kangFig) throw new Error('星图要角宿、亢宿');
-  const jiaoH = horiz(norm(jiaoFig.stars[0]));
-  const u = add([0, 0, 0], jiaoH, -1);
-  const w = cross(u, p);
-  // 入宿度朝东：从角往亢那边
-  const east = Math.sign(dot(cross(p, jiaoFig.stars[0]), sub(kangFig.stars[0], jiaoFig.stars[0]))) || 1;
-  const star = (s0: V3, name: string | null, color: number, guest = false): ChartStar => {
-    const s = norm(s0);
-    const quji = Math.acos(Math.max(-1, Math.min(1, dot(s, p)))) / GU;
-    const h = horiz(s);
-    const ang = Math.atan2(dot(cross(jiaoH, h), p), dot(jiaoH, h)) * east;
-    const ru = (((ang / GU) % 365.25) + 365.25) % 365.25;
-    const r = chartR(quji);
-    return { x: r * dot(h, u), z: r * dot(h, w), quji, ru, name, color, guest };
+/** 存值读进来先验一遍；已经转到头的照 flag 摆 */
+export function readNow(has: Has, get: Get): L8Now {
+  const turned = num(get<unknown>(L8_SAVE.gear, 0), -GEAR_TURNS, GEAR_TURNS, 0);
+  return {
+    gear: has(L8_FLAG.gear) ? (turned < 0 ? -GEAR_TURNS : GEAR_TURNS) : has(fixed('chi8')) ? Math.max(-GEAR_TURNS * 0.96, Math.min(GEAR_TURNS * 0.96, turned)) : 0,
+    moon: has(L8_FLAG.moon) ? 0 : has(fixed('yue8')) ? num(get<unknown>(L8_SAVE.moon, MOON_START), -180, 180, MOON_START) : MOON_START,
+    lock: has(L8_FLAG.lock) ? 0 : has(fixed('jing8')) ? num(get<unknown>(L8_SAVE.lock, LOCK_START), -180, 180, LOCK_START) : LOCK_START,
+    sky: has(L8_FLAG.star) ? 0 : num(get<unknown>(L8_SAVE.sky, SKY_START), -180, 180, SKY_START),
   };
-  const stars: ChartStar[] = [];
-  const links: [number, number][] = [];
-  const found: { jiao?: ChartStar } = {};
-  for (const f of inp.figures) {
-    const idx = f.stars.map((s, i) => {
-      const c = star(s, f.name, f.color);
-      if (f.name === '角' && i === 0) found.jiao = c;
-      if (c.quji > maxQuji) return -1;
-      stars.push(c);
-      return stars.length - 1;
-    });
-    for (const chain of f.links)
-      for (let i = 0; i < chain.length - 1; i++) {
-        const a = idx[chain[i]];
-        const b = idx[chain[i + 1]];
-        if (a >= 0 && b >= 0) links.push([a, b]);
-      }
-  }
-  const guest = star(inp.guest, null, 0xbfe6ff, true);
-  stars.push(guest);
-  return { stars, links, jiao: found.jiao!, guest };
 }
 
 // =====================================================================
-//  辨星（2026-12-22 重做）：旧铜盘上七个金孔，月光投下七颗亮星
+//  存档
 // =====================================================================
-/**
- * 铜盘转了多少，存的单位是「一周分 12」（旧版一格一格转，存整数；现在连着转，存小数，旧存档照样读）。0 就是对上。
- * `choice` 是旧版选过哪颗星，不再用。
- */
-export const PLATE8 = { pending: 'l8_plate', rotation: 'l8_map_angle', divisions: 12, initial: 4, snap: 0.3 } as const;
-/** 收到 (−6, 6] */
-export const mapTurn = (angle: number) => {
-  const n = PLATE8.divisions;
-  const v = ((angle % n) + n) % n;
-  return v > n / 2 ? v - n : v;
+
+/** 通关以后这一关的全部记录 */
+export const L8_ALL: Readonly<Record<string, unknown>> = {
+  ...Object.fromEntries(Object.values(L8_FLAG).map((f) => [f, true])),
+  ...Object.fromEntries(PARTS.flatMap((p) => [[acted(p), true], [got(p), true], [fixed(p), true]])),
+  [L8_SAVE.gear]: GEAR_TURNS,
+  [L8_SAVE.moon]: 0,
+  [L8_SAVE.lock]: 0,
+  [L8_SAVE.sky]: 0,
 };
-export const mapAngle = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? mapTurn(v) : PLATE8.initial);
-/** 离对上差不到一成格（9°）：吸住 */
-export const mapHit = (angle: number) => Math.abs(mapTurn(angle)) <= PLATE8.snap + 1e-9;
-/** 越近越亮：差两格半（75°）以外是 0，对上是 1 */
-export const mapNear = (angle: number) => Math.max(0, 1 - Math.abs(mapTurn(angle)) / 2.5) ** 1.5;
+/** 第八关开局手里的东西 */
+export const L8_ITEMS = ['lens', 'muxin'] as const;
+/** 上一版（看月走夜、铜人托镜、铜盘对星）的记录 */
+const OLD_KEYS = ['l8_xin', 'l8_plate', 'l8_zhao', 'l8_di', 'l8_pose', 'l8_nights', 'l8_map_angle', 'l8_identified', 'l8_choice'];
+
 /**
- * 盘上七颗星和多出来的那一颗摆在哪（盘面坐标，x 右 y 上）。七颗照匣顶刻的那副北斗（puzzles/dipper.ts 的 DIPPER），
- * 缩一点、转到斗柄朝左；客星顺着斗柄再往外一颗的地方，和结局藻顶上的位置一个方向。
+ * 旧档落到新关里：旧版的走法这一版都没有了。通了关的算通关，补齐全部记录；停在半路的从这一关开头做起，镜子和木心还在手里。
+ * 没有旧东西就返回 null。
  */
-export const MAP8 = { scale: 0.92, turn: -115 * D2R, guest: [0.3, -1.36] } as const;
-export function mapStars(dipper: readonly (readonly [number, number])[]) {
-  const c = Math.cos(MAP8.turn) * MAP8.scale;
-  const n = Math.sin(MAP8.turn) * MAP8.scale;
-  const put = ([x, y]: readonly [number, number]): [number, number] => [x * c - y * n, x * n + y * c];
-  return { seven: dipper.map(put), guest: put(MAP8.guest) };
+export function migrateL8(flags: Readonly<Record<string, unknown>>, items: readonly string[]): { flags: Record<string, unknown>; items: string[] } | null {
+  if (!flags[L8_FLAG.start]) return null;
+  // 看过满屋一起动、还没合匣的档：那时候没有「对上星」这一手，算对过了
+  if (flags[L8_FLAG.show] && !flags[L8_FLAG.star] && !flags[L8_FLAG.finale]) return { flags: { ...flags, [L8_FLAG.star]: true, [L8_SAVE.sky]: 0 }, items: [...items] };
+  const done = !!flags[L8_FLAG.finale];
+  const old = OLD_KEYS.some((k) => k in flags);
+  const late = done ? Object.keys(L8_ALL).some((k) => !(k in flags)) : !!flags[L8_FLAG.feng] && !flags[L8_FLAG.show];
+  if (!old && !late) return null;
+  const f: Record<string, unknown> = { ...flags };
+  for (const k of [...OLD_KEYS, ...Object.keys(L8_ALL)]) delete f[k];
+  f[L8_FLAG.start] = true;
+  if (done) return { flags: { ...f, ...L8_ALL }, items: items.filter((i) => !(L8_ITEMS as readonly string[]).includes(i) && !(PARTS as readonly string[]).includes(i)) };
+  return { flags: f, items: [...L8_ITEMS] };
 }
-export const mapHints = [
-  '铜盘上有七个金孔，月光里有七颗亮星。看看它们连起来的样子。',
-  '按住铜盘绕着圈拖，让金孔去接月光里的星。越近越亮。',
-  '七颗都接住以后，盘上还会多亮起一颗。点它。',
-];
+
+// =====================================================================
+//  眼下能动手的地方，和每一处的三档提示
+// =====================================================================
+
+export interface Task {
+  id: string;
+  /** 在哪个机位做。提示按玩家正看着的地方给 */
+  at: string[];
+  hint: [string, string, string];
+  /** 站在这个机位（器物跟前）时，另换一套说法 */
+  here?: [string, string, string];
+}
+
+/** 还没认出是谁家的（第二档）：说一件玩家在它身上做过、见过的事，不报名字 */
+const WHO: Readonly<Record<Part, string>> = {
+  zhu8: '想想哪一件器物肚里，滚着一颗珠子。',
+  chi8: '想想哪一件器物，修好以后还多出一个零件。',
+  yue8: '想想哪一件器物上，月亮一幅一幅地走。',
+  niao8: '想想哪一件器物，掀开盖子，里头藏着一片荷叶。',
+  ding8: '想想哪一件器物，一敲就喷灰。',
+  jing8: '你手里那颗木心，是谁的？',
+};
+/** 已经站在它跟前：怎么让它把信物交出来 */
+const HERE: Readonly<Record<Part, [string, string, string]>> = {
+  zhu8: ['内环底下透着一点红光。', '珠子在环肚里，环上只有一道缺口。', '按住内环转，让缺口停在最底下，火珠就滚出来。'],
+  chi8: ['车尾底箱的锁舌扣着。', '鼓一响，锁舌就跳；车一走，鼓就响。', '按住车，往前推一把。'],
+  yue8: ['木人举着一块空牌，等着一幅画。', '匣底那圈月亮，缺的是哪一片？', '拨画轮，让满月停在指针底下。'],
+  niao8: ['门和抽屉都合着，盖子没有锁。', '盖子掀得开。', '按住盖子往上拖，掀过一条缝它自己就开。'],
+  ding8: ['一枚金钉塞在管口里。敲哪口钟，哪根管喷灰。', '塞着的是最长的那根管。管子越长，配的钟越大。', '敲最大的那口钟。'],
+  jing8: ['铜人胸口空着一格。', '你手里有它的心。', '选中木心，点铜人胸口；它会解下护心镜递给你。'],
+};
+/** 装回去的一句（第三档） */
+const PUT: Readonly<Record<Part, string>> = {
+  zhu8: '选中火珠，点匣子东面的小圆窝，把它按进去。',
+  chi8: '选中齿轮，点匣子正面左边那根空轴。',
+  yue8: '选中满月画片，点匣子西面圆盘底下的缺口。',
+  niao8: '选中玉鸟，点匣子北面的莲花心。',
+  ding8: '选中金钉，点匣子正面右边的小方眼，把它按进去。',
+  jing8: '选中护心镜，点匣子正面当中的大圆座。',
+};
+const SIDE: Readonly<Record<string, string>> = { zuo_e: '东面', zuo_s: '正面', zuo_w: '西面', zuo_n: '北面' };
+
+/** 眼下做得了的事，照顺手的次序排。logic.check 拿它数「任何时候至少两处能动手」 */
+export function openTasks(has: Has, now: L8Now): Task[] {
+  const F = L8_FLAG;
+  const out: Task[] = [];
+  const add = (id: string, at: string[], ...hint: [string, string, string]) => out.push({ id, at, hint });
+  if (!has(F.start) || has(F.finale)) return out;
+  if (!has(F.key)) {
+    add('key', ['xia8', 'suo8'], '师父信末添了一行朱笔：匣底还有一层。', '钥匙还插在正面的锁上。', '按住正面锁上的钥匙，转半圈。');
+    return out;
+  }
+  const have = (p: Part) => has(got(p)) && !has(fixed(p));
+
+  // ---- 手里有的先装，装上了要转的接着转
+  for (const p of PARTS)
+    if (have(p) && seatOpen(p, has)) add(`fix-${p}`, [SEATS[p].seat], `手里的${SEATS[p].name}，匣底有一处正好放得下它。`, `在匣子的${SIDE[SEATS[p].seat]}：${SEATS[p].gap}。`, PUT[p]);
+  if (has(fixed('chi8')) && !has(F.gear))
+    add('gear', ['zuo_s'], '齿轮装上了，左右两只都跟着它走。', '转它，正面右边那块滑板就让开。', `按住哪一只齿轮都行，绕着它画圈，往哪边转都可以。当中那只还差${Math.abs(now.gear) < 0.5 ? '一圈' : '半圈'}上下。`);
+  if (has(fixed('yue8')) && !has(F.moon))
+    add('moon', ['zuo_w'], '圆盘顶上开着一扇小窗，露出来的月亮还不圆。', '把满月转到小窗里。', `按住圆盘，转${Math.abs(now.moon) > 120 ? '半圈' : '一小半圈'}，让满月停在最顶上的小窗里。`);
+  if (has(fixed('jing8')) && !has(F.lock))
+    add('lock', ['zuo_s'], '护心镜放进去了，还没咬住。', '镜边嵌着一颗亮珠，座顶上刻着一个缺口。', `按住护心镜，转${Math.abs(now.lock) > 120 ? '半圈' : '一小半圈'}，让亮珠落进顶上的缺口。`);
+
+  // ---- 还没到手的：座露出来的在前
+  const want = PARTS.filter((p) => !has(got(p)));
+  for (const p of [...want.filter((q) => seatOpen(q, has)), ...want.filter((q) => !seatOpen(q, has))]) {
+    const s = SEATS[p];
+    const seen = seatOpen(p, has);
+    if (has(acted(p))) add(`take-${p}`, [s.view], `${s.home}把东西递出来了。`, `是${s.name}。`, `点${s.name}，拿走。`);
+    else {
+      add(`act-${p}`, seen ? [s.seat, s.view] : [s.view], seen ? `${s.miss}屋里有一处会轻轻应一声。` : '屋里还有器物能再动一次。', WHO[p], `在书斋里点${s.home}，走到跟前。${HERE[p][2]}`);
+      out[out.length - 1].here = HERE[p];
+    }
+  }
+
+  // ---- 六件齐了
+  if (whole(has) && has(F.lock)) {
+    if (!has(F.lens)) add('lens', ['tian8', 'xia8'], '匣顶升起一只空镜托。', '你手里还有一面镜子。', '选中透光镜，点匣顶的镜托。');
+    else if (!has(F.star))
+      add('sky', ['wang8', 'tian8'], '光点和顶上的铜钉，像是同一幅图。', '它们错开了一个角度。镜托的环能转。', `按住镜托的环，${now.sky > 0 ? '逆' : '顺'}着钟表的方向转，让光点落到铜钉上。`);
+    else if (!has(F.feng)) add('feng', ['xing8', 'tian8', 'xia8'], '想看多久都行。', '月亮快过去了，匣子该合上了。', '点顶上那颗星，或者点镜托、点匣子，它就往回落。');
+    else add('deng', ['xia8'], '屋里只剩月光。', '案头有一支没点的蜡烛。', '点匣子旁边的蜡烛。');
+  }
+  return out;
+}
+
+/** 提示：正看着的地方有事做，先说那一处；没有，就说眼下最前头的一件 */
+export function hintsL8(has: Has, now: L8Now, view = ''): string[] {
+  const tasks = openTasks(has, now);
+  const p = PARTS.find((o) => view === SEATS[o].view || view === `${SEATS[o].view}_n`);
+  const at = p ? SEATS[p].view : view;
+  const t = tasks.find((o) => o.at.includes(at)) ?? tasks[0];
+  return t ? [...((p && t.id === `act-${p}` && t.here) || t.hint)] : [];
+}

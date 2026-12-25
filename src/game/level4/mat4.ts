@@ -25,3 +25,21 @@ export function bronzeMat(k = 1): THREE.MeshStandardMaterial {
   useL4Tex(m, 'l4_bronze', { repeat: [1, 1], bump: 0.006 });
   return m;
 }
+
+let elmMat: THREE.MeshStandardMaterial | null = null;
+/**
+ * 踩人搁物的那几块地板不上漆，露着老榆木（l4_yumu，一格贴图四块板）：w 是左右、l 是前后（格），板顺着前后铺。
+ * 只有上头一层面，铺在原来的漆板上。
+ */
+export function elmFloor(w: number, l: number, shift = 0): THREE.Mesh {
+  if (!elmMat) {
+    elmMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.82, 0.68, 0.54), roughness: 0.78 });
+    useL4Tex(elmMat, 'l4_yumu', { bump: 0.012 });
+  }
+  const g = new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2);
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 0.86 + shift, p.getZ(i) / 1.3 + shift * 0.7);
+  const m = new THREE.Mesh(g, elmMat);
+  m.receiveShadow = true;
+  return m;
+}

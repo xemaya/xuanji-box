@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Interactable } from '../engine/interact';
 import { ease, HAUL_HIT, jolt, tween, wait } from '../engine/tween';
 import { D, FACE, FOOT, H, INSET, LID, W, YC, YTOP, type Ctx, type FaceId } from './ctx';
 import { box, fretCanvas, holedPanel, inlay, lathe, normalizeUV, shadowed, type Hole, type TexName } from './mats';
@@ -487,28 +488,42 @@ export function makePickup(
     grip.position.copy(centre);
     obj.add(grip);
   }
-  ctx.input.add(obj, {
+  let taken = false;
+  const take = () => {
+    if (taken) return;
+    taken = true;
+    ctx.input.remove(obj);
+    ctx.state.set(flag);
+    ctx.inv.add(itemId);
+    opts.onPick?.();
+    // 朝镜头飞一小段再消失
+    const start = obj.position.clone();
+    const camLocal = obj.parent!.worldToLocal(ctx.stage.camera.position.clone());
+    const end = start.clone().lerp(camLocal, 0.35);
+    const s0 = obj.scale.clone();
+    void tween(
+      0.45,
+      (k) => {
+        obj.position.lerpVectors(start, end, k);
+        obj.scale.copy(s0).multiplyScalar(1 - k * 0.85);
+      },
+      ease.in,
+    ).then(() => (obj.visible = false));
+  };
+  let pulled = false;
+  const ia: Interactable = {
     name: opts.name,
     views: opts.views,
+    cursor: 'pointer',
     enabled: () => obj.visible && (opts.enabled ? opts.enabled() : true),
-    onClick: () => {
-      ctx.input.remove(obj);
-      ctx.state.set(flag);
-      ctx.inv.add(itemId);
-      opts.onPick?.();
-      // 朝镜头飞一小段再消失
-      const start = obj.position.clone();
-      const camLocal = obj.parent!.worldToLocal(ctx.stage.camera.position.clone());
-      const end = start.clone().lerp(camLocal, 0.35);
-      const s0 = obj.scale.clone();
-      void tween(
-        0.45,
-        (k) => {
-          obj.position.lerpVectors(start, end, k);
-          obj.scale.copy(s0).multiplyScalar(1 - k * 0.85);
-        },
-        ease.in,
-      ).then(() => (obj.visible = false));
+    onClick: take,
+    // 拖起来也算拿到，不能变成转视角（冷玩 2026-12-24）。走 onClick：关卡包过一层「远处点它先走近」的，拖也一样先走近
+    onDragStart: () => void (pulled = false),
+    onDrag: (d) => {
+      if (pulled) return;
+      pulled = true;
+      ia.onClick?.(d);
     },
-  });
+  };
+  ctx.input.add(obj, ia);
 }

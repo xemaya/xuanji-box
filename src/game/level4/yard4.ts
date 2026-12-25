@@ -1,16 +1,16 @@
 import * as THREE from 'three';
 import type { Ctx } from '../ctx';
-import { box, canvasTex, disc, hitMat, shadowed } from '../mats';
-import { ARM, bronzeMat, FIG_S, FIG_Y, lacquerMat, makeGear, polishedBronze } from './car4';
+import { box, canvasTex, shadowed } from '../mats';
+import { ARM, bronzeMat, FIG_S, FIG_Y, lacquerMat } from './car4';
 import { fallenLeaves, floorMat } from './ground4';
-import { bar, Batch, cut, type Geo, kit4, rivet, rod, turned } from './joinery4';
-import { DISC, DOCK_GOAL, MAN_Z, PARK, type Placed, ROUTE_LEN, routeAt } from './logic';
+import { Batch, cut, fadeKit, type Geo, kit4, rivet, rod, turned } from './joinery4';
+import { DISC, DOCK_GOAL, MAN_Z, PARK, type Placed, ROUTE_LEN, routeAt, SILL, SILL_AT } from './logic';
 import { CELL, PLINTH_H, toWorld, TOP } from './station4';
 import { useL4Tex } from './tex4';
 
 /**
- * 场地：一整块石须弥座。西南角是车棚（圆石盘、北栏、东边门框、工具架），石面上两道凹辙从石盘出门、
- * 左弯、缓弯、右弯，到东南窗下；窗下一根圭柱挑着石梁，梁头吊一只铜承口，等着木人的手。
+ * 场地：一整块石须弥座。西南角停着两辆车（指南车在圆石盘上，鼓车在两道浅槽里），北边一道石栏、东边一座门；
+ * 石面上两道凹辙从石盘出门、左弯、缓弯、右弯，到东南窗下；窗下一根圭柱挑着石梁，梁头吊一只铜承口，等着木人的手。
  * 位置都照 logic.ts 的格摆。
  */
 
@@ -22,7 +22,7 @@ export const BASE = { x0: -7.5, x1: 7.5, y0: -17.6, y1: 14.3 } as const;
 
 export interface Yard {
   root: THREE.Group;
-  /** 承口（圭梁头吊下来的铜口），到位时落下 */
+  /** 承口（石梁头上吊下来的铜口），到位时落下 */
   socket: THREE.Group;
   /** 结局：晨光顺圭面亮起的一线（scale.y 0→1 从承口那头往窗那边长）、梁侧显出的刻字、承口一闪 */
   beamGlow: THREE.Mesh;
@@ -30,9 +30,8 @@ export interface Yard {
   socketFlash: THREE.PointLight;
   /** 承口到位时的世界位置（引臂指尖） */
   tip: THREE.Vector3;
-  /** 工具架上那只大齿轮、整块挂板的点区 */
-  rackGear: THREE.Object3D;
-  rackHit: THREE.Mesh;
+  /** 石栏、门楼：镜头绕到它们外头时淡掉。北栏、东栏和门楼各一个数，1 实、0 看不见 */
+  fade(north: number, east: number): void;
   /** 石盘（可以踩上去转车的那一圈），亮一亮用 */
   discGlow: THREE.MeshBasicMaterial;
   /** 地上那道窗光：从石盘一直铺到窗那边 */
@@ -68,7 +67,7 @@ function worldUV(m: THREE.Mesh, unit: number): void {
   uv.needsUpdate = true;
 }
 
-/** 圭梁上那一线光的形状：横向柔边、越往前头越亮 */
+/** 石梁上那一线光的形状：横向柔边、越往前头越亮 */
 function glowStrip(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 64;
@@ -151,14 +150,14 @@ export function buildYard(ctx: Ctx): Yard {
   const b = new Batch(root);
   const X = Math.PI / 2;
   const RAW = { wear: 99 };
-  const FY = PARK.y + 1.75; // 北栏
+  const FY = -3.85; // 北栏
   const GX = 1.35; // 门
   const [gy0, gy1] = [-12.4, -7.6];
   const guiX = DOCK_GOAL[0];
   const POST_Y = 3.5;
   /** 石面上有东西立着的地方：底下发暗、积土、挂住落叶 */
   const FOOT: [number, number, number, number][] = [[BASE.x0 + 0.5, FY, GX, FY], [GX, gy1, GX, FY]];
-  const stone = floorMat(BASE, [[GX, gy0, 1.1], [GX, gy1, 1.1], [guiX, POST_Y, 1.5], [-1.5, FY - 0.35, 0.6], [0.8, FY - 0.35, 0.6]], FOOT);
+  const stone = floorMat(BASE, [[GX, gy0, 1.1], [GX, gy1, 1.1], [guiX, POST_Y, 1.5]], FOOT);
   const stoneDark = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.3, 0.22, 0.18), roughness: 0.9 });
   useL4Tex(stoneDark, 'l4_stone', { bump: 0.01 });
   stoneDark.userData.wuv = 1.4;
@@ -260,11 +259,10 @@ export function buildYard(ctx: Ctx): Yard {
   const discM = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.62, 0.47, 0.36), roughness: 0.7 });
   useL4Tex(discM, 'l4_stone', { bump: 0.01 });
   turntable(DISC[0], DISC[1], 1.72, discM);
-  turntable(PARK.x, DISC[1], 1.22, discM);
   // 盘心一颗铜钉
   flat(new THREE.CircleGeometry(0.16 * U, 24), brass, DISC[0], DISC[1], 0.005);
   // 盘沿上一圈光：左右都转过、手没动的时候亮起来
-  const discGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.55, 0.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const discGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 0.34, 0.07), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   flat(new THREE.RingGeometry(1.62 * U, 1.9 * U, 72), discGlow, DISC[0], DISC[1], 0.008).renderOrder = 4;
 
   // ---- 凹辙：两道低棱夹一道槽
@@ -279,10 +277,15 @@ export function buildYard(ctx: Ctx): Yard {
     // 到停车处为止：前头两尺有一道铜挡
     for (let d = 1.75; d < ROUTE_LEN + 0.25; d += 0.08) main.push(d <= ROUTE_LEN ? routeAt(d) : { x: 5, y: 9 - (d - ROUTE_LEN), ang: Math.PI });
     addRuts(main);
-    // 鼓车停的地方往南到小石盘
+    // 鼓车停的地方：两道浅槽，从车后头一直到石盘边上，推着它在里头滚
     const spur: Placed[] = [];
-    for (let y = PARK.y + 0.4; y >= DISC[1] + 1.12; y -= 0.1) spur.push({ x: PARK.x, y, ang: Math.PI });
+    for (let x = PARK.x - 2.52; x <= DISC[0] - 1.86; x += 0.08) spur.push({ x, y: PARK.y, ang: Math.PI / 2 });
     addRuts(spur);
+    // 沟里前头一道矮石坎：手推的车到这儿就顶住了
+    for (const side of [-1, 1]) {
+      const p = toWorld(PARK.x + SILL_AT + SILL.w / 2, PARK.y + side);
+      b.bar(kit.stone, [SILL.w * U, (SILL.h + 0.05) * U, 0.5 * U], [p.x, TOP + ((SILL.h - 0.05) / 2) * U, p.z], { tone: 1.25, wear: 1.6 }, { c: 0.008, slab: true });
+    }
   }
   for (const sx of [-1, 1]) {
     const b = slab(DOCK_GOAL[0] + sx - 0.3, DOCK_GOAL[0] + sx + 0.3, 8.3, 8.55, 0.045, brass, 0, 0.01);
@@ -395,19 +398,20 @@ export function buildYard(ctx: Ctx): Yard {
   root.add(socketFlash);
   const tip = new THREE.Vector3(sp.x, TOP + tipH, sp.z);
 
-  // 圭梁西侧面：结局时显出一行刻字
+  // 石梁西侧面：结局时显出两行刻字
   const inscription = (() => {
     const c = document.createElement('canvas');
     c.width = 1024;
-    c.height = 128;
+    c.height = 184;
     const g = c.getContext('2d')!;
     g.fillStyle = '#fff';
-    g.font = `600 92px "Kaiti SC","STKaiti","KaiTi",serif`;
+    g.font = `600 78px "Kaiti SC","STKaiti","KaiTi",serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('車行有偏　正之以午', 512, 70);
+    g.fillText('車行有偏　正之以午', 512, 50);
+    g.fillText('待日正午　再舉吾鏡', 512, 138);
     const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.1, 0.14),
+      new THREE.PlaneGeometry(1.0, 0.18),
       new THREE.MeshBasicMaterial({ map: canvasTex(c), color: new THREE.Color(1.0, 0.74, 0.4).multiplyScalar(1.6), transparent: true, opacity: 0, depthWrite: false, toneMapped: false }),
     );
     const w = toWorld(guiX - 0.2, (POST_Y + 0.4 + END_Y) / 2);
@@ -450,7 +454,10 @@ export function buildYard(ctx: Ctx): Yard {
     }
     return g;
   };
-  const fence = (x0: number, y0: number, x1: number, y1: number, ends: [boolean, boolean]) => {
+  // 石栏、门楼各成一组，用能淡掉的料
+  const fades = [fadeKit(ctx, 1), fadeKit(ctx, 1)] as const;
+  const fence = (side: 0 | 1, x0: number, y0: number, x1: number, y1: number, ends: [boolean, boolean]) => {
+    const kit = fades[side], lac = kit.lac, b = new Batch(root);
     const A = toWorld(x0, y0), Z = toWorld(x1, y1);
     const L = A.distanceTo(Z), ry = Math.atan2(-(Z.z - A.z), Z.x - A.x);
     const at = (t: number, h: number): [number, number, number] => [A.x + ((Z.x - A.x) * t) / L, TOP + h, A.z + ((Z.z - A.z) * t) / L];
@@ -475,12 +482,14 @@ export function buildYard(ctx: Ctx): Yard {
       for (const t of [-0.3, 0, 0.3]) b.put(lac, waist, at(m + t * W, 0.302), [0, 0, 0], { tone: 0.95, wear: 1.2 });
       b.put(lac, rod(0.022, W + 0.004, 10), at(m, 0.438), [0, ry, X], { tone: 1.05, wear: 1.5 });
     }
+    b.flush();
   };
-  fence(BASE.x0 + 0.5, FY, GX, FY, [true, true]);
-  fence(GX, FY, GX, gy1 + 0.36, [false, true]);
+  fence(0, BASE.x0 + 0.5, FY, GX, FY, [true, true]);
+  fence(1, GX, FY, GX, gy1 + 0.36, [false, true]);
 
   // ---- 门架：两根圆柱（覆盆础、上收），小额枋、折柱花板、大额枋，坐斗挑檐，上面一道两坡瓦顶
   {
+    const kit = fades[1], lac = kit.lac, b = new Batch(root);
     const pz = [toWorld(GX, gy0).z, toWorld(GX, gy1).z];
     const px = toWorld(GX, 0).x, cz = (pz[0] + pz[1]) / 2, span = Math.abs(pz[0] - pz[1]);
     const que = (() => {
@@ -574,61 +583,7 @@ export function buildYard(ctx: Ctx): Yard {
       return cut(s, 0.05, 0.008, 6);
     })();
     for (const s of [-1, 1]) b.put(kit.tile, wen, [px, TOP + RY + 0.06, cz + s * (RL / 2 - 0.05)], [0, -s * X, 0], { tone: 1.1, wear: 1.2 });
-  }
-
-  // ---- 工具架：北栏上一块挂板，挂着锉、小锤，和一只 36 齿的大齿轮
-  const rackGear = makeGear(36, polishedBronze(), 9);
-  const rackHit = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.56, 0.2), hitMat());
-  {
-    const rack = new THREE.Group();
-    const r = new Batch(rack);
-    // 两根立柱插在栏杆里，顶上一道出头的横枋；挂板嵌在框里
-    for (const sx of [-1, 1]) {
-      r.bar(lac, [0.052, 1.02, 0.052], [sx * 0.5, 0.51, -0.01], { tone: 0.9, wear: 1.3 });
-      r.bar(lac, [0.026, 0.03, 0.012], [sx * 0.5, 0.5, 0.02], RAW, { c: 0.003 });
-      r.bar(kit.brass, [0.06, 0.04, 0.06], [sx * 0.5, 0.05, -0.01], { tone: 0.85 }, { c: 0.005 });
-    }
-    r.bar(lac, [1.14, 0.042, 0.07], [0, 1.0, -0.01], { tone: 0.9, wear: 1.5 });
-    r.bar(lac, [0.95, 0.036, 0.05], [0, 0.5, -0.008], { tone: 0.85, wear: 1.3 });
-    for (let i = 0; i < 4; i++) r.bar(lac, [0.95, 0.112, 0.02], [0, 0.574 + i * 0.1145, -0.004], { tone: 0.5 + 0.07 * (i % 2), wear: 0.7 }, { c: 0.004 });
-    r.flush();
-    const iron = ctx.mats.iron;
-    const peg = (x: number, y: number, z = 0.05) => {
-      const p = disc(0.012, 0.09, brass, 12);
-      p.position.set(x, y, z);
-      rack.add(p);
-    };
-    // 锉、小锤、一圈麻绳
-    const file = box(0.022, 0.2, 0.01, iron, 0.003);
-    file.position.set(-0.4, 0.68, 0.03);
-    const fh = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.1, 10), lacquerMat(0.9, true));
-    fh.position.set(-0.4, 0.83, 0.03);
-    rack.add(file, fh);
-    const hh = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.28, 8), lacquerMat(0.9, true));
-    hh.position.set(-0.27, 0.7, 0.03);
-    const hd = box(0.1, 0.036, 0.036, iron, 0.006);
-    hd.position.set(-0.27, 0.85, 0.03);
-    rack.add(hh, hd);
-    const coil = new THREE.MeshStandardMaterial({ color: 0x8a6f48, roughness: 0.95 });
-    for (let i = 0; i < 4; i++) {
-      const t = new THREE.Mesh(new THREE.TorusGeometry(0.07 - i * 0.006, 0.009, 6, 28), coil);
-      t.position.set(-0.09, 0.7, 0.03 + i * 0.012);
-      rack.add(t);
-    }
-    peg(-0.09, 0.78);
-    peg(0.24, 0.72);
-    rackGear.scale.setScalar(CELL * 1.25);
-    rackGear.position.set(0.24, 0.72, 0.055);
-    rack.add(rackGear);
-    // 挂着的印子：拿走了也看得出这里原来有一只
-    const ghost = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.165, 40), new THREE.MeshStandardMaterial({ color: 0x0c0604, roughness: 0.95 }));
-    ghost.position.set(0.24, 0.72, 0.02);
-    rack.add(ghost);
-    rackHit.position.set(0, 0.72, 0.04);
-    rack.add(rackHit);
-    const p = toWorld(-0.35, FY - 0.35);
-    rack.position.set(p.x, TOP, p.z); // 正面朝南，朝着石盘
-    root.add(rack);
+    b.flush();
   }
 
   b.flush();
@@ -646,5 +601,11 @@ export function buildYard(ctx: Ctx): Yard {
     const u = mat.userData?.wuv as number | undefined;
     if (u && !(m.geometry instanceof THREE.PlaneGeometry)) worldUV(m, u);
   });
-  return { root, socket, beamGlow, inscription, socketFlash, tip, rackGear, rackHit, discGlow, sunbeam };
+  return {
+    root, socket, beamGlow, inscription, socketFlash, tip, discGlow, sunbeam,
+    fade(north, east) {
+      fades[0].fade(north);
+      fades[1].fade(east);
+    },
+  };
 }

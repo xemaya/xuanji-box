@@ -224,6 +224,48 @@ export class Sfx {
     this.noise({ dur: 0.06, type: 'lowpass', freq: 700, vol: 0.3 * vol, send: 0.3 });
   }
 
+  /** 手掌拍鼓：闷、短，没有鼓腔的响 */
+  pat(vol = 1): void {
+    this.tone({ freq: 96, to: 70, dur: 0.12, vol: 0.32 * vol, send: 0.1 });
+    this.noise({ dur: 0.07, type: 'lowpass', freq: 480, vol: 0.34 * vol, send: 0.08 });
+  }
+
+  /** 小铜珠落在铜碗里：两三下，一下比一下轻 */
+  bead(vol = 1, n = 3): void {
+    for (let i = 0; i < n; i++) {
+      const d = i * 0.085 - i * i * 0.008;
+      this.tone({ freq: 2650 + i * 190, dur: 0.22, vol: (0.1 * vol) / (1 + i * 0.9), delay: d, send: 0.5 });
+      this.tone({ freq: 4180 + i * 260, dur: 0.1, vol: (0.04 * vol) / (1 + i), delay: d, send: 0.4 });
+    }
+  }
+
+  /** 木头碰木头：抽楔、插柄、落座 */
+  knock4(vol = 1, freq = 420): void {
+    this.tone({ freq, to: freq * 0.62, dur: 0.07, vol: 0.34 * vol, type: 'triangle', send: 0.2 });
+    this.tone({ freq: freq * 2.3, to: freq * 1.7, dur: 0.03, vol: 0.12 * vol, send: 0.12 });
+    this.noise({ dur: 0.03, type: 'bandpass', freq: 1900, q: 1.4, vol: 0.2 * vol, send: 0.12 });
+  }
+
+  /** 铁销插进眼里：一声擦、一声「叮」 */
+  pin(vol = 1): void {
+    this.noise({ dur: 0.16, type: 'bandpass', freq: 2400, to: 4200, q: 3, vol: 0.13 * vol, attack: 0.05, send: 0.15 });
+    this.tone({ freq: 1760, dur: 0.5, vol: 0.1 * vol, delay: 0.15, send: 0.5 });
+    this.tone({ freq: 3090, dur: 0.24, vol: 0.05 * vol, delay: 0.15, send: 0.4 });
+    this.noise({ dur: 0.03, type: 'lowpass', freq: 1400, vol: 0.3 * vol, delay: 0.15, send: 0.2 });
+  }
+
+  /** 棘爪过一个齿 */
+  pawl(vol = 1): void {
+    this.noise({ dur: 0.018, type: 'bandpass', freq: 2900, q: 3, vol: 0.2 * vol, send: 0.08 });
+    this.tone({ freq: 880, to: 520, dur: 0.045, vol: 0.13 * vol, type: 'triangle', send: 0.14 });
+  }
+
+  /** 车轮在石槽里滚：很短的一小截，跟着手一段一段接 */
+  roll4(vol = 1): void {
+    this.noise({ dur: 0.13, type: 'lowpass', freq: 240, to: 170, vol: 0.32 * vol, attack: 0.03, send: 0.15 });
+    this.noise({ dur: 0.05, type: 'bandpass', freq: 760, q: 2, vol: 0.05 * vol, send: 0.1 });
+  }
+
   deny(): void {
     this.tone({ freq: 110, to: 70, dur: 0.14, vol: 0.32, send: 0.15 });
     this.noise({ dur: 0.05, type: 'bandpass', freq: 500, q: 1, vol: 0.25 });
@@ -252,6 +294,23 @@ export class Sfx {
   gear(vol = 1): void {
     this.noise({ dur: 0.03, type: 'bandpass', freq: 1700 + Math.random() * 500, q: 3, vol: 0.16 * vol, send: 0.1 });
     this.tone({ freq: 320 + Math.random() * 40, to: 200, dur: 0.035, vol: 0.06 * vol, type: 'triangle', send: 0.1 });
+  }
+
+  /** 珠子在空槽里滚过一道格子：一粒闷闷的响。rate 是滚得多快（0..1） */
+  roll2(vol = 1, rate = 0.5): void {
+    this.noise({ dur: 0.05, type: 'bandpass', freq: 420 + 380 * rate, q: 2.2, vol: 0.13 * vol, attack: 0.006, send: 0.3 });
+    this.tone({ freq: 210 + 70 * rate + Math.random() * 24, to: 160, dur: 0.05, vol: 0.05 * vol, type: 'triangle', send: 0.3 });
+  }
+
+  /** 铜件较着劲：吱呀一声，绷得越紧音越高 */
+  creak2(k = 0.5, vol = 1): void {
+    this.noise({ dur: 0.09, type: 'bandpass', freq: 700 + 900 * k, to: 900 + 1300 * k, q: 14, vol: 0.2 * vol, attack: 0.02, send: 0.25 });
+    this.tone({ freq: 340 + 260 * k, to: 380 + 330 * k, dur: 0.08, vol: 0.035 * vol, type: 'sawtooth', attack: 0.02, send: 0.2 });
+  }
+
+  /** 玉管擦着铜口抽出来：一声细长的滑音，越抽越高 */
+  glide(k = 0.5, vol = 1): void {
+    this.noise({ dur: 0.14, type: 'bandpass', freq: 1500 + 1300 * k, q: 9, vol: 0.09 * vol, attack: 0.03, send: 0.45 });
   }
 
   pickup(): void {
@@ -287,15 +346,203 @@ export class Sfx {
     this.noise({ dur: 2.2, type: 'bandpass', freq: 900, to: 4200, q: 8, vol: 0.05, attack: 0.9, send: 0.9 });
   }
 
+  // ---- 第七关：一具会动的铜人 ----
+  /** 关节带着劲儿转：低低一声，里头的齿一格一格过 */
+  haul(vol = 1): void {
+    this.noise({ dur: 0.7, type: 'bandpass', freq: 150, to: 260, q: 2.4, vol: 0.3 * vol, attack: 0.16, send: 0.25 });
+    this.tone({ freq: 74, to: 96, dur: 0.7, vol: 0.16 * vol, type: 'triangle', attack: 0.12, send: 0.3 });
+    for (let i = 0; i < 7; i++) this.noise({ dur: 0.024, type: 'bandpass', freq: 1300 + i * 90, q: 4, vol: 0.07 * vol, delay: 0.05 + i * 0.085, send: 0.12 });
+  }
+
+  /** 铜脚落地：闷的一记，后头跟着铜嗡 */
+  stomp(vol = 1): void {
+    this.tone({ freq: 96, to: 38, dur: 0.34, vol: 0.62 * vol, send: 0.35 });
+    this.noise({ dur: 0.07, type: 'lowpass', freq: 1100, vol: 0.42 * vol, send: 0.3 });
+    this.bell(233, 0.07 * vol, 0.01, 1.4);
+  }
+
+  /** 十根铜指头张开、合拢：一把细碎的轻响 */
+  fingers(vol = 1): void {
+    for (let i = 0; i < 9; i++) {
+      const d = i * 0.028 + Math.random() * 0.012;
+      this.noise({ dur: 0.02, type: 'bandpass', freq: 2300 + Math.random() * 1500, q: 5, vol: 0.12 * vol, delay: d, send: 0.15 });
+      this.tone({ freq: 1500 + Math.random() * 700, dur: 0.05, vol: 0.02 * vol, type: 'triangle', delay: d, send: 0.3 });
+    }
+  }
+
+  /** 皮带绷紧：吱的一声往上走 */
+  strain(vol = 1): void {
+    this.noise({ dur: 0.32, type: 'bandpass', freq: 420, to: 820, q: 9, vol: 0.34 * vol, attack: 0.12, send: 0.15 });
+    this.tone({ freq: 190, to: 246, dur: 0.3, vol: 0.05 * vol, type: 'sawtooth', attack: 0.1, send: 0.1 });
+  }
+
+  /** 老合页：一声长的、不匀的吱呀 */
+  creak7(dur = 1, vol = 1): void {
+    const n = Math.round(dur * 13);
+    for (let i = 0; i < n; i++) {
+      const d = (i / n) * dur + Math.random() * 0.03;
+      const f = 300 + 170 * Math.sin((i / n) * Math.PI) + Math.random() * 40;
+      this.noise({ dur: 0.06, type: 'bandpass', freq: f, q: 12, vol: 0.3 * vol, delay: d, send: 0.2 });
+    }
+  }
+
+  /** 铜骨扇：张开是一串往上的脆响，合上往下、末了一拍 */
+  fan(open: boolean, vol = 1): void {
+    for (let i = 0; i < 12; i++) {
+      const k = open ? i : 11 - i;
+      this.noise({ dur: 0.022, type: 'bandpass', freq: 1700 + k * 230, q: 4, vol: 0.13 * vol, delay: i * 0.021, send: 0.12 });
+    }
+    this.noise({ dur: 0.2, type: 'highpass', freq: 2800, vol: 0.09 * vol, attack: 0.06, send: 0.2 });
+    if (!open) this.click(0.8 * vol);
+  }
+
+  /** 一片薄铜甲弹起来立住：叮的一声带一点颤，第 i 片高一点 */
+  plate(i = 0, vol = 1): void {
+    const f = 740 * Math.pow(1.122, i);
+    this.click(0.7 * vol);
+    this.bell(f, 0.09 * vol, 0.03, 0.9);
+    this.tone({ freq: f * 1.013, dur: 0.5, vol: 0.03 * vol, delay: 0.03, send: 0.4 });
+  }
+
+  /** 敲空心的铜背板；rattle：里头有东西跟着晃 */
+  knock7(rattle = false): void {
+    this.tone({ freq: 196, to: 150, dur: 0.3, vol: 0.34, send: 0.4 });
+    this.noise({ dur: 0.05, type: 'bandpass', freq: 900, q: 1.5, vol: 0.3, send: 0.3 });
+    if (!rattle) return;
+    for (let i = 0; i < 5; i++) this.noise({ dur: 0.03, type: 'bandpass', freq: 700 - i * 60, q: 5, vol: 0.18 * Math.pow(0.72, i), delay: 0.16 + i * 0.09 + Math.random() * 0.02, send: 0.25 });
+  }
+
+  /** 一口气：吸、吐 */
+  breath7(inhale: boolean, vol = 1): void {
+    this.noise({ dur: inhale ? 1.4 : 1.9, type: 'bandpass', freq: inhale ? 380 : 760, to: inhale ? 900 : 300, q: 1.1, vol: 0.1 * vol, attack: inhale ? 0.8 : 0.25, send: 0.4 });
+  }
+
+  /** 铜嗓子哼一声：两只簧叠着，尾巴微微颤 */
+  hum(freq: number, dur = 0.7, vol = 0.1, delay = 0): void {
+    this.tone({ freq, dur, vol, type: 'triangle', attack: 0.07, delay, send: 0.6 });
+    this.tone({ freq: freq * 1.006, dur: dur * 0.95, vol: vol * 0.6, attack: 0.1, delay, send: 0.6 });
+    this.tone({ freq: freq * 2, dur: dur * 0.7, vol: vol * 0.35, attack: 0.08, delay, send: 0.6 });
+    this.tone({ freq: freq * 3.01, dur: dur * 0.4, vol: vol * 0.12, attack: 0.05, delay, send: 0.6 });
+  }
+
   rumble(dur = 3): void {
     this.noise({ dur, type: 'lowpass', freq: 90, to: 140, vol: 0.9, attack: dur * 0.3, send: 0.5 });
     this.tone({ freq: 41, to: 55, dur, vol: 0.35, attack: dur * 0.4, send: 0.3 });
   }
 
+  // ---- 第五关的镜奁：空心的漆盒子，薄铜片，上劲的簧
+  /** 沉盖子慢慢掀开：木合页的呻吟，越走越高一点 */
+  creak5(dur = 0.9, vol = 1): void {
+    for (let i = 0; i < 9; i++) {
+      const k = i / 9;
+      this.tone({ freq: 148 + 62 * k + 14 * Math.sin(i * 2.1), to: 160 + 70 * k, dur: 0.1, vol: 0.028 * vol * Math.sin(Math.PI * (k * 0.9 + 0.1)), type: 'sawtooth', delay: k * dur, send: 0.3 });
+    }
+    this.noise({ dur, type: 'bandpass', freq: 300, to: 620, q: 3, vol: 0.07 * vol, attack: dur * 0.3, send: 0.3 });
+  }
+  /** 空心的漆板落到头：低、短，带一点盒子的回声 */
+  board(vol = 1): void {
+    this.noise({ dur: 0.05, type: 'lowpass', freq: 900, vol: 0.5 * vol });
+    this.tone({ freq: 172, to: 96, dur: 0.24, vol: 0.42 * vol, send: 0.4 });
+    this.tone({ freq: 251, to: 208, dur: 0.16, vol: 0.13 * vol, type: 'triangle', delay: 0.012, send: 0.4 });
+  }
+  /** 薄铜片展开：一声细颤，n 是第几片（越往后越高） */
+  leaf(n = 0, vol = 1): void {
+    const f = 1180 * 2 ** ([0, 2, 4, 7, 9, 12, 14][n % 7] / 12);
+    this.tone({ freq: f, dur: 0.5, vol: 0.05 * vol, send: 0.6 });
+    this.tone({ freq: f * 2.76, dur: 0.22, vol: 0.022 * vol, send: 0.6 });
+    this.noise({ dur: 0.05, type: 'highpass', freq: 3800, vol: 0.05 * vol });
+  }
+  /** 上劲：棘齿一沉，簧跟着紧一扣。n 越大越紧 */
+  wind(n = 0, vol = 1): void {
+    this.noise({ dur: 0.04, type: 'bandpass', freq: 1500, q: 1.2, vol: 0.5 * vol });
+    this.tone({ freq: 118 + n * 13, to: 86 + n * 13, dur: 0.2, vol: 0.4 * vol, send: 0.3 });
+    this.tone({ freq: 320 * 2 ** (n / 7), to: 344 * 2 ** (n / 7), dur: 0.7, vol: 0.05 * vol, type: 'triangle', delay: 0.05, send: 0.5 });
+  }
+  /** 簧放开：从高往低一路泻下来 */
+  unwind(dur = 2.4, vol = 1): void {
+    this.tone({ freq: 640, to: 120, dur, vol: 0.1 * vol, type: 'triangle', attack: 0.02, send: 0.5 });
+    this.noise({ dur, type: 'bandpass', freq: 2100, to: 420, q: 1.4, vol: 0.16 * vol, attack: 0.03, send: 0.4 });
+  }
+  /** 铜珠在沟里滚一小截 */
+  roll5(vol = 1): void {
+    this.noise({ dur: 0.07, type: 'bandpass', freq: 1900, to: 1500, q: 4, vol: 0.1 * vol, send: 0.15 });
+  }
   finale(): void {
     const chord = [146.83, 220, 293.66, 440, 587.33, 880];
     chord.forEach((f, i) => this.bell(f, 0.12, i * 0.42, 6));
     [587.33, 698.46, 880, 1046.5, 1174.66].forEach((f, i) => this.pluck(f / 2, 0.22, 3 + i * 0.5));
+  }
+
+  // ---- 第六关那台机器自己的声音 ----
+  /** 木杆落回去：短、干，带一点木头的空腔 */
+  knock6(vol = 1): void {
+    this.tone({ freq: 340, to: 250, dur: 0.05, vol: 0.1 * vol, type: 'triangle', send: 0.2 });
+    this.noise({ dur: 0.022, type: 'bandpass', freq: 1500, q: 3, vol: 0.2 * vol, send: 0.18 });
+  }
+  /** 绳一下绷紧 */
+  cord(freq = 392, vol = 1): void {
+    this.pluck(freq, 0.16 * vol);
+    this.noise({ dur: 0.04, type: 'highpass', freq: 3200, vol: 0.09 * vol, send: 0.2 });
+  }
+  /** 钟里塞着东西：一声闷响，没有余音 */
+  muffle(vol = 1): void {
+    this.tone({ freq: 172, to: 118, dur: 0.16, vol: 0.34 * vol, send: 0.12 });
+    this.noise({ dur: 0.09, type: 'lowpass', freq: 520, vol: 0.4 * vol, send: 0.1 });
+  }
+  /** 铜擦着铜 */
+  scrape(vol = 1): void {
+    this.noise({ dur: 0.16, type: 'bandpass', freq: 2700, to: 1900, q: 7, vol: 0.2 * vol, send: 0.25 });
+    this.noise({ dur: 0.12, type: 'bandpass', freq: 4600, q: 9, vol: 0.08 * vol, send: 0.2 });
+  }
+  /** 布 */
+  cloth(vol = 1): void {
+    this.noise({ dur: 0.34, type: 'bandpass', freq: 900, to: 420, q: 0.8, vol: 0.2 * vol, send: 0.12 });
+  }
+  /** 管口喷灰：一口气 */
+  breath6(vol = 1): void {
+    this.noise({ dur: 0.5, type: 'bandpass', freq: 1500, to: 600, q: 0.7, vol: 0.1 * vol, send: 0.35 });
+  }
+  /** 火：噼啪几下 */
+  crackle(vol = 1): void {
+    for (let i = 0; i < 3; i++) this.noise({ dur: 0.012 + Math.random() * 0.02, type: 'bandpass', freq: 1400 + Math.random() * 2600, q: 2, vol: (0.1 + Math.random() * 0.14) * vol, delay: Math.random() * 0.3, send: 0.15 });
+  }
+  /** 引着的那一下 */
+  ignite(): void {
+    this.noise({ dur: 0.9, type: 'lowpass', freq: 260, to: 1100, vol: 0.34, send: 0.3 });
+    this.crackle(1.4);
+  }
+
+  // ---- 第八关：匣底那一层 ----
+  /** 匣子往上升：木头、铜柱、底下的齿轮一起使劲，长长一声 */
+  rise8(dur = 5): void {
+    this.noise({ dur, type: 'lowpass', freq: 120, to: 210, vol: 0.5, attack: dur * 0.25, send: 0.4 });
+    this.tone({ freq: 48, to: 66, dur, vol: 0.2, type: 'triangle', attack: dur * 0.3, send: 0.3 });
+    const n = Math.round(dur * 5);
+    for (let i = 0; i < n; i++) this.noise({ dur: 0.03, type: 'bandpass', freq: 900 + 500 * (i / n), q: 5, vol: 0.1, delay: 0.2 + (i / n) * (dur - 0.4), send: 0.25 });
+  }
+  /** 玉鸟叫：两三个滑音，清亮 */
+  bird8(n = 0): void {
+    const notes: [number, number, number][] = n ? [[2093, 2637, 0], [2349, 3136, 0.16]] : [[1760, 2349, 0], [2093, 2794, 0.17], [2637, 2093, 0.36]];
+    for (const [a, b, d] of notes) {
+      this.tone({ freq: a, to: b, dur: 0.15, vol: 0.09, delay: d, attack: 0.02, send: 0.6 });
+      this.tone({ freq: a * 2, to: b * 2, dur: 0.1, vol: 0.02, delay: d, attack: 0.02, send: 0.6 });
+    }
+  }
+  /** 匣里应的那一声：低低的一口铜，带着颤 */
+  answer8(): void {
+    this.bell(196, 0.13, 0, 3);
+    this.bell(293.66, 0.06, 0.18, 2.4);
+    for (let i = 0; i < 5; i++) this.tone({ freq: 392, dur: 0.12, vol: 0.03 * (1 - i / 6), delay: 0.1 + i * 0.13, attack: 0.03, send: 0.6 });
+  }
+  /** 音梳：小铜片拨一下 */
+  box8(freq: number, vol = 1): void {
+    this.tone({ freq, dur: 1.1, vol: 0.1 * vol, attack: 0.002, send: 0.5 });
+    this.tone({ freq: freq * 3.01, dur: 0.35, vol: 0.03 * vol, attack: 0.002, send: 0.4 });
+    this.noise({ dur: 0.012, type: 'highpass', freq: 4200, vol: 0.03 * vol, send: 0.15 });
+  }
+  /** 月光沿着银线走 */
+  moon8(): void {
+    [1318.5, 1568, 1760, 2093, 2637].forEach((f, i) => this.tone({ freq: f, dur: 1.4, vol: 0.026, delay: i * 0.42, attack: 0.12, send: 0.7 }));
   }
 
   // ---- 环境声与古琴 ----

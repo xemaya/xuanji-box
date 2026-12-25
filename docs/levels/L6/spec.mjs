@@ -1,47 +1,59 @@
-// 第六关《律吕》（2026-12-22 重做：钟、管、星）。写法见 ../TEMPLATE/spec.mjs；设计见 DESIGN.md 开头一节。
-// 上一版（律数、三分损益、五声）存成 spec-old-2026-12-22.mjs。
+// 第六关《律吕》（2026-12-24 重做：修好它）。写法见 ../TEMPLATE/spec.mjs；机关模型在 tools/solver/mechs.mjs「第六关」。
+// 上两版存成 spec-old-2026-12-22.mjs（律数、五声）、spec-old-2026-12-24.mjs（钟、管、星），它们的逻辑已删，只作记录。
 //
-// 一句话：敲钟，圆案上十二根高矮不同的铜管里有一根飞灰。照谱架上六道槽的长短找出六声，灰在案面上连成半颗星；
-//         抽屉里的玉磬刻着整颗星，照同样的步幅把它接完。
+// 一句话：一架自己会奏的钟，哑了。热气推叶轮，叶轮带鼓身，鼓身上的金钉拨杆，杆牵绳，绳动槌，槌敲钟，钟响管里飞灰。
+//         五样零件收在它自己身上，一样一样装回去；借西窗的日光把炉子点着，它自己奏完一曲。
 //
-// 口径：用户 2026-12-21「可以难，但不能说有很多知识非要用户知道才能玩」。没有一个字、一个数要认；
-// 钟和管的对应是看见的（敲了就飞灰），不算思考；要动脑的只有「每一笔跨得一样大，剩下的照着跨」。
+// 装零件一律标 told：空位和零件形状对得上，一眼认得，不算思考步。思考步只有理绳。
+// 口径：没有一处靠知识，也没有一处要抄线索。要知道的全在机器上看得见：谁牵着谁、谁顶着谁、哪儿空着。
 export default {
   id: 'L6',
   name: '律吕',
-  status: 'design',
-  minutes: '8–14',
-  // 三件器物同在一个机位里；圆案另有一个从上往下看的近观
-  places: { rack: '钟磬架', qi: '圆案', pu: '谱架' },
+  status: 'build',
+  minutes: '10–15',
+  // 一台机器，左右绕着看；每处凑近看算一个地点
+  places: { kou: '大钟钟口', shou: '兽头', sheng: '拨杆和绳', gu: '鼓身', lu: '炉子和叶轮', an: '案面', gou: '架尾空钩' },
   tools: ['item:lens'],
   start: ['item:lens'],
-  // 交接契约：只交透光镜（第七关不要物品）。师父的铜管结局时立在案心，可以拿到眼前看，不进物品栏。
+  // 交接契约：只交透光镜。师父的铜管结局时立在案心，可以拿到眼前看，不进物品栏
   keep: ['item:lens'],
-  systems: ['编钟', '星形'],
+  systems: ['编钟', '走马灯', '修复'],
   links: [
     { from: 'L5', kind: '悬念', what: '第五关的字条「若忘其时，试问黄钟」；结局管里的字条：「冬至那天夜半……最高的那根管，黄钟，自己飞起了灰」' },
-    { from: 'L2', kind: '悬念', what: '师父星图上没有的那颗星：「我抬起头，看见一颗不认识的星。翻遍星图，没有它」；圆案上的星缺最后一笔' },
+    { from: 'L2', kind: '悬念', what: '师父星图上没有的那颗星：灰连成的星缺最后一笔' },
+    { from: 'L5', kind: '器物', what: '第五关拿日光照字，这一关拿日光点火：凹面的铜镜把光缩成一点' },
   ],
   knowledge: {
-    钟管: { how: '敲一声，对应的那根管口喷灰；敲过的声，点那根管，管它的钟会亮', theme: '候气：律管里塞葭灰，气至则灰飞（《续汉书·律历志》）' },
-    双音: { how: '每口钟两边各有一只金鸟，敲它飞灰的是另一根管', theme: '一钟双音：西周中期以后的甬钟，用侧鼓的小鸟纹标出第二个音' },
-    槽: { how: '谱架上六道竖槽，长短不一；灰在槽里升到那根管的高度，一样高才留下' },
-    整星: { how: '玉磬上错金刻着一颗十二个尖的星，缺最后一笔；圆案上已经有前五笔', theme: '隔八相生：从黄钟起每次隔同样的律数，走遍十二律而不能还原（《吕氏春秋·音律》《后汉书·律历志》）' },
+    空位: { how: '绕机器看一圈，五处空着：叶轮少一片叶、架尾空钩、第三口钟没有槌、最底下一行钉只有一个方眼、小铜架空着圆圈', theme: '走马灯：热气推叶轮（宋人已有）；阳燧取火（周代已有）；候气：气到灰飞' },
+    该牵谁: { how: '每根杆的正后头是哪口钟，看得见；三根绳本来就是直的，做个样子' },
   },
   steps: [
-    { id: 'strike', at: 'rack', act: 'strike', gives: ['know:钟管'], say: '敲一口钟：圆案上一根管飞灰，灰在谱架亮着的槽里升起来' },
-    { id: 'panel', at: 'pu', act: 'look', gives: ['know:槽'], say: '谱架上六道槽，长短不一，亮着的那道在等一样高的灰' },
-    { id: 'side', at: 'rack', act: 'strike', gives: ['know:双音'], say: '敲小鸟：换了一根管飞灰' },
-    // 照槽找管：一声一判，错了不罚，十二声里挨个敲也填得满。照实标 sweep：算操作，不算思考步
-    { id: 'pu', at: 'rack', act: 'strike', needs: ['know:钟管', 'know:双音', 'know:槽'], sweep: true, gives: ['open:抽屉'], flag: 'l6_shu', say: '照六道槽的长短敲出六声（三声在小鸟上）：灰在案面上连成半颗星，抽屉弹开' },
-    { id: 'qing', at: 'pu', act: 'take', needs: ['open:抽屉'], gives: ['item:qing', 'know:整星'], flag: 'l6_qing_got', say: '拿起玉磬：上面刻着整颗星' },
-    { id: 'hang', at: 'rack', act: 'hang', needs: ['item:qing'], consumes: ['item:qing'], gives: ['open:qing'], flag: 'l6_qing', say: '挂到架尾的空钩上' },
-    // 接星：blind = 剩下六根没碰过的管，对的前缀会留下，挨个试最多 6+5+4+3+2+1 = 21 句
-    {
-      id: 'star', at: 'rack', act: 'strike', needs: ['open:qing', 'know:整星', 'know:钟管', 'know:双音'], blind: 21,
-      gives: ['goal'], pattern: '步幅', flag: 'l6_sheng',
-      say: '看出每一笔跨过同样多的管子，照着再走六笔，把星接完',
-    },
-    // 结局是演出，不是一步：星缺最后一笔；案心的铜钮升起，是师父的铜管。演完置 flag l6_finale。
+    // 哑钟
+    { id: 'cloth', at: 'kou', act: 'pull', gives: ['open:红布'], flag: 'l6_cloth', say: '最大的钟是闷的；拽住钟口垂着的红布往下拉' },
+    { id: 'ye', at: 'kou', act: 'take', needs: ['open:红布'], gives: ['item:铜叶'], flag: 'got_ye6', say: '布里裹着一片铜叶' },
+    { id: 'on-ye', at: 'lu', act: 'place', needs: ['item:铜叶', 'know:空位'], told: true, consumes: ['item:铜叶'], gives: ['open:叶轮'], flag: 'l6_on_ye6', say: '插进叶轮的豁口，叶轮摆平，不再擦炉沿' },
+    { id: 'look', at: 'gu', act: 'look', gives: ['know:空位', 'know:该牵谁'], say: '推一下鼓身：哪儿空着、哪儿顶着，当场看得见' },
+
+    // 兽头
+    { id: 'horns', at: 'shou', act: 'pry', gives: ['open:兽嘴'], flag: 'l6_horn_r', say: '两只角都往外扳开，下巴落下来' },
+    { id: 'qing', at: 'shou', act: 'take', needs: ['open:兽嘴'], gives: ['item:玉磬'], flag: 'got_qing6', say: '取出玉磬' },
+    { id: 'on-qing', at: 'gou', act: 'hang', needs: ['item:玉磬', 'know:空位'], told: true, consumes: ['item:玉磬'], gives: ['open:灰'], flag: 'l6_on_qing6', say: '挂上空钩：磬自己一响，第八根管的灰全冲了出来' },
+    { id: 'ding', at: 'an', act: 'take', needs: ['open:灰'], gives: ['item:金钉'], flag: 'got_ding6', say: '管口露出一枚金钉，抽出来' },
+    { id: 'on-ding', at: 'gu', act: 'place', needs: ['item:金钉', 'know:空位'], told: true, consumes: ['item:金钉'], gives: ['open:七行钉'], flag: 'l6_on_ding6', say: '插进最底下一行的方眼' },
+
+    // 理绳。mechs.mjs cords6：24 种挂法，最少对调 3 次
+    { id: 'cords', at: 'sheng', act: 'swap', needs: ['know:该牵谁'], mech: 'cords6', gives: ['open:绳直'], pattern: '理线', say: '绳头挂在杆尾的小钩上：把绞着的四根一次一次对调，理到根根都直' },
+
+    // 鼓身转得动了
+    { id: 'door', at: 'gu', act: 'spin', needs: ['open:叶轮', 'open:绳直'], sweep: true, gives: ['open:小门'], flag: 'l6_door', say: '推着鼓身转半圈，背面的小门到了面前，拉开' },
+    { id: 'chui', at: 'gu', act: 'take', needs: ['open:小门'], gives: ['item:木槌'], flag: 'got_chui6', say: '拿木槌' },
+    { id: 'on-chui', at: 'sheng', act: 'place', needs: ['item:木槌', 'know:空位'], told: true, consumes: ['item:木槌'], gives: ['open:七支槌'], flag: 'l6_on_chui6', say: '装到第三口钟前的铜套里' },
+    { id: 'ring', at: 'gu', act: 'spin', needs: ['open:叶轮', 'open:绳直', 'open:七支槌', 'open:七行钉'], sweep: true, gives: ['open:铜钮'], say: '转满一圈，七口都响过，案心的铜钮升到顶' },
+    { id: 'sui', at: 'an', act: 'take', needs: ['open:铜钮'], gives: ['item:凹铜镜'], flag: 'got_sui6', say: '拿下铜钮底下托着的凹铜镜' },
+    { id: 'on-sui', at: 'lu', act: 'place', needs: ['item:凹铜镜', 'know:空位'], told: true, consumes: ['item:凹铜镜'], gives: ['open:折光'], flag: 'l6_on_sui6', say: '装到小铜架上：炉口一片淡光' },
+    { id: 'fire', at: 'lu', act: 'slide', needs: ['open:折光', 'open:叶轮'], sweep: true, gives: ['open:灰星'], flag: 'l6_fire', say: '推着小铜架，光缩成一个白点：冒烟、起火' },
+    // 它自己奏完一曲，灰一笔一笔连成星，置 flag l6_star；星亮着，等人动手
+    { id: 'trace', at: 'an', act: 'trace', needs: ['open:灰星'], told: true, gives: ['open:铜钮松'], flag: 'l6_loose', say: '缺的那一笔：从缺口一头的管脚往对面描，走到一半就散，接不上。描过一次（或直接点铜钮），案心的铜钮往上顶起一点' },
+    { id: 'lift', at: 'an', act: 'pull', needs: ['open:铜钮松'], told: true, gives: ['goal'], flag: 'l6_finale', say: '提起案心松开的铜钮：师父的铜管跟着升起来，镜头经过玉磬，磬上的星缺着同一笔' },
   ],
 };

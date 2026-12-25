@@ -6,7 +6,7 @@ import { loadChapterTexture as load } from '../chapterTextures';
  * 照 tex3.ts：不进 mats.ts 的全局预载，车场在前三关只是矮榻上的摆设，贴图晚到一两秒看不出来。
  * 加载失败就不换——材质保留原来的通用贴图，游戏照样能玩。
  */
-export type L4Tex = 'l4_lacquer' | 'l4_panel' | 'l4_stone' | 'l4_wheel' | 'l4_oldlac' | 'l4_sand' | 'l4_plinth' | 'l4_bronze';
+export type L4Tex = 'l4_lacquer' | 'l4_panel' | 'l4_stone' | 'l4_wheel' | 'l4_oldlac' | 'l4_plinth' | 'l4_bronze' | 'l4_gumian' | 'l4_jin' | 'l4_yumu';
 
 export interface TexUse {
   repeat?: [number, number];

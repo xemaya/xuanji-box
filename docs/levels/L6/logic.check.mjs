@@ -1,130 +1,131 @@
-// 第六关纯逻辑自检（2026-12-22 重做版）。直接跑：node docs/levels/L6/logic.check.mjs
+// 第六关纯逻辑自检。仓库没有测试框架，直接跑：node docs/levels/L6/logic.check.mjs（npm test 也会跑）
 const L = await import('../../../src/game/level6/logic.ts');
 const ok = (c, m) => {
   console.log((c ? '✓ ' : '✗ ') + m);
   if (!c) process.exitCode = 1;
 };
-const play = (t, lus) => {
-  const evs = [];
-  for (const lu of lus) {
-    const r = L.hear(t, lu);
-    t = r.tune;
-    evs.push(r.ev);
-  }
-  return { t, evs };
-};
-const START = L.TUNE_START;
+const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
 
-// ---- 管、钟
-ok(L.TUBE_H.every((v, i) => !i || Math.abs(L.TUBE_H[i - 1] - v - (L.TUBE_H[0] - L.TUBE_H[1])) < 1e-9), '十二根管一根比一根矮，每次矮同样一截');
-ok(L.TUBE_H[11] / L.TUBE_H[0] > 0.25 && L.TUBE_H[0] - L.TUBE_H[1] > 0.12, '最矮的也看得见，相邻两根比得出高低');
-const tones = L.SRCS.filter((s) => s !== 'qing').map(L.toneOf);
-ok(new Set(tones).size === 12, '六口钟十二处，一处一根管，不重不漏');
-ok(Array.from({ length: 12 }, (_, i) => i).every((i) => L.toneOf(L.srcOf(i)) === i), '点管子能反查到钟');
-
-// ---- 星
-ok(new Set(L.STAR).size === 12 && L.STAR[0] === 0, '同样的步幅走遍十二根，每根一次');
-ok(L.STROKES.length === 11 && L.STROKES.every(([a, b]) => (b - a + 12) % 12 === 7), '十一笔，每笔跨得一样多');
-ok((L.STAR[0] - L.STAR[11] + 12) % 12 === 7, '缺的正是回到第一根的那一笔');
-ok(L.PU.filter((l) => L.srcOf(l)[0] === 'c').length === 3 && L.REST.filter((l) => L.srcOf(l)[0] === 'c').length === 3, '每一句都有三声在小鸟上：只敲正面填不满');
+// ---- 一、钟、管、星的对应
 {
-  // 别的步幅画不出「每根碰一次」又接得上前半颗的星：乱想的规则骗不过去
-  const alt = [];
-  for (let k = 1; k < 12; k++) {
-    const s = Array.from({ length: 6 }, (_, i) => (L.PU[5] + (i + 1) * k) % 12);
-    if (k !== 7 && new Set([...L.PU, ...s]).size === 12) alt.push(k);
-  }
-  ok(alt.length === 0, '接下来六笔若换一种固定步幅，一定会撞上碰过的管：答案唯一');
+  ok(L.BELL_FRONT.join() === '0,2,4,6,8,10', '六口钟正面，从大到小：第 1、3、5、7、9、11 高的管');
+  const birds = [0, 1, 2, 3, 4, 5].map(L.bellSide);
+  ok(birds.join() === '3,5,7,9,11,1' && new Set([...L.BELL_FRONT, ...birds]).size === 12, `六只小鸟：第 ${birds.map((b) => b + 1).join('、')} 高的管；十二声各占一根`);
+  ok(L.QING_LU === 7 && L.bellSide(2) === 7, '玉磬那根管是从高往矮数第八根，第三口钟的小鸟也敲得响它（金钉埋在那里，小鸟是线索）');
+  ok(L.TUBE_H.every((h, i) => !i || h < L.TUBE_H[i - 1]), '十二根管一根比一根矮');
+  // 一声带起两管：钟自己那根，和星上的下一根
+  const seq = L.BELL_FRONT.flatMap((lu) => [lu, L.STAR[(L.STAR.indexOf(lu) + 1) % 12]]);
+  ok(seq.join() === L.STAR.join(), `六口钟从大到小各一下、一声带起两管，正好走完：${seq.map((x) => x + 1).join(' → ')}`);
+  ok(L.STROKES.length === 11 && L.STROKES.every(([a, b]) => (b - a + 12) % 12 === 7) && !L.STROKES.some(([a, b]) => a === L.STAR[11] || b === L.STAR[0]), '十一笔，每笔跨得一样大；从最后一根回到头一根的那一笔没有');
 }
 
-// ---- 第一句：照槽找管
+// ---- 二、金钉、拨杆、曲子
 {
-  const r = play(START, L.PU);
-  ok(r.evs.every((e) => e.kind === 'fit') && r.evs[5].full && r.t.phase === 'star', '六声依次对上，进第二句');
-  const w = L.hear(START, 5);
-  ok(w.ev.kind === 'short' && w.tune === START, '矮了：说矮，进度不动');
-  const m = play(START, [0, 7]).t;
-  ok(L.hear(m, 1).ev.kind === 'long' && L.hear(m, 1).tune === m, '高了：说高，进度不动');
-  ok(play(START, [10, 10, 10, 0, 3, 3, 7, 2, 9, 4, 0, 11]).t.phase === 'star', '中间敲错多少次都不罚');
+  ok(L.TUNE.every(([b, r]) => b >= 0 && b < L.BEATS && r >= 0 && r < L.ROWS), `一圈 ${L.BEATS} 拍，${L.TUNE.length} 颗钉`);
+  ok(new Set(L.TUNE.map((n) => n[1])).size === L.ROWS && L.TUNE.filter((n) => n[1] === L.JADE).length === 1, '七口都用上，玉磬那一行只有一颗钉');
+  const last = L.TUNE.filter(([b]) => b >= L.STAR_BEAT);
+  ok(last.map((n) => n[1]).join() === '0,1,2,3,4,5', '后半句：六口钟从大到小各一下');
+  ok(L.PINS.every((p) => near(L.pinOff(p, L.beatAngle(p.beat)), 0)), '每颗钉都在自己那一拍碰到自己的杆');
+  const rest = Math.min(...L.PINS.map((p) => Math.abs(L.pinOff(p, 0))));
+  ok(rest > L.LIFT_W + L.SCRAPE, `开局、结局停的那个角度，没有一颗钉顶着杆（最近的还差 ${rest.toFixed(1)}°）`);
+  let tight = 360;
+  for (const a of L.PINS) for (const b of L.PINS) if (a !== b && a.row === b.row) tight = Math.min(tight, Math.abs(((a.at - b.at + 540) % 360) - 180));
+  ok(tight > 2 * L.LIFT_W, `同一行的钉最近隔 ${tight.toFixed(1)}°，一颗放下了才轮到下一颗`);
+  const door = Math.min(...L.PINS.map((p) => Math.abs(((p.at - L.DOOR_AT + 540) % 360) - 180)));
+  ok(door > L.DOOR_HALF + 3, `小门那一块没有钉（最近的离门心 ${door.toFixed(1)}°，门半宽 ${L.DOOR_HALF}°）`);
+  ok(!L.atFront(L.DOOR_AT, 0) && Math.abs(L.facing(L.DOOR_AT, 0)) > 100, '开局小门背着人');
+  ok(L.atFront(L.HOLE.at, 0) && L.atFront(L.HOLE.at, L.SCRAPE), '开局方眼朝着人');
 }
 
-// ---- 第二句：接星
-const S0 = { phase: 'star', got: 6, laid: [] };
+// ---- 三、理绳
 {
-  const r = play(S0, L.REST);
-  ok(r.t.phase === 'done' && r.evs[5].judge === 6, '六笔接对：星成');
-  ok(L.tailOf(S0) === 11, '第一笔从第一句最后那根管出发');
-  ok(L.hear(S0, 11).ev.kind === 'same', '原地再敲一下：没有笔，不算');
-  const bad = play(S0, [6, 1, 8, 5, 10, 3]);
-  ok(bad.evs.slice(0, 5).every((e) => e.judge === undefined) && bad.evs[5].judge === 3 && bad.t.laid.join() === '6,1,8', '六笔落完才看；错的那笔起散掉，前面对的留下');
-  ok(L.sweep(play(S0, [6, 4]).t).laid.join() === '6', '点铜盖：扫掉最后一笔');
-  ok(L.sweep(S0) === S0 && L.sweep(START) === START, '没有笔时扫不掉别的（第一句的灰线不动）');
-}
-{
-  // 乱试的上限：每次把「还没碰过的管」挨个放在下一笔上，看留下几笔
-  const rest = [...L.REST].sort((a, b) => a - b);
-  let t = S0;
-  let tries = 0;
-  while (t.phase !== 'done' && tries < 99) {
-    const k = t.laid.length;
-    const free = rest.filter((x) => !t.laid.includes(x));
-    let moved = false;
-    for (const x of free) {
-      if (t.phase === 'done' || t.laid.length > k) break;
-      const others = free.filter((y) => y !== x);
-      // 后面故意倒着填，免得碰巧
-      t = play(t, [x, ...others.reverse()].slice(0, 6 - k)).t;
-      tries++;
-      moved = true;
+  const seen = new Map([[L.HOOKS_START.join(), 0]]);
+  for (const [k, d] of seen) {
+    const h = k.split(',').map(Number);
+    for (let a = 0; a < 7; a++) for (let b = a + 1; b < 7; b++) {
+      const t = L.swapHooks(h, a, b);
+      if (t && !seen.has(t.join())) seen.set(t.join(), d + 1);
     }
-    if (!moved) break;
   }
-  ok(t.phase === 'done' && tries <= 21, `挨个乱试也走得完，最多 21 句（这样试用了 ${tries} 句），没有死局`);
+  ok(seen.get(L.HOOKS_DONE.join()) === 3, `够得着 ${seen.size} 种挂法，最少对调 ${seen.get(L.HOOKS_DONE.join())} 次`);
+  let bad = 0;
+  let most = 0;
+  for (const k of seen.keys()) {
+    let h = k.split(',').map(Number);
+    const p = L.hooksPath(h);
+    most = Math.max(most, p.length);
+    for (const m of p) h = L.swapHooks(h, m.from, m.to) ?? h;
+    if (!L.straight(h)) bad++;
+  }
+  ok(!bad, `从哪种挂法都理得顺，最多再对调 ${most} 次`);
+  const r = L.freeRange(L.HOOKS_START);
+  ok(r.lo < -10 && r.hi > 10 && !L.atFront(L.DOOR_AT, r.lo) && !L.atFront(L.DOOR_AT, r.hi), `绳没理：鼓身只在 ${r.lo.toFixed(0)}° … ${r.hi.toFixed(0)}° 之间推得动，顶住的是第 ${r.loRow + 1}、${r.hiRow + 1} 根杆；小门转不到前面`);
+  ok(L.crossed(L.HOOKS_START).includes(r.hiRow) && L.crossed(L.HOOKS_START).includes(r.loRow), '顶住的那根杆上，挂的正是错绳');
+  let stuck = 0;
+  for (const k of seen.keys()) {
+    const h = k.split(',').map(Number);
+    const q = L.freeRange(h);
+    if (L.straight(h) !== (q.hi === Infinity)) stuck++;
+    for (const p of L.PINS) for (const t of [q.lo, q.hi]) if (Number.isFinite(t) && h[p.row] !== p.row && Math.abs(L.pinOff(p, t)) < 2) stuck++;
+  }
+  ok(!stuck, '绳直了的才放行，错的一定顶住');
 }
 
-// ---- 案面上的灰线
-ok(L.strokesOf(START).length === 0 && L.strokesOf(play(START, L.PU.slice(0, 3)).t).length === 2, '填对两道槽起，案面上有第一笔');
-ok(L.strokesOf(S0).length === 5 && L.strokesOf(play(S0, [6, 1]).t).length === 7, '第一句五笔，第二句接着画');
-ok(JSON.stringify(L.strokesOf(play(S0, L.REST).t)) === JSON.stringify(L.STROKES), '画完就是磬上刻的那颗');
-
-// ---- 读档
-const F = new Set();
-const has = (f) => F.has(f);
-const sc = () => L.sceneFromFlags(has);
-for (const [f, test, msg] of [
-  [L.L6_FLAG.start, (s) => !s.drawer && !s.qingHung && !s.huangzhongUp && s.phase === 'pu' && s.listening, '开局：抽屉关着，听第一句'],
-  [L.L6_FLAG.shu, (s) => s.drawer && !s.listening && s.phase === 'star', '槽满：抽屉开着，敲钟先不记'],
-  [L.L6_FLAG.qingGot, (s) => !s.drawer && s.qingInHand && !s.listening, '拿了磬：还不记，随便试'],
-  [L.L6_FLAG.qing, (s) => s.qingHung && !s.qingInHand && s.listening, '挂上磬：开始接星'],
-  [L.L6_FLAG.sheng, (s) => s.huangzhongUp && s.qingHung && !s.listening && s.phase === 'done', '星成'],
-]) {
-  F.add(f);
-  ok(test(sc()), '读档 · ' + msg);
-  const h = L.hintsL6(has);
-  ok(f === L.L6_FLAG.sheng ? h.length === 0 : h.length > 1, '提示 · ' + (h[0] ?? '没有'));
-}
+// ---- 四、整关走一遍（play.mjs）
 {
-  const at = (...f) => L.sceneFromFlags((k) => f.includes(k));
-  const pu = at('l6_start');
-  const st = at('l6_start', 'l6_shu', 'l6_qing_got', 'l6_qing');
-  ok(L.resumeTune(pu, { phase: 'pu', got: 3, laid: [] }).got === 3, '填到一半接着填');
-  ok([null, {}, [], { phase: 'pu', got: 9 }, { phase: 'shu', slots: [4, 7] }, { phase: 'star', laid: [6] }].every((v) => L.resumeTune(pu, v).got === 0), '坏档、旧档：从第一道槽来');
-  ok(L.resumeTune(st, { phase: 'star', got: 6, laid: [6, 1, 9] }).laid.join() === '6,1,9', '星画到一半接着画');
-  ok([null, { phase: 'sheng', slots: [7] }, { phase: 'star', laid: [12] }, { phase: 'star', laid: [11] }, { phase: 'star', laid: [6, 1, 8, 3, 10, 5] }].every((v) => L.resumeTune(st, v).laid.length === 0), '坏档、旧档、满六笔的档：从第二句开头来');
-  // 旧版的档：拿过谱牍、翻过背面的标记还在，不影响
-  ok(at('l6_start', 'l6_slip', 'l6_back').phase === 'pu', '旧版的标记不碍事');
-  ok(at('l6_start', 'l6_shu', 'l6_qing_got', 'l6_sheng').qingHung, '旧档没挂磬就通关：磬算挂着');
+  const { explore, done, has, now, keyOf } = await import('./play.mjs');
+  const all = explore();
+  const ends = [...all.values()].filter((n) => done(n.s)).sort((a, b) => a.path.length - b.path.length);
+  ok(ends.length > 0, `整关 ${all.size} 个状态，走得到结局；最短 ${ends[0]?.path.length} 下：${ends[0]?.path.join('、')}`);
+  const back = new Map([...all.keys()].map((k) => [k, []]));
+  for (const [k, n] of all) for (const t of n.next) back.get(t).push(k);
+  const good = new Set(ends.map((n) => keyOf(n.s)));
+  for (const k of good) for (const p of back.get(k)) good.add(p);
+  ok(good.size === all.size, `没有死局（${all.size - good.size}）`);
+  let bare = 0;
+  const thin = [];
+  for (const n of all.values()) {
+    if (done(n.s)) continue;
+    const h = has(n.s);
+    const tasks = L.openTasks(h, now(n.s));
+    if (!tasks.length) bare++;
+    // 三条线（哑钟到叶轮、兽头到金钉、理绳）里还有两条没做完，就至少有两处能动手
+    const lines = [!h(L.fixed('ye6')), !h(L.fixed('ding6')), !L.straight(n.s.hooks)].filter(Boolean).length;
+    if (lines >= 2 && tasks.length < 2) thin.push(n.path.join('、'));
+    // 三条线都做完、槌还没装：还能一边拨钟一边找门
+  }
+  ok(!bare, `每一步都有提示（缺 ${bare}）`);
+  ok(!thin.length, `三条线汇合以前，任何时候至少两处能动手${thin.length ? `，不够的：${thin.slice(0, 4).join(' ｜ ')}` : ''}`);
+  const s0 = L.openTasks((k) => k === 'l6_start', { hooks: L.HOOKS_START, turn: 0, rang: 0, stand: 0 });
+  ok(s0.map((t) => t.id).join() === 'cloth,horns,cords', `开局三处能动手：${s0.map((t) => t.id).join('、')}`);
 }
 
-// ---- 提示和白话
+// ---- 五、炉子和存档
 {
-  F.clear();
-  F.add(L.L6_FLAG.start);
-  const a = L.hintsL6(has);
-  for (const f of [L.L6_FLAG.shu, L.L6_FLAG.qingGot, L.L6_FLAG.qing]) F.add(f);
-  const b = L.hintsL6(has);
-  const all = [...a, ...b].join('');
-  ok(L.LU.every((n) => !all.includes(n)) && !/[宫商徵羽]|三分|隔八|相生/.test(all), '提示里没有律名、五声、口诀');
-  ok(a[2] === L.PU_HINT3 && a[2].includes('第一口正面、第三口小鸟、第二口正面、第四口小鸟、第三口正面、第五口小鸟'), a[2]);
-  ok(b[2] === L.STAR_HINT3 && b[2].includes('第四口正面、第六口小鸟、第五口正面、第一口小鸟、第六口正面、第二口小鸟'), b[2]);
+  ok(L.blurAt(L.FOCUS) === 0 && L.blurAt(0) === 1 && L.blurAt(0.3) > L.blurAt(0.5) && L.blurAt(1) > L.blurAt(0.7), '小铜架往前推，光斑一路缩成一点，推过了又散开');
+  {
+    // 小铜架从头推到尾、再拉回来，每一处的字都和画面上那片光一样大
+    const seen = [];
+    const size = {};
+    for (let i = 0; i <= 1000; i++) {
+      const v = i / 1000;
+      const st = L.focusStep(v);
+      if (seen.at(-1) !== st) seen.push(st);
+      (size[st] ??= []).push(L.spotAt(v));
+    }
+    const lo = (k) => Math.min(...size[k]);
+    const hi = (k) => Math.max(...size[k]);
+    ok(seen.join() === L.FOCUS_STEPS.join() && seen.every((k) => L.FOCUS_SAY[k]), `小铜架推一趟，说法依次是：${seen.map((k) => L.FOCUS_SAY[k].split(/[，。]/)[0]).join(' ｜ ')}`);
+    ok(hi('dot') < lo('near') + 1e-9 && hi('near') <= lo('mid') && hi('mid') <= lo('far') && hi('dot') < lo('past') + 1e-9 && hi('past') <= lo('over'), '说得越小，画面上的光斑就越小，前后两头都是');
+    ok(hi('near') < 0.2 && hi('past') < 0.2 && lo('far') > 0.38 && lo('mid') > hi('near') && lo('over') > hi('past'), `「一个亮点」最大 ${hi('near').toFixed(2)}，「一大片」最小 ${lo('far').toFixed(2)}`);
+    ok(['near', 'dot'].every((k) => /点/.test(L.FOCUS_SAY[k])) && !['far', 'mid', 'over'].some((k) => /亮点|白点/.test(L.FOCUS_SAY[k])) && /散开/.test(L.FOCUS_SAY.over), '光还是一片的时候，字里不说「点」；只有推过了头才说「又散开」');
+    ok(size.near.every((w) => w < L.spotAt(L.FOCUS - L.SMOKE_TOL)), '说「冒烟」的地方，火绒真在冒烟');
+  }
+  const m = L.migrateL6({ l6_start: true, l6_shu: true, l6_tune: { phase: 'star' }, l6_qing_got: true, l5_finale: true }, ['lens', 'qing']);
+  ok(m && m.flags.l6_start && m.flags.l5_finale && !('l6_shu' in m.flags) && !('l6_tune' in m.flags) && m.items.join() === 'lens', '旧版做到一半：从这一关开头做起，镜子还在');
+  const d = L.migrateL6({ l6_start: true, l6_sheng: true, l6_finale: true, l7_start: true }, ['lens', 'xin']);
+  ok(d && L.PARTS.every((p) => d.flags[L.fixed(p)]) && d.flags.l7_start && !d.flags.l6_sheng && d.items.join() === 'lens,xin', '旧版通了关：全部补齐，后面的关不动');
+  ok(L.migrateL6(d.flags, d.items) === null && L.migrateL6({ l6_start: true }, []) === null, '换过一次就不再换；新开局不动');
+  ok(L.readHooks([6, 5, 4, 3, 2, 1, 0]).join() === L.HOOKS_START.join() && L.readHooks([0, 1, 3, 5, 4, 2, 6]).join() === '0,1,3,5,4,2,6' && L.readHooks('x').join() === L.HOOKS_START.join(), '坏的绳序回到开局');
+  ok(L.readTurn(90, false, L.HOOKS_DONE) === 0 && L.readTurn(90, true, L.HOOKS_START) < 40 && L.readTurn(90, true, L.HOOKS_DONE) === 90 && L.readTurn(NaN, true, L.HOOKS_DONE) === 0, '鼓身的角度读回来，过不了的地方过不去');
 }

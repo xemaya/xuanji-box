@@ -1,77 +1,111 @@
-// 第二关纯逻辑自检（G2）。仓库没有测试框架，直接跑：node docs/levels/L2/logic.check.mjs
-import assert from 'node:assert/strict';
+// 第二关纯逻辑自检。仓库没有测试框架，直接跑：node docs/levels/L2/logic.check.mjs（npm test 也会跑）
 const L = await import('../../../src/game/level2/logic.ts');
-let n = 0; const t = (name, f) => { f(); n++; console.log('ok', name); };
+const ok = (c, m) => {
+  console.log((c ? '✓ ' : '✗ ') + m);
+  if (!c) process.exitCode = 1;
+};
+const F = L.L2_FLAG;
 
-t('螺柱：开局不平、拧到头返回 null', () => {
-  assert.equal(L.isLevel(L.SCREW_START), false);
-  assert.equal(L.twistScrew([6,0,0,0], 0, 1), null);
-  assert.deepEqual(L.twistScrew(L.SCREW_START, 0, -1), [4,2,2,4]);
-});
-t('洛书：开局亮四条过中宫的线；八个解都认', () => {
-  assert.equal(L.litLines(L.LUOSHU_START).length, 4);
-  let sols = 0;
-  const perm = (a, k = 0) => { if (k === 9) { if (L.luoshuSolved(a)) sols++; return; } for (let i = k; i < 9; i++) { [a[k], a[i]] = [a[i], a[k]]; perm(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } };
-  perm(L.LUOSHU_START.slice());
-  assert.equal(sols, 8);
-  assert.ok(L.luoshuSolved([4,9,2,3,5,7,8,1,6]));
-});
-t('洛书：任何一次交换都不会让开局的亮线变多（复核说的平台）', () => {
-  const base = L.litLines(L.LUOSHU_START).length;
-  for (let i = 0; i < 9; i++) for (let j = i + 1; j < 9; j++) assert.ok(L.litLines(L.swapTiles(L.LUOSHU_START, i, j)).length <= base);
-});
-t('三环：开局摆法合法、光一道也没穿过；动外环之前里面不动', () => {
-  assert.ok(L.ringsValid(L.RING_START));
-  assert.equal(L.lightThrough(L.RING_START), 0);
-  assert.deepEqual(L.turnRings(L.RING_START, 1).slice(1), L.RING_START.slice(1));
-});
-t('三环：设计里的三笔解得开（顺 14、逆 13、顺 3），先往另一边也行', () => {
-  const play = (ds) => ds.reduce((s, d) => L.turnRings(s, d), L.RING_START);
-  assert.deepEqual(play([-14, 13, -3]).map(L.ringOff), [0, 0, 0]);
-  assert.equal(L.lightThrough(play([26, -11, 5])), 3);
-});
-t('三环：先对外环、再往里带，外环的缺口就走开了（顺手的做法走不通）', () => {
-  let s = L.turnRings(L.RING_START, -L.RING_START[0]);
-  assert.equal(L.lightThrough(s), 1);
-  for (const d of [1, -1]) { let t = s; do t = L.turnRings(t, d); while (L.ringOff(t[1])); assert.notEqual(L.ringOff(t[0]), 0); }
-});
-t('三环：没有坏档——任何停法三笔以内都解得开，两笔以内解不开开局', () => {
-  const key = (s) => [((s[0] % 24) + 24) % 24, s[1] - s[0], s[2] - s[1]].join();
-  const strokes = (s) => { const o = []; for (const g of [1, -1]) { let t = s; for (let i = 0; i < 48; i++) { t = L.turnRings(t, g); o.push(t); } } return o; };
-  const reach = (s, n) => { let edge = [s]; const seen = new Set([key(s)]); if (L.lightThrough(s) === 3) return 0; for (let k = 1; k <= n; k++) { const next = []; for (const e of edge) for (const t of strokes(e)) { if (L.lightThrough(t) === 3) return k; if (!seen.has(key(t))) { seen.add(key(t)); next.push(t); } } edge = next; } return 99; };
-  assert.equal(reach(L.RING_START, 3), 3);
-  let worst = 0;
-  for (let o = 0; o < 24; o += 5) for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) { const m = o + L.RING_LO[0] + a; worst = Math.max(worst, reach([o, m, m + L.RING_LO[1] + b], 4)); }
-  assert.ok(worst <= 3, `最多 ${worst} 笔`);
-});
-t('三环：红齿不会碰到挡条里头（齿的位置和空程是同一套数）', () => {
+// ---- 一、螺柱
+{
+  ok(!L.isLevel(L.SCREW_START), '开局不平');
+  ok(L.twistScrew([6, 0, 0, 0], 0, 1) === null && L.twistScrew(L.SCREW_START, 0, -1).join() === '4,2,2,4', '拧到头就停；一根只管自己');
+  ok(L.isLevel(L.SCREWS_DONE), '通关以后是平的');
+}
+
+// ---- 二、三道环
+{
+  const s0 = L.RING_START;
+  const lock = { mid: true, outer: true };
+  ok(L.ringsValid(s0) && L.lightThrough(s0) === 0 && !L.pearlOut(s0) && !L.tongueFree(s0), `开局 ${s0.join('/')}：光一道没过，珠子藏着，铜舌压着`);
+  const span = (s, hold) => [-99, 99].map((d) => L.turnCrank(s, d, hold));
+  const [a, b] = span(s0, lock);
+  ok(a.jam === 'mid' && b.jam === 'mid' && b.to[0] - a.to[0] === L.RING_FREE[0], `银销在：内环只能在 ${a.to[0]}…${b.to[0]} 之间摇，两头都顶住中环`);
+  ok(a.to[0] < L.LOW_AT && L.LOW_AT < b.to[0] && Math.abs(s0[0] - L.LOW_AT) >= 4, `珠子在这一段里取得到（第 ${L.LOW_AT} 格，离开局 ${Math.abs(s0[0] - L.LOW_AT)} 格）`);
+  const half = { mid: false, outer: true };
+  const [c, d] = span(s0, half);
+  ok(c.jam === 'outer' && d.jam === 'outer', `银销拔了、龙没松：中环在 ${c.to[1]}…${d.to[1]} 之间，两头都顶住外环`);
+  ok(c.to[1] < L.TONGUE_AT && L.TONGUE_AT < d.to[1] && c.to[0] < L.LOW_AT && L.LOW_AT < d.to[0], '这时珠子、铜舌都还够得着');
+  // 一格一格摇，和一把摇到底，停的地方一样；锁着的那道一动不动
+  let s = s0;
+  for (let i = 0; i < 40; i++) s = L.turnCrank(s, 1, half).to;
+  ok(s.join() === d.to.join() && s[2] === s0[2], '一格一格摇和一把摇到底是一回事');
+  ok(L.turnCrank(s0, 0.4, lock).to.join() === `${s0[0] + 0.4},${s0[1]},${s0[2]}`, '半格也算数，空程里只动内环');
+  // 拨齿和空程是同一套数
   for (const k of [0, 1]) {
-    const [a, b] = L.stopArc(k);
-    const lo = L.FINGER_AT - (L.RING_LO[k] + L.RING_FREE[k]) - L.FINGER_HALF, hi = L.FINGER_AT - L.RING_LO[k] + L.FINGER_HALF;
-    assert.equal(hi, a); assert.equal(lo + 24, b);
-    assert.ok(a > 0.6 && b < 23.4, '挡条不能盖住缺口');
+    const [p, q] = L.stopArc(k);
+    const reach = [L.FINGER_AT[k] - L.RING_LO[k] - L.RING_FREE[k] - L.FINGER_HALF, L.FINGER_AT[k] - L.RING_LO[k] + L.FINGER_HALF];
+    ok(Math.abs(reach[1] - p) < 1e-9 && Math.abs(reach[0] + L.RING_N - q) < 1e-9 && p > 0.6 && q < 23.4, `第 ${k + 1} 根挡条 ${p}…${q}，拨齿扫不进去，也不盖住缺口`);
   }
-});
-t('三环：存坏了的摆法不认', () => {
-  for (const bad of [[0, 9, 9], [0, 0], [0, 0, 0.5], [0, -4, -4]]) assert.equal(L.ringsValid(bad), false);
-});
-t('读档：旧存档取过玉衡就当屉已开', () => {
-  const has = (f) => ['got_yuheng', 'l2_level', 'l2_water'].includes(f);
-  const sc = L.sceneFromFlags(has);
-  assert.ok(sc.drawerOpen && sc.level && !sc.coreIn);
-});
-t('提示：每一处三档，顺序对', () => {
-  const run = (flags, screws) => L.hintsL2((f) => flags.includes(f), screws);
-  assert.equal(run([]).length, 3);
-  assert.match(run(['l2_water'], L.SCREW_START)[2], /刻着「子」的那一头高了 3 格/);
-  assert.match(run(['l2_water', 'l2_level'])[0], /纵横十五/);
-  const F = ['l2_water','l2_level','l2_luoshu','got_yuheng','got_page','l2_core','l2_tube'];
-  const at = (rings) => L.hintsL2((f) => F.includes(f), undefined, '', rings);
-  assert.match(at(L.RING_START)[1], /倒过来/);
-  assert.match(at(L.RING_START)[2], /先管最里面/);
-  assert.match(at([-10, -5, 0])[2], /反着转外环/);
-  assert.match(at([3, 0, 0])[2], /再反过来/);
-  assert.deepEqual(run(['l2_rings']), []);
-  assert.deepEqual(run(['l2_finale']), []);
-});
-console.log(`${n} 组全过`);
+  // 三道都松了：哪一种停法都解得开，三笔以内
+  let n = 0;
+  let bad = 0;
+  let worst = 0;
+  let strokes = 0;
+  for (let i = 0; i < L.RING_N; i++)
+    for (let r = 0; r <= L.RING_FREE[0]; r++)
+      for (let u = 0; u <= L.RING_FREE[1]; u++) {
+        const m = i + L.RING_LO[0] + r;
+        const path = L.crankPath([i, m, m + L.RING_LO[1] + u], L.FREE, (t) => L.lightThrough(t) === 3);
+        n++;
+        if (!path) bad++;
+        else {
+          worst = Math.max(worst, path.reduce((x, y) => x + Math.abs(y), 0));
+          strokes = Math.max(strokes, path.length);
+        }
+      }
+  ok(!bad && strokes <= 3, `${n} 种停法都穿得过去：最多 ${strokes} 笔、${worst} 格（${(worst / 24).toFixed(1)} 圈）`);
+  // 反着做：先把内环对好，再去带中环、外环，内环就走开了
+  const inner = L.turnCrank(s0, -s0[0]).to;
+  ok(L.ringsFacing(inner)[0], '先对内环……');
+  for (const g of [1, -1]) {
+    let t = inner;
+    while (!L.ringsFacing(t)[2] || t.join() === inner.join()) t = L.turnCrank(t, g).to;
+    ok(!L.ringsFacing(t)[0], `……再${g > 0 ? '逆' : '顺'}着去带外环，内环的缺口走开了，走不通，但随时能重来`);
+  }
+}
+
+// ---- 三、整关走一遍（play.mjs）
+{
+  const { explore, done, has, now, keyOf, pathTo } = await import('./play.mjs');
+  const all = explore();
+  const ends = [...all].filter(([, n]) => done(n.s)).sort((a, b) => a[1].deep - b[1].deep);
+  ok(ends.length > 0, `整关 ${all.size} 个状态，走得到结局；最短的一条：${pathTo(all, ends[0][0]).join('、')}`);
+  const back = new Map([...all.keys()].map((k) => [k, []]));
+  for (const [k, n] of all) for (const t of n.next) back.get(t).push(k);
+  const good = new Set(ends.map(([k]) => k));
+  for (const k of good) for (const p of back.get(k)) good.add(p);
+  ok(good.size === all.size, `没有死局（${all.size - good.size}）`);
+  // 两条线（扶正它 → 曲柄 → 火珠 → 外环；青珠 → 铜钩 → 中环）都没做完的时候，至少两处能动手
+  let bare = 0;
+  const thin = [];
+  for (const [k, n] of all) {
+    if (done(n.s)) continue;
+    const h = has(n.s);
+    const tasks = L.openTasks(h, now(n.s));
+    if (!tasks.length) bare++;
+    if (tasks.length < 2 && !h(L.fixed('zhu2')) && !h(F.pin)) thin.push(pathTo(all, k).join('、'));
+    if (tasks.some((t) => t.hint.some((x) => !x || /undefined|NaN/.test(x)))) bare++;
+  }
+  ok(!bare, `每一步都有提示（缺 ${bare}）`);
+  ok(!thin.length, `两条线都没做完的时候，至少两处能动手${thin.length ? `，不够的：${thin.slice(0, 4).join(' ｜ ')}` : ''}`);
+  // 照第三档一路做到底
+  let s = all.get([...all.keys()][0]).s;
+  ok(L.openTasks(has(s), now(s)).length >= 3, `开局 ${L.openTasks(has(s), now(s)).length} 处能动手`);
+  ok(keyOf(s).startsWith('got_xuanji'), '璇玑随第一关带进来');
+}
+
+// ---- 四、存档
+{
+  const half = L.migrateL2({ l2_start: true, got_xuanji: true, got_ewer: true, l2_water: true, l2_level: true, l2_luoshu: true, got_yuheng: true, got_page: true, l2_core: true, l2_screws: [2, 4, 2, 4] }, ['lens', 'yuheng', 'page']);
+  ok(half && half.items.join() === 'lens,xuanji' && half.flags.l2_start && !half.flags.l2_level && !half.flags.got_page && !half.flags.l2_screws, '旧版做到一半：从这一关开头做起，璇玑回到手里');
+  const late = L.migrateL2({ l2_start: true, l2_finale: true, l2_rings: true, l2_tiles: [4], l3_start: true, got_page: true }, ['lens', 'page', 'guan3']);
+  ok(late && L.PARTS.every((p) => late.flags[L.fixed(p)]) && late.flags.l3_start && !late.flags.l2_tiles && late.items.join() === 'lens,guan3', '旧版通了关：全部补齐，后面的关不动，残页清掉');
+  const lit = L.migrateL2({ l2_start: true, l2_tube: true, l2_rings: true }, ['lens']);
+  ok(lit && lit.flags.l2_finale, '旧版三口对齐以后关掉的，算走完了');
+  ok(L.migrateL2(late.flags, late.items) === null && L.migrateL2(half.flags, half.items) === null && L.migrateL2({ l2_start: true, got_xuanji: true }, ['xuanji']) === null && L.migrateL2({ l1_x: true }, ['letter']) === null, '换过一次就不再换；新开局、第一关里不动');
+  const h = (...f) => (k) => f.includes(k);
+  ok(L.readRings([-7, -8, -16], h()).join() === '-7,-8,-16' && L.readRings([0, 0, 0], h()).join() === L.RING_START.join() && L.readRings([0, 0], h(F.pin)).join() === L.RING_START.join(), '坏的存值回到开局；锁着的环不许挪过');
+  ok(L.readRings([5, 5, 0], h(F.pin, L.fixed('zhu2'))).join() === '5,5,0' && L.readRings(null, h(F.finale)).join() === '0,0,0', '松了的照存的摆；通了关三口对着月光');
+  ok(L.readScrews([9, 1, 1, 1], false).join() === L.SCREW_START.join() && L.isLevel(L.readScrews([1, 2, 3, 4], true)), '调平了的一定是平的');
+}

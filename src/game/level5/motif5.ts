@@ -3,7 +3,7 @@ import type { Pic } from './logic';
 /**
  * 两面镜背上的画（2026-12-22 小改：铭文换成花鸟纹）。镜背、光影、玉上刻的都是这一份，所以花正、大小对的时候，光正好落进刻槽。
  *
- * 日（透光镜）= 一只飞鸟顺时针绕一圈，头在右上，长尾拖满一圈；月（昭明镜）= 一枝花，花头在右上，枝子绕回来。
+ * 日（透光镜）= 一只长尾鸟落在枝头的样子，头在右上，两只爪子伸直了，长尾从左边垂下来兜一圈；月（昭明镜）= 一枝花，花头在右上，枝子绕回来。
  * 铜镜不透光，背上不是画，是一圈圈水纹（mirrors5.ts 的 rippleCast）。
  * 各只有一个「头」，不是一圈重复的小图案：转多少度也变不成反的，读不成「转歪了」。
  *
@@ -24,14 +24,15 @@ const at = (th: number, r: number): [number, number] => [r * Math.sin(th * D), -
 const mix = (a: number, b: number, c: number, d: number, t: number) =>
   0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
 
-/** 一条带子：中线过各点（θ, ρ, 半宽），两头照半宽收 */
-function ribbon(pts: readonly P3[], n = 14): Path2D {
+/** 一条带子：中线过各点（θ, ρ, 半宽），两头照半宽收。给了 xy 就照直角坐标走 */
+function ribbon(pts: readonly P3[], n = 14, xy?: readonly P3[]): Path2D {
   const line: [number, number, number][] = [];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const q = [pts[Math.max(0, i - 1)], pts[i], pts[i + 1], pts[Math.min(pts.length - 1, i + 2)]];
+  const src = xy ?? pts;
+  for (let i = 0; i + 1 < src.length; i++) {
+    const q = [src[Math.max(0, i - 1)], src[i], src[i + 1], src[Math.min(src.length - 1, i + 2)]];
     for (let k = i ? 1 : 0; k <= n; k++) {
       const v = [0, 1, 2].map((j) => mix(q[0][j], q[1][j], q[2][j], q[3][j], k / n));
-      line.push([...at(v[0], v[1]), Math.max(0, v[2])]);
+      line.push([...(xy ? ([v[0], v[1]] as [number, number]) : at(v[0], v[1])), Math.max(0, v[2])]);
     }
   }
   const p = new Path2D();
@@ -69,55 +70,64 @@ const leaf = (a: readonly [number, number], b: readonly [number, number], w: num
   return p;
 };
 
+/** 直角坐标的一条带子：[x, y, 半宽]，x 往右、y 往下，圆心在原点 */
+const band = (pts: readonly P3[]): Path2D => ribbon([], 14, pts);
+
+/** 鸟的两只爪子踩在哪儿（ρ 坐标，x 往右、y 往下）。盖里那根银枝照这个画（paint5.ts 的 perch） */
+export const CLAWS: readonly (readonly [number, number])[] = [[0.03, -0.33], [0.27, -0.345]];
+
+/**
+ * 一只长尾的鸟，刚落到枝上：头朝右，胸挺着，翅还半张，两只脚伸直了踩下来；三根长翎从左边垂下去，绕着镜边兜一圈。
+ * 当中空着给镜钮。
+ */
 function bird(): Motif {
   const solid: Path2D[] = [];
   const cut: [Path2D, number][] = [];
-  // 身子：尾根 → 胸 → 颈 → 头 → 喙
-  solid.push(ribbon([[-22, 0.9, 0.03], [-6, 0.895, 0.08], [10, 0.885, 0.12], [23, 0.88, 0.105], [34, 0.905, 0.06], [41, 0.955, 0.052], [48, 0.985, 0.068], [54, 0.975, 0.042], [58, 0.96, 0.02], [63, 0.94, 0]]));
-  // 冠羽三根，往后飘
-  for (const [th, r, w] of [
-    [30, 1.12, 0.02],
-    [27, 1.07, 0.018],
-    [37, 1.145, 0.018],
-  ])
-    solid.push(leaf([46.5, 1.03], [th, r], w, 0.14));
-  // 上翅、下翅：几片长羽从肩上往后掠开，羽和羽之间刻开一道
-  const wing = (root: readonly [number, number], tips: readonly (readonly [number, number, number])[], bend: number) => {
-    for (const [i, [th, r, w]] of tips.entries()) {
-      solid.push(leaf(root, [th, r], w, bend));
-      if (i) {
-        const q = tips[i - 1];
-        const a = at(root[0] - 7, root[1]);
-        const [bx, by] = [0, 1].map((k) => (at(th, r)[k] + at(q[0], q[1])[k]) / 2);
-        const [dx, dy] = [bx - a[0], by - a[1]];
-        const p = new Path2D();
-        p.moveTo(a[0] + dx * 0.18, a[1] + dy * 0.18);
-        p.quadraticCurveTo(a[0] + dx * 0.5 - dy * bend, a[1] + dy * 0.5 + dx * bend, bx, by);
-        cut.push([p, 0.017]);
-      }
-    }
-  };
-  wing([28, 0.93], [[14, 1.14, 0.06], [0, 1.15, 0.062], [-14, 1.145, 0.06], [-28, 1.115, 0.056], [-41, 1.06, 0.05]], -0.1);
-  wing([25, 0.84], [[6, 0.635, 0.052], [-10, 0.635, 0.054], [-26, 0.66, 0.052], [-40, 0.715, 0.046]], 0.1);
-  // 尾：三根长翎，一根长、两根短，梢上各一只眼
+  const P = (x: number, y: number): [number, number] => [Math.atan2(x, -y) / D, Math.hypot(x, y)];
+  const quill = (a: readonly [number, number], b: readonly [number, number], w: number, bend: number) => leaf(P(...a), P(...b), w, bend);
+  const nick = (pts: readonly (readonly [number, number])[], w: number) => cut.push([band(pts.map(([x, y]) => [x, y, 0.001] as const)), w]);
+  // 尾：三根长翎，梢上各一只眼
   const tails: P3[][] = [
-    [[-18, 0.9, 0.036], [-55, 0.89, 0.044], [-95, 0.865, 0.05], [-140, 0.91, 0.05], [-185, 0.865, 0.046], [-222, 0.905, 0.038], [-247, 0.885, 0.026]],
-    [[-18, 0.93, 0.026], [-48, 1.0, 0.034], [-82, 1.045, 0.042], [-120, 1.01, 0.04], [-155, 1.05, 0.03]],
-    [[-18, 0.87, 0.026], [-48, 0.78, 0.034], [-82, 0.72, 0.042], [-120, 0.76, 0.04], [-155, 0.715, 0.03]],
+    [[-0.3, -0.7, 0.045], [-0.56, -0.66, 0.05], [-0.8, -0.42, 0.056], [-0.9, 0.0, 0.056], [-0.76, 0.46, 0.052], [-0.42, 0.78, 0.048], [0.02, 0.9, 0.042], [0.46, 0.76, 0.034], [0.76, 0.42, 0.022]],
+    [[-0.3, -0.74, 0.03], [-0.62, -0.78, 0.036], [-0.92, -0.5, 0.044], [-1.045, -0.06, 0.044], [-0.96, 0.36, 0.034]],
+    [[-0.28, -0.66, 0.03], [-0.52, -0.54, 0.036], [-0.69, -0.28, 0.042], [-0.72, 0.06, 0.04], [-0.6, 0.38, 0.03]],
   ];
   for (const t of tails) {
-    solid.push(ribbon(t));
-    const [th, r] = t[t.length - 1];
-    const e = at(th - 4, r);
+    solid.push(band(t));
+    const [x1, y1] = t[t.length - 1];
+    const [x0, y0] = t[t.length - 2];
+    const l = Math.hypot(x1 - x0, y1 - y0);
+    const e: [number, number] = [x1 + ((x1 - x0) / l) * 0.06, y1 + ((y1 - y0) / l) * 0.06];
     solid.push(dot(...e, 0.092));
     cut.push([dot(...e, 0.052), 0.022]);
-    cut.push([ribbon(t.map(([a, b]) => [a, b, 0.001] as const)), 0.012]);
+    cut.push([band(t.map(([x, y]) => [x, y, 0.001] as const)), 0.012]);
   }
-  // 眼、颈上一道圈、翅根一道
-  const eye = at(49.5, 1.0);
-  cut.push([dot(...eye, 0.011), 0.022]);
-  cut.push([ribbon([[32, 0.82, 0.001], [34.5, 0.905, 0.001], [33, 0.98, 0.001]]), 0.016]);
-  return { solid, cut, rims: [0.61, 1.17] };
+  // 两只脚：腿、朝前三趾、朝后一趾，趾尖往下弯，扣着枝子
+  for (const [i, [x, y]] of CLAWS.entries()) {
+    solid.push(band([[x + 0.035 - i * 0.02, y - 0.24, 0.05], [x + 0.012, y - 0.12, 0.027], [x, y, 0.024]]));
+    for (const [dx, dy] of [[0.1, 0.05], [0.055, 0.082], [-0.075, 0.06]]) solid.push(band([[x, y - 0.012, 0.022], [x + dx * 0.72, y + dy * 0.2, 0.021], [x + dx, y + dy, 0.006]]));
+  }
+  // 半张着的翅：肩上往后上方掠开五片长羽，底下压三片短的
+  const wing = (root: readonly [number, number], tips: readonly (readonly [number, number, number])[], bend: number) =>
+    tips.forEach(([x, y, w], i) => {
+      solid.push(quill(root, [x, y], w, bend));
+      if (!i) return;
+      const [px, py] = tips[i - 1];
+      const m = [(x + px) / 2, (y + py) / 2];
+      nick([[root[0] + (m[0] - root[0]) * 0.3, root[1] + (m[1] - root[1]) * 0.3], [root[0] + (m[0] - root[0]) * 0.65, root[1] + (m[1] - root[1]) * 0.65 - 0.012], [m[0], m[1]]], 0.016);
+    });
+  wing([0.27, -0.82], [[0.1, -1.14, 0.056], [-0.09, -1.14, 0.06], [-0.27, -1.1, 0.06], [-0.44, -1.03, 0.058], [-0.58, -0.93, 0.052]], -0.08);
+  // 身子：尾根 → 背 → 胸 → 颈 → 头 → 喙
+  solid.push(band([[-0.42, -0.69, 0.02], [-0.26, -0.7, 0.085], [-0.02, -0.69, 0.155], [0.2, -0.69, 0.175], [0.36, -0.745, 0.128], [0.445, -0.83, 0.086], [0.52, -0.895, 0.092], [0.595, -0.9, 0.064], [0.65, -0.878, 0.026], [0.735, -0.825, 0]]));
+  // 收着的里翅，盖在身上：三片
+  for (const [i, [x, y]] of ([[-0.3, -0.76], [-0.27, -0.68], [-0.2, -0.61]] as const).entries()) nick([[0.24 - i * 0.02, -0.7 + i * 0.035], [0.02 - i * 0.02, -0.66 + i * 0.035], [x + 0.06, y + 0.02]], 0.016);
+  nick([[0.24, -0.79], [0.29, -0.7], [0.2, -0.6]], 0.018);
+  // 冠羽三根，往后飘
+  for (const [x, y, w] of [[0.31, -1.09, 0.024], [0.24, -1.02, 0.021], [0.4, -1.105, 0.021]] as const) solid.push(quill([0.53, -0.945], [x, y], w, 0.16));
+  // 眼、颈圈
+  cut.push([dot(0.56, -0.912, 0.011), 0.022]);
+  nick([[0.34, -0.865], [0.41, -0.805], [0.48, -0.75]], 0.016);
+  return { solid, cut, rims: [0.24, 1.17] };
 }
 
 function sprig(): Motif {

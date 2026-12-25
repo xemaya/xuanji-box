@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import type { Ctx } from '../ctx';
 import { canvasTex } from '../mats';
 import { lowSun } from '../study';
+import { GAP_X, GAP_Z } from './size6';
 
 /**
  * 第六关自己的一处位置：书斋北侧（-Z），书案后方靠北墙（WORLD「书斋里有什么」）。
- * 钟磬架立在地上，候气案摆在架前，谱架在架脚右前方。架后不补墙：书斋四壁那一圈失焦的书房画（room.ts）
+ * 钟磬架立在地上，鼓身摆在架前，中间一排拨杆和绳把它们连起来。架后不补墙：书斋四壁那一圈失焦的书房画（room.ts）
  * 就是背景，和第一关同一个房间、同一种纵深（G3 美术评审：补的平墙像空舞台）。脚下就是书斋的方砖地；
  * 斜阳的光斑、钟和钟架的影子落在书架和砖上（study.ts 的 lowSun）。
  *
@@ -15,12 +16,8 @@ import { lowSun } from '../study';
 export const FLOOR = -9;
 /** 钟磬架脚下的中心 */
 export const RACK = new THREE.Vector3(0, FLOOR, -34);
-/** 候气案（地面中心） */
-export const QI = new THREE.Vector3(0.4, FLOOR, -27.4);
-/** 谱架（地面中心），在架脚右边 */
-export const PU_AT = new THREE.Vector3(9.0, FLOOR, -30.2);
-/** 竖屏手机上装不下这么宽：谱架挪到圆案前面 */
-export const PU_TALL = new THREE.Vector3(0.4, FLOOR, -21.8);
+/** 鼓身（地面中心）：连着上头的圆案、底下的叶轮和小炉 */
+export const QI = new THREE.Vector3(RACK.x - GAP_X, FLOOR, RACK.z - GAP_Z);
 
 /**
  * 斜阳：未初 → 未末。窗在 +X（西）、偏南。光斑罩住整架钟磬（ART 三·4：画面最亮的是主角器物），
@@ -103,8 +100,6 @@ export interface Station6 {
    * 斜阳 sun 和光柱 shaft 不碰（第七关以后归后面的关管）；钟架、候气案的模型照样露着
    */
   night8(): void;
-  /** 谱架挪了地方（竖屏）：它那盏灯跟着走 */
-  lampAt(p: THREE.Vector3): void;
 }
 
 export function buildStation6(ctx: Ctx): Station6 {
@@ -142,10 +137,9 @@ export function buildStation6(ctx: Ctx): Station6 {
   bellKey.position.set(RACK.x - 2.3, FLOOR + 2.6, RACK.z + 1.9);
   bellKey.target.position.set(RACK.x - 2.3, FLOOR + 5.8, RACK.z);
   root.add(bellKey, bellKey.target);
-  // 谱架前上方一盏暖光：架子在斜阳外，槽里的灰要读得清（ART 三·4：给器物加局部补光，不压全场）
-  const jiLamp = new THREE.PointLight(0xffb070, 0, 8, 2);
-  const lampAt = (p: THREE.Vector3) => jiLamp.position.set(p.x - 1.1, FLOOR + 5.4, p.z + 3.0);
-  lampAt(PU_AT);
+  // 鼓身正前上方一盏暖光：立面背着斜阳，金钉、方眼、小门要读得清（ART 三·4：给器物加局部补光，不压全场）
+  const jiLamp = new THREE.PointLight(0xffb878, 0, 9, 2);
+  jiLamp.position.set(QI.x - 2.6, FLOOR + 5.2, QI.z + 6.4);
   root.add(jiLamp);
 
   // 光柱：几层套着的加色锥，中间亮、边上虚（照第四关结局的做法）
@@ -227,7 +221,6 @@ export function buildStation6(ctx: Ctx): Station6 {
     shaft,
     sunFrom,
     sunAt,
-    lampAt,
     setOn(k: number) {
       on = k;
       apply();

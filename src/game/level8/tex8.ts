@@ -6,16 +6,16 @@ import { loadChapterTexture as load } from '../chapterTextures';
  * 照第七关 tex7.ts：不进 mats.ts 的全局预载；第八关开关以后才用，晚到一两秒看不出来。
  * 加载失败就不换：先用程序画的那一张，游戏照样能玩。
  */
-export type L8Tex = 'l8_zaojing' | 'l8_yuechuang' | 'l8_jin' | 'l8_zhutai' | 'l8_zhuan';
+export type L8Tex = 'l8_zaojing' | 'l8_yuechuang' | 'l8_zhutai' | 'l8_cuojin' | 'l8_haishui';
 
 export const loadL8 = (name: L8Tex) => load(name);
 
 /** 贴图到了就换上 map（可选兼作凹凸），repeat 照给的 */
-export function useL8Tex(mat: THREE.MeshStandardMaterial, name: L8Tex, o: { repeat?: [number, number]; bump?: number } = {}): void {
+export function useL8Tex(mat: THREE.MeshStandardMaterial, name: L8Tex, o: { repeat?: [number, number]; bump?: number; mirror?: boolean } = {}): void {
   void loadL8(name).then((t0) => {
     if (!t0) return;
     const t = t0.clone();
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.wrapS = t.wrapT = o.mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
     if (o.repeat) t.repeat.set(o.repeat[0], o.repeat[1]);
     t.needsUpdate = true;
     mat.map = t;

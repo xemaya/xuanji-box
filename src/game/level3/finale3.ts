@@ -310,6 +310,7 @@ export function setupFinale(
   });
 
   return {
+    pin,
     /** 读档到结局 */
     restore: () => {
       parts.wet(true);

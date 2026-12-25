@@ -6,7 +6,7 @@ import { loadChapterTexture as load } from '../chapterTextures';
  * 照第三关 tex3.ts：不进 mats.ts 的全局预载；第六关的东西开关之前不显示，贴图晚到一两秒看不出来。
  * 加载失败就不换——材质保留原来的通用贴图，游戏照样能玩。
  */
-export type L6Tex = 'l6_bell' | 'l6_lacquer' | 'l6_qing';
+export type L6Tex = 'l6_bell' | 'l6_lacquer' | 'l6_qing' | 'l6_gushen' | 'l6_lu' | 'l6_yangsui';
 
 /**
  * 一件东西单独调环境反射的强弱。three 里材质没设 envMap 时用场景的 environmentIntensity，
@@ -64,6 +64,33 @@ export function capDirSpecular(mat: THREE.MeshStandardMaterial, light: THREE.Dir
   };
   mat.customProgramCacheKey = () => 'l6-cap-dir-spec';
   mat.needsUpdate = true;
+}
+
+/**
+ * 直射光的高光往下收（所有灯加起来）：过了 cap 的部分按对数加，颜色不变。
+ * 斜阳很强，铜件正好把它反进镜头时会炸成一团白、带一大圈泛光；收过以后还是最亮的一处，只是不糊。
+ */
+export function softSpecular<T extends THREE.MeshStandardMaterial>(mat: T, cap: number): T {
+  const before = mat.onBeforeCompile;
+  const key = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (sh, r) => {
+    before.call(mat, sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+  {
+    float l6m = max(reflectedLight.directSpecular.r, max(reflectedLight.directSpecular.g, reflectedLight.directSpecular.b));
+    if (l6m > ${cap.toFixed(3)}) reflectedLight.directSpecular *= ${cap.toFixed(3)} * (1.0 + 0.22 * log(l6m / ${cap.toFixed(3)})) / l6m;
+#ifdef USE_CLEARCOAT
+    float l6c = max(clearcoatSpecularDirect.r, max(clearcoatSpecularDirect.g, clearcoatSpecularDirect.b));
+    if (l6c > ${cap.toFixed(3)}) clearcoatSpecularDirect *= ${cap.toFixed(3)} * (1.0 + 0.22 * log(l6c / ${cap.toFixed(3)})) / l6c;
+#endif
+  }`,
+    );
+  };
+  mat.customProgramCacheKey = () => `${key}|收${cap}`;
+  mat.needsUpdate = true;
+  return mat;
 }
 
 export interface TexUse {

@@ -1,11 +1,11 @@
 import { CHAPTERS } from './chapters';
-import { L4_FLAG, L4_SAVE, SOLVED } from './level4/logic';
+import { L4_ALL } from './level4/logic';
 import { SAVE_KEY, SAVE_VERSION, State, saveStore } from './ctx';
-import { isLevel, L2_FLAG, L2_SAVE, luoshuSolved } from './level2/logic';
+import { isLevel, L2_ALL, lightThrough, RINGS_DONE, SCREWS_DONE } from './level2/logic';
 import { BARS_DONE, clashes, dawnUp, gateOpen, L3_ALL, TURN_DONE } from './level3/logic';
-import { BI, BI_ANSWER, done as l5Done, L5_FLAG, L5_SAVE, MEN, MEN_ANSWER } from './level5/logic';
-import { L6_FLAG, L6_SAVE } from './level6/logic';
-import { L7_FLAG, L7_ITEM } from './level7/logic';
+import { aligned, BEAD_END, beadHome, L5_ALL, L5_SAVE, type Pt } from './level5/logic';
+import { L6_ALL } from './level6/logic';
+import { L7_ALL, L7_ITEM } from './level7/logic';
 import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles/logic';
 
 /**
@@ -14,7 +14,7 @@ import { KEY_TARGET, LOCK_RINGS, solveTrain, trace, type PegId } from './puzzles
  * 不手搓关中的状态：每一关都从「上一关刚通关」的存档进，再走游戏自己的进关路径
  * （第一关清档从开场走，第二关 ctx.startL2()，第三关 ctx.startL3()）。
  * 通关存档按真玩到通关时会有的 flag 写全——各机关读档只看 flag 落到解开的样子，
- * 转轮、齿轮、龟甲、钥齿、三环、螺柱、九宫这些值照各关 logic.ts 的目标补上，
+ * 转轮、齿轮、龟甲、钥齿、三环、螺柱这些值照各关 logic.ts 的目标补上，
  * 免得跳进来看到「门开了、机关还乱着」，或龛里还摆着早该拿走的东西。
  */
 
@@ -36,9 +36,6 @@ const GEARS: Record<'L' | 'M' | 'S', PegId> = { L: 'A', M: 'C', S: 'B' };
 /** 龟甲七片的转数：一组通到尾的解，没走到的两片（西北、东南）留在开局的样子 */
 const SHELL = [3, 4, 5, 5, 4, 5, 1];
 const RINGS_ALIGNED = [0, 0, 0];
-// 第二关的解
-const SCREWS = [3, 4, 3, 4];
-const LUOSHU = [4, 9, 2, 3, 5, 7, 8, 1, 6];
 
 /** 第一关通关：匣顶终章摆着，玉璧已经放进天心；四张笺都还在物品栏，钥匙、曲柄、齿轮、玉璧都用掉了 */
 const L1_DONE: Save = {
@@ -78,27 +75,13 @@ const L1_DONE: Save = {
   items: ['letter', 'lens', 'note2', 'note3'],
 };
 
-/** 第二关通关：浑仪终章的星空摆着；进第二关时物品栏只留本关用得上的，通关时手里是透光镜和残页 */
+/** 第二关通关：浑仪终章的星空摆着；进第二关时物品栏只留本关用得上的，通关时手里只有透光镜 */
 const L2_DONE: Save = {
   flags: {
     ...L1_DONE.flags,
-    [L2_FLAG.start]: true,
-    got_xuanji: true,
-    [L2_FLAG.ewer]: true,
-    [L2_FLAG.water]: true,
-    [L2_SAVE.screws]: [...SCREWS],
-    [L2_FLAG.level]: true,
-    [L2_SAVE.tiles]: [...LUOSHU],
-    [L2_FLAG.luoshu]: true,
-    [L2_FLAG.yuheng]: true,
-    [L2_FLAG.page]: true,
-    [L2_FLAG.core]: true,
-    [L2_FLAG.tube]: true,
-    [L2_SAVE.rings]: [0, 0, 0],
-    [L2_FLAG.rings]: true,
-    [L2_FLAG.finale]: true,
+    ...L2_ALL,
   },
-  items: ['lens', 'page'],
+  items: ['lens'],
 };
 
 /** 第三关通关：六样零件都装回去了，水钟自己走到日出、晨光照上案面；手里只有透光镜 */
@@ -110,64 +93,36 @@ const L3_DONE: Save = {
   items: ['lens'],
 };
 
-/** 木人修好、鼓车挂上、车自己走到窗下；剩下的齿轮和木楔都留在车棚里。 */
+/** 两辆车都修好、挂上，自己走到窗下。 */
 const L4_DONE: Save = {
   flags: {
     ...L3_DONE.flags,
-    ...Object.fromEntries(Object.values(L4_FLAG).map(k => [k, true])),
-    [L4_SAVE.state]: { ...SOLVED, gear: { ...SOLVED.gear } },
+    ...L4_ALL,
   },
   items: ['lens'],
 };
 
-/** 第五关通关：屏门开、合璧、读过师父那一条、收回透光镜。 */
+/** 第五关通关：五样零件都装回去了，奁全开过，读过师父那一条，收回透光镜。 */
 const L5_DONE: Save = {
-  flags: {
-    ...L4_DONE.flags,
-    [L5_FLAG.start]: true,
-    [L5_FLAG.tou]: true,
-    [L5_SAVE.men]: MEN_ANSWER,
-    [L5_FLAG.men]: true,
-    [L5_FLAG.zhao]: true,
-    [L5_SAVE.bi]: BI_ANSWER.map(([seat, f]) => [seat, f]),
-    l5_light: true, l5_focused: true,
-    [L5_FLAG.bi]: true,
-    [L5_FLAG.note]: true,
-    [L5_FLAG.finale]: true,
-  },
+  flags: { ...L4_DONE.flags, ...L5_ALL },
   items: ['lens'],
 };
 
 /**
- * 第六关通关：玉磬挂在架上、师父的铜管立在案心；手里只有透光镜（第七关测试用）。
+ * 第六关通关：五样零件都装回去了，钟自己奏完一曲，师父的铜管立在案心；手里只有透光镜（第七关测试用）。
  * 从第五关通关展开（2026-12-10 主 session 定）：真玩家一路玩过来，存档里有第五关，师父那两面镜子还留在镜台上；原来从第四关替身展开，第六到八关的测试都没走过这条路。
  */
 const L6_DONE: Save = {
   flags: {
     ...L5_DONE.flags,
-    [L6_FLAG.start]: true,
-    [L6_FLAG.side]: true,
-    [L6_SAVE.heard]: 4095,
-    [L6_FLAG.shu]: true,
-    [L6_FLAG.qingGot]: true,
-    [L6_FLAG.qing]: true,
-    [L6_FLAG.sheng]: true,
-    [L6_FLAG.finale]: true,
+    ...L6_ALL,
   },
   items: ['lens'],
 };
 
-/** 第七关通关：五脏合会、歌了、舞了、木心取出，铜人朝西窗伸着手、日落；手里是透光镜和木心（第八关测试用） */
+/** 第七关通关：五脏归位、舞过了、木心取出，铜人朝西窗伸着手、日落；手里是透光镜和木心（第八关测试用） */
 const L7_DONE: Save = {
-  flags: {
-    ...L6_DONE.flags,
-    [L7_FLAG.start]: true,
-    [L7_FLAG.hehui]: true,
-    [L7_FLAG.liu]: true,
-    [L7_FLAG.wu]: true,
-    [L7_FLAG.xin]: true,
-    [L7_FLAG.finale]: true,
-  },
+  flags: { ...L6_DONE.flags, ...L7_ALL },
   items: ['lens', L7_ITEM.xin],
 };
 
@@ -187,12 +142,10 @@ if (import.meta.env.DEV) {
   const bad = [
     !solveTrain(GEARS).reaches && '齿轮',
     !trace(SHELL).done && '龟甲',
-    !isLevel(SCREWS) && '螺柱',
-    !luoshuSolved(LUOSHU) && '九宫',
+    !(isLevel(SCREWS_DONE) && lightThrough(RINGS_DONE) === 3) && '浑仪',
     !(gateOpen(BARS_DONE) && !clashes(BARS_DONE).length) && '侧门',
     !dawnUp(TURN_DONE) && '画轮',
-    !l5Done(MEN, MEN_ANSWER) && '屏门',
-    !l5Done(BI, BI_ANSWER) && '合璧',
+    !(beadHome(L5_ALL[L5_SAVE.bead] as Pt) && aligned((f) => !!L5_ALL[f], { bead: BEAD_END, turn: L5_ALL[L5_SAVE.turn] as number, tilt: L5_ALL[L5_SAVE.tilt] as number, spin: L5_ALL[L5_SAVE.spin] as number, lens: true })) && '镜奁',
   ].filter(Boolean);
   if (bad.length) console.error(`levelSaves：通关存档里的${bad.join('、')}不再是解，照 logic.ts 改`);
 }

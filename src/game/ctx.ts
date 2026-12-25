@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import type { Sfx } from '../engine/audio';
-import type { Input } from '../engine/interact';
+import type { Input, Interactable } from '../engine/interact';
 import type { Rig } from '../engine/rig';
 import type { Stage } from '../engine/stage';
 import type { Hud } from '../ui/hud';
@@ -152,7 +152,50 @@ export class State {
   }
 }
 
+/** 第八关递给「那一手」的把手 */
+export interface RelicHand {
+  /** 登记一处能动的：只在这件器物跟前、信物还没出来的时候收。点区要新建，先藏着（visible = false），到了终章由 trips8 露出来 */
+  add(o: THREE.Object3D, it: Omit<Interactable, 'views'>): void;
+  /** 做对了 */
+  right(): void;
+  /** 没做对、或者点了别处：器物照常应一下（该响的响、该晃的晃），演完以前别处不接手。say 只说看得见的 */
+  answer(run?: () => Promise<void>, say?: string): void;
+}
+
+/**
+ * 第八关的信物（docs/REBUILD-2026-12-24.md 第四节）：第二到第七关修好的器物，夜里再动一次，交出一个小件。
+ * 各关在建场时挂到 ctx.relics[关号]，自己不用；第八关只在 l8_start 以后调。
+ */
+export interface Relic {
+  /** 物品栏里的 id（zhu8、yue8、chi8、niao8、ding8、jing8）。物品定义也由这一关给，挂进 items.ts */
+  id: string;
+  /** 看这件器物的机位（世界坐标），第八关照它登记 */
+  view: { target: THREE.Vector3; yaw: number; pitch: number; dist: number };
+  /** 递出信物时凑近看的机位：全景里信物太小就给。镜头由第八关推 */
+  near?: { target: THREE.Vector3; yaw: number; pitch: number; dist: number };
+  /** 信物藏着的地方，到了跟前亮一下；没有 hand 的，点它就递出来。name 是悬停时的说法 */
+  hit: THREE.Object3D;
+  name: string;
+  /** 那一手做对了：把信物递到面前（四秒以内），part 看得见、点得着。这一关平时的点区那时都关着 */
+  act(): Promise<void>;
+  /**
+   * 取信物的那一手：玩家用一次这一关学会的动作（转内环、推车、拨画轮、掀盖、敲钟）。各关自己登记能动的地方；
+   * 返回点在它身上别处时怎么应一下。不给的（铜人）就是点 hit。
+   */
+  hand?(h: RelicHand): () => void;
+  /** 摆在器物上的信物。收进物品栏由第八关做 */
+  part: THREE.Object3D;
+  /** 读档：0 还没动过，1 动过、信物等着拿，2 拿走了 */
+  settle(state: 0 | 1 | 2): void;
+  /** 终章满屋一起动：on 起、一直循环；off 慢慢停住 */
+  play(on: boolean): void;
+  /** 夜里到它跟前时的局部灯，0 … 1。没有就不给 */
+  lamp?(k: number): void;
+}
+
 export interface Ctx {
+  /** 第二到第七关交给第八关的信物，键是关号 */
+  relics: Partial<Record<number, Relic>>;
   stage: Stage;
   rig: Rig;
   input: Input;
@@ -175,14 +218,9 @@ export interface Ctx {
   l1?: {
     arm: THREE.Object3D;
     dormant(taken: boolean): void;
-    /** 第八关的把手（只在 l8_start 以后调）：天心合拢——三枚卡榫收回来压住玉璧，绿光熄掉 */
-    seal?(instant?: boolean): Promise<void>;
   };
-  /**
-   * 第八关的把手（第一关朱雀面挂上来；只在 l8_start 以后调）：暗屉推上 / 拉开，镜子躺回屉里；
-   * pad 是屉里那块衬（第八关换锦），at 是屉口的世界坐标
-   */
-  l1Drawer?: { set(open: boolean, lensIn: boolean, instant?: boolean): Promise<void>; pad: THREE.Mesh; at: THREE.Vector3 };
+  /** 第八关的把手（第一关朱雀面挂上来；只在 l8_start 以后调）：暗屉推上 / 拉开，镜子躺回屉里；key 是锁孔里那把钥匙的转轴 */
+  l1Drawer?: { set(open: boolean, lensIn: boolean, instant?: boolean): Promise<void>; key: THREE.Object3D };
   /** 进第二关（由第二关自己挂上来） */
   startL2?: () => Promise<void>;
   /** 第二关留给第三关的把手：收起终章的星空，浑仪回到一件安静的陈设 */
@@ -192,19 +230,13 @@ export interface Ctx {
   /** 第三关留给第四关的把手：小样回到一件安静的陈设 */
   l3?: {
     dormant(): void;
-    /** 第八关的把手（只在 l8_start 以后调）：小样从日落（酉时）往下走 k 个时辰（连续值，0 = 回到日落，3 = 子正） */
-    run?(k: number): void;
-    /** 第八关：报时木人把牌放下又举起（报一个时辰） */
-    chime?(): Promise<void>;
-    /** 第八关：水闸（放水的地方）的世界坐标 */
-    gate?: THREE.Vector3;
   };
   startL4?: () => Promise<void>;
   /** night8：第八关夜里关掉第四关结局的金光（光带、斜阳和光路、暖补光）；只由第八关在 l8_start 以后调 */
   l4?: { dormant(): void; night8(): void };
-  /** 进第五关；第五关留给后面的把手：镜案的日光熄掉（第五关看见 l6_start 也会自己睡下） */
+  /** 进第五关；第五关留给后面的把手：镜奁上的日光和补光熄掉（第五关看见 l6_start 也会自己睡下） */
   startL5?: () => Promise<void>;
-  /** show8：第八关夜里把镜案摆成第五关结局以后的样子（光不亮、不收输入）；各座坐标见 level5/logic.ts 的 L5_DESK */
+  /** show8：第八关夜里，镜奁合好了摆在镜案上（光不亮、不收输入） */
   l5?: { dormant(): void; show8(): void };
   startL6?: () => Promise<void>;
   /** 第六关留给后面的把手：钟磬架、候气案休眠；strike 让一口钟（或磬）响一声、同律管口灰飞；puff 只让一管灰飞 */

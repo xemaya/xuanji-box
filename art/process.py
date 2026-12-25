@@ -41,7 +41,6 @@ def plain(name, size, q=88):
     print(name, im.size)
 
 # paper.webp 不走这里：由 paper.py 程序化生成（帘纹 + 短纤维），见该文件
-# 第二关（G3）：水趺云水纹、龙鳞、九宫盘天盘、铜牌
 def cropped(name, size, m=0.14, q=88):
     # AI 图四边常带一道框：裁掉边再缩放，平铺时才不见框线
     im = Image.open(os.path.join(raw, name + '.png')).convert('RGB')
@@ -63,12 +62,61 @@ def bronzed(name, size, keep=0.25, gain=1.25):
     Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8)).save(os.path.join(out_dir, name + '.webp'), quality=88)
     print(name, 'bronzed', size)
 
+def strip(name, size, overlap=0.13, q=88):
+    """横条：先裁掉上下的白边和画框外沿，再左右接成一圈（右端多出的一截渐变叠到左端）"""
+    im = Image.open(os.path.join(raw, name + '.png')).convert('RGB')
+    a = np.asarray(im)[:, ::3]
+    dark = np.where((a.min(axis=2) > 232).mean(axis=1) < 0.06)[0]
+    y0, y1 = int(dark[0]), int(dark[-1])
+    if y0 > 2 or y1 < im.height - 3:
+        y0, y1 = y0 + 5, y1 - 5
+    w, h = size
+    o = round(w * overlap)
+    b = np.asarray(im.crop((0, y0, im.width, y1 + 1)).resize((w + o, h), Image.LANCZOS)).astype(np.float32)
+    k = (np.arange(o) / o)[None, :, None]
+    c = b[:, :w].copy()
+    c[:, :o] = b[:, :o] * k + b[:, w:w + o] * (1 - k)
+    Image.fromarray(c.clip(0, 255).astype(np.uint8)).save(os.path.join(out, name + '.webp'), quality=q)
+    print(name, 'strip', size)
+
+
 out_dir = out
 
-def seamless_h(name, size, overlap=0.12, q=88, gain=None):
+def trim_rows(im):
+    """裁掉上下的白边：一行里近白的点不到 6% 才算画面，再往里收 5 行"""
+    a = np.asarray(im)
+    ok = np.where((a[:, ::3].min(axis=2) > 232).mean(axis=1) < 0.06)[0]
+    y0, y1 = int(ok[0]), int(ok[-1])
+    if y0 > 2 or y1 < im.size[1] - 3:
+        y0, y1 = y0 + 5, y1 - 5
+    return im.crop((0, y0, im.size[0], y1 + 1))
+
+def level_rows(im, sigma=0.07):
+    """把上亮下暗的打光找平：每一行除以附近几行的平均亮度。环带转起来，亮处不能跟着转"""
+    a = np.asarray(im).astype(np.float32)
+    row = (a @ np.array([0.2126, 0.7152, 0.0722], np.float32)).mean(axis=1)
+    y = np.arange(len(row))
+    k = np.exp(-(((y[:, None] - y[None, :]) / (len(row) * sigma)) ** 2) / 2)
+    smooth = (k @ row) / k.sum(axis=1)
+    return Image.fromarray(np.clip(a * (smooth.mean() / smooth)[:, None, None], 0, 255).astype(np.uint8))
+
+def jade(im):
+    """AI 出的玉偏白、镂空处是死黑：按明暗套一条深绿到浅青的色阶，保留两成原图"""
+    a = np.asarray(im).astype(np.float32) / 255.0
+    lum = a @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    stops = np.array([0.0, 0.3, 0.62, 0.85, 1.0])
+    cols = np.array([[16, 46, 36], [44, 96, 74], [112, 168, 138], [172, 212, 184], [222, 240, 220]], np.float32) / 255.0
+    tint = np.stack([np.interp(lum, stops, cols[:, c]) for c in range(3)], axis=-1)
+    return Image.fromarray((np.clip(tint * 0.8 + a * 0.2, 0, 1) * 255).astype(np.uint8))
+
+def seamless_h(name, size, overlap=0.12, q=88, gain=None, trim=False, level=False, tone=None):
     # 左右接成一圈：把右端一截渐变叠到左端，再裁掉右端（环面绕一周要无缝）
     from PIL import Image as _I
     im = Image.open(os.path.join(raw, name + '.png')).convert('RGB')
+    if trim:
+        im = trim_rows(im)
+    if level:
+        im = level_rows(im)
     w, h = im.size
     o = int(w * overlap)
     base = im.crop((0, 0, w - o, h))
@@ -85,6 +133,8 @@ def seamless_h(name, size, overlap=0.12, q=88, gain=None):
         cols = np.array([[22, 14, 8], [96, 62, 32], [176, 128, 66], [240, 200, 128]], np.float32) / 255.0
         tint = np.stack([np.interp(lum, stops, cols[:, c]) for c in range(3)], axis=-1)
         base = Image.fromarray((np.clip(tint * 0.75 + a * 0.25, 0, 1) * 255).astype(np.uint8))
+    if tone:
+        base = tone(base)
     base.save(os.path.join(out, name + '.webp'), quality=q)
     print(name, base.size)
 
@@ -108,13 +158,14 @@ JOBS = {
     'bronze': lambda: plain('bronze', (1024, 1024)),
     'table': lambda: plain('table', (2048, 2048), 84),
     'carving': lambda: plain('carving', (1024, 1024)),
-    # 第二关（G3）：水趺云水纹、龙鳞、九宫盘天盘、铜牌、环带、玉
+    # 第二关：水趺云水纹、龙鳞、环带
     'l2_shuifu': lambda: bronzed('l2_shuifu', (1024, 1024), gain=1.6),
     'l2_dragon': lambda: bronzed('l2_dragon', (1024, 1024), gain=2.1),
-    'l2_jiugong': lambda: medallion('l2_jiugong', 1024),
-    'l2_plaque': lambda: plain('l2_plaque', (512, 512)),
     'l2_band': lambda: seamless_h('l2_band', (1024, 256), gain=2.0),
-    'l2_jade': lambda: plain('l2_jade', (1024, 1024)),
+    # 外环外壁的星宿带、玉衡管身的螭龙、火珠
+    'l2_huandai': lambda: seamless_h('l2_huandai', (1024, 256), gain=1.45, level=True),
+    'l2_yuheng': lambda: seamless_h('l2_yuheng', (1024, 256), trim=True, tone=jade),
+    'l2_huozhu': lambda: cropped('l2_huozhu', (512, 512), 0.06),
     # 第三关（G3）：木阁楹柱、枢轮水斗、闸架雷纹带
     'l3_pillar': lambda: plain('l3_pillar', (1024, 1024)),
     'l3_bucket': lambda: plain('l3_bucket', (1024, 1024)),
@@ -125,35 +176,47 @@ JOBS = {
     'l4_stone': lambda: plain('l4_stone', (1024, 1024)),
     'l4_wheel': lambda: medallion('l4_wheel', 1024),
     'l4_oldlac': lambda: cropped('l4_oldlac', (1024, 1024)),
-    'l4_sand': lambda: cropped('l4_sand', (1024, 1024), 0.08),
     'l4_plinth': lambda: seamless_h('l4_plinth', (1024, 256)),
     'l4_bronze': lambda: cropped('l4_bronze', (1024, 1024), 0.08),
+    # 2026-12-24：鼓面、小木偶的锦袍、两辆车的榆木地板
+    'l4_gumian': lambda: medallion('l4_gumian', 512),
+    'l4_jin': lambda: cropped('l4_jin', (512, 512), 0.06),
+    'l4_yumu': lambda: cropped('l4_yumu', (1024, 1024), 0.06),
     # 第六关（G3）：甬钟铜面、簨的黑漆朱绘、特磬青白玉
     'l6_bell': lambda: bronzed('l6_bell', (1024, 1024), gain=1.1),
     'l6_lacquer': lambda: seamless_h('l6_lacquer', (1024, 256)),
     'l6_qing': lambda: cropped('l6_qing', (1024, 1024), 0.08),
+    # 第六关：鼓身一圈黑漆朱绘、炉身的博山远山、凹铜镜背的龙虎
+    'l6_gushen': lambda: seamless_h('l6_gushen', (1024, 256), trim=True),
+    'l6_lu': lambda: bronzed('l6_lu', (1024, 1024), gain=1.3),
+    'l6_yangsui': lambda: medallion('l6_yangsui', 512),
     # 第七关（G3）：铜人甲片錾花、黄杨木五脏、黑漆螺钿屏（中间的银片程序生成）、朱漆盘
     'l7_bronze': lambda: bronzed('l7_bronze', (1024, 1024), gain=1.15),
     'l7_boxwood': lambda: cropped('l7_boxwood', (1024, 1024), 0.06),
     'l7_screen': lambda: plain('l7_screen', (1024, 1024)),
-    'l7_tray': lambda: cropped('l7_tray', (1024, 1024), 0.06),
     # 第七关：护心镜的铜镜背浮雕
     'l7_mirror': lambda: medallion('l7_mirror', 1024),
+    'l7_long': lambda: medallion('l7_long', 1024),
+    'l7_shan': lambda: cropped('l7_shan', (1024, 512), 0.035),
+    'l7_qunjia': lambda: bronzed('l7_qunjia', (1024, 1024), gain=1.35),
     # 胸甲：双龙拱镜的龙（黑底，按亮度抠出来贴在胸扇上）、鱼子地缠枝錾花（胸甲、背甲的底纹）；铜袍八片的纹样板（鹤、云、莲）
     'l7_dragon': lambda: plain('l7_dragon', (512, 896)),
     'l7_chanzhi': lambda: bronzed('l7_chanzhi', (1024, 1024), gain=1.15),
     'l7_robe': lambda: bronzed('l7_robe', (512, 1216), gain=1.1),
-    # 第五关（G3）：照壁的青白玉璧、紫檀镜案、黑漆围屏（断纹）、昭明镜背（铭带空着，字程序画）、窗下铜座的夔龙纹箍
-    'l5_bi': lambda: cropped('l5_bi', (1024, 1024), 0.06),
-    'l5_ping': lambda: plain('l5_ping', (1024, 1024)),
-    'l5_zhaoming': lambda: medallion('l5_zhaoming', 1024),
-    'l5_zuo': lambda: seamless_h('l5_zuo', (1024, 256)),
-    # 第八关（G3）：藻顶平棊彩画、月洞窗窗棂（月光聚光灯的 map，裁圆、圆外纯黑）、抽屉锦衬、铜烛台
+    # 第五关：镜奁的描金（奁背山水、左板夜泊、盖坡云鹤、口沿缠枝、屉面折枝）、盖里银片花枝、朱漆里子
+    'l5_shanshui': lambda: plain('l5_shanshui', (1024, 1024)),
+    'l5_yebo': lambda: plain('l5_yebo', (1024, 592)),
+    'l5_yunhe': lambda: strip('l5_yunhe', (1536, 384)),
+    'l5_chanzhi': lambda: strip('l5_chanzhi', (1024, 256)),
+    'l5_zhezhi': lambda: strip('l5_zhezhi', (1536, 384)),
+    'l5_yinpian': lambda: plain('l5_yinpian', (1216, 816)),
+    'l5_zhuli': lambda: cropped('l5_zhuli', (1024, 1024), 0.06),
+    # 第八关：藻顶平棊彩画、月洞窗窗棂（月光聚光灯的 map，裁圆、圆外纯黑）、铜烛台、匣底的错金铜板和海水江崖木座
     'l8_zaojing': lambda: plain('l8_zaojing', (1024, 1024)),
     'l8_yuechuang': lambda: (medallion('l8_yuechuang', 512), mirror_lower('l8_yuechuang')),
-    'l8_jin': lambda: cropped('l8_jin', (512, 512), 0.04),
     'l8_zhutai': lambda: cropped('l8_zhutai', (1024, 1024), 0.04),
-    'l8_zhuan': lambda: cropped('l8_zhuan', (1024, 1024), 0.04),
+    'l8_cuojin': lambda: cropped('l8_cuojin', (1024, 1024), 0.06),
+    'l8_haishui': lambda: strip('l8_haishui', (1024, 256)),
 }
 
 args = sys.argv[1:]

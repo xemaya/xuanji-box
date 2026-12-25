@@ -495,8 +495,7 @@ export function buildFront(ctx: Ctx): void {
   const LENS_S = lens.scale.clone();
   const DRAWER_OUT = 1.28;
   ctx.l1Drawer = {
-    pad: feltPad,
-    at: faceWorld(ctx, 'front', 0, DY, 0.6),
+    key: keyPivot,
     set: async (open, lensIn, instant = false) => {
       lens.position.copy(LENS_AT);
       lens.scale.copy(LENS_S);

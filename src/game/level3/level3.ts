@@ -4,8 +4,9 @@ import { ease, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
 import { box, canvasTex, FONT_KAI, shadowed } from '../mats';
 import type { Room } from '../room';
-import { fixed, hintsL3, L3_FLAG, L3_SAVE, migrateL3, PARTS, readBars, readPots, readTurn, type Site } from './logic';
+import { fixed, GAP_NAME, hintsL3, L3_FLAG, L3_SAVE, migrateL3, PARTS, readBars, readPots, readTurn, type Part, type Site } from './logic';
 import { padBox, padMat, type L3Env } from './env3';
+import { ITEMS3 } from './parts3';
 import { setupChou } from './chou3';
 import { setupLun } from './lun3';
 import { setupMen } from './men3';
@@ -13,6 +14,7 @@ import { setupPots } from './pots3';
 import { setupZha } from './zha3';
 import { setupMuren } from './muren3';
 import { setupFinale } from './finale3';
+import { relic3 } from './relic3';
 import { B0, CHAIN, DOOR, DRAWER, GATE_X, PEG, PL, POT_FRONT, POT_X, TANK, TX, TZ, WINCH, WX, WZ, Y2 } from './size3';
 import { buildXiaoyang } from './xiaoyang';
 import { buildL3Table, L3_TABLE, onTable } from './station3';
@@ -174,7 +176,10 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
   near('gate', '顶上的水箱', V(GATE_X + 0.02, 4.6, WINCH.z - 0.1), -0.22, 0.14, 2.9, { yawRange: 0.5, pitchMin: -0.15 });
   near('lian', '断链', V(0.42, 1.25, CHAIN.z), Math.PI + 0.61, 0.2, 3.1, { yawRange: 0.2, pitchMax: 0.5 });
 
-  const env: L3Env = { ctx, xy, W, has, active, busy: { on: false } };
+  const env: L3Env = {
+    ctx, xy, W, has, active, busy: { on: false },
+    part: (id) => ({ name: ITEMS3[id].name, gap: GAP_NAME[id as Part], fixed: fixed(id as Part) }),
+  };
 
   // =====================================================================
   //  各处机关和空位
@@ -373,10 +378,16 @@ export function buildLevel3(ctx: Ctx, room: Room): void {
       void pots.run(false);
       if (rig.override) rig.override = null;
     },
-    // 第八关的把手（只在 l8_start 以后由第八关调；第三关自己不用）：水钟走一夜、报时、水闸在哪。
-    // 第八关的一夜从酉时（日落）走起，画轮就从日落那一幅走：走三格正好满月当头，是子正
-    run: (k: number) => lun.setRun(9 + k),
-    chime: () => muren.nod(),
-    gate: W(V(GATE_X, 4.5, WINCH.z - 0.15)),
   };
+  ctx.relics[3] = relic3(env, {
+    pin: fin.pin,
+    man: muren.figure,
+    setRun: lun.setRun,
+    wet: lun.wet,
+    jet: pots.jet,
+    drip: pots.drip,
+    lamps: [[lamp, LAMP * 1.2], [rim, RIM * 1.4]],
+    view: { target: W(muren.at.clone().add(V(0.12, 0.16, 0))), yaw: XY_YAW + 0.12, pitch: 0.12, dist: 3.9 },
+    near: { target: W(muren.at), yaw: XY_YAW + 0.1, pitch: 0.1, dist: 2.7 },
+  });
 }

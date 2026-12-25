@@ -227,18 +227,26 @@ class Mason {
     const m = new THREE.MeshBasicMaterial({ map, vertexColors: true, fog: false });
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, look, SUN);
-      sh.vertexShader = sh.vertexShader
+      // 书脊远看只有一两个像素宽：底色、受光、贴图坐标都在面内取样（centroid），不往面外推
+      const inside = (code: string) =>
+        (['uv_pars_vertex', 'uv_pars_fragment', 'color_pars_vertex', 'color_pars_fragment'] as const).reduce(
+          (c, n) => c.replace(`#include <${n}>`, THREE.ShaderChunk[n].replace(/\bvarying\b/g, 'centroid varying')), code);
+      sh.vertexShader = inside(sh.vertexShader)
         .replace('#include <common>', `#include <common>
-attribute vec3 aLamp; attribute vec3 aDay; varying vec3 vLit, vW;
+attribute vec3 aLamp; attribute vec3 aDay; centroid varying vec3 vLit; varying vec3 vW;
 uniform float uLamp; uniform vec3 uAmb, uEast, uSouth, uWest;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
   vLit = uAmb + aLamp * uLamp + aDay.x * uEast + aDay.y * uSouth + aDay.z * uWest;
   vW = (modelMatrix * vec4(position, 1.0)).xyz;`);
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vLit, vW;\n${SUN_GLSL}`)
+      sh.fragmentShader = inside(sh.fragmentShader)
+        .replace('#include <common>', `#include <common>\ncentroid varying vec3 vLit; varying vec3 vW;\n${SUN_GLSL}`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-  vec3 fn = normalize(cross(dFdx(vW), dFdy(vW)));
-  diffuseColor.rgb *= vLit + lowSun(vW, dot(fn, cameraPosition - vW) < 0.0 ? -fn : fn);`);
+  // 多重采样会把插值推到面外：远处的书脊只有一两个像素宽，底色、受光会冲出范围，法线会算成零长，辉光一放大就闪一团白
+  vec3 fc = cross(dFdx(vW), dFdy(vW));
+  float fl = length(fc);
+  vec3 fn = fl > 0.0 ? fc / fl : vec3(0.0, 1.0, 0.0);
+  diffuseColor.rgb = clamp(diffuseColor.rgb, 0.0, 1.0);
+  diffuseColor.rgb *= clamp(vLit, 0.0, 4.0) + clamp(lowSun(vW, dot(fn, cameraPosition - vW) < 0.0 ? -fn : fn), 0.0, 8.0);`);
     };
     const o = new THREE.Mesh(g, m);
     o.onBeforeRender = trackSun;
@@ -751,6 +759,26 @@ void main() {
   }
   const metal = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
   const waxM = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 0.85, 0.42), fog: false });
+  // 烛灭了的时辰靠三面窗光看出圆柱：蜡一边亮一边暗，铜上再有一道窄高光。只有一个颜色时像贴了张灰纸（2026-12-24 冷玩）
+  const round = (m: THREE.MeshBasicMaterial, albedo: string, gloss: number) => {
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, { uEast: look.uEast, uSouth: look.uSouth, uWest: look.uWest, uAmb: look.uAmb, uTone: tone });
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vN, vP;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vN = normal; vP = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vN, vP; uniform vec3 uEast, uSouth, uWest, uAmb, uTone;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  vec3 n = normalize(vN), v = normalize(cameraPosition - vP);
+  vec3 s = vec3(max(0.0, -n.x), max(0.0, n.z), max(0.0, n.x));
+  vec3 h = vec3(dot(n, normalize(v + vec3(-1.0, 0.0, 0.0))), dot(n, normalize(v + vec3(0.0, 0.0, 1.0))), dot(n, normalize(v + vec3(1.0, 0.0, 0.0))));
+  h = pow(max(h, 0.0), vec3(26.0));
+  vec3 day = (uEast * s.x + uSouth * s.y + uWest * s.z) * 0.38 + uAmb * (0.6 + 0.4 * n.y);
+  diffuseColor.rgb += ${albedo} * uTone * (day + ${gloss.toFixed(2)} * (uEast * h.x + uSouth * h.y + uWest * h.z));`);
+    };
+  };
+  round(waxM, 'vec3(0.62, 0.5, 0.35)', 0.12);
+  round(metal, 'vec3(0.3, 0.17, 0.075)', 1.6);
   const stands = new THREE.InstancedMesh(stand, metal, LAMPS.length);
   const waxes = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.24, 1.7, 10), waxM, LAMPS.length);
   LAMPS.forEach(([x, z, h, k], i) => {
@@ -798,8 +826,8 @@ void main() {
       between(A.w, B.w, k, look.uWest.value);
       (mesh.material as THREE.MeshBasicMaterial).color.copy(t);
       tone.value.copy(t);
-      waxM.color.setRGB(0.06 + 1.44 * lamp, 0.05 + 0.8 * lamp, 0.035 + 0.385 * lamp);
-      metal.color.setScalar(0.25 + 0.75 * lamp);
+      waxM.color.setRGB(1.5 * lamp, 0.85 * lamp, 0.42 * lamp);
+      metal.color.setScalar(lamp);
       for (const f of flames) {
         f.visible = lamp > 0.03;
         (f.material as THREE.SpriteMaterial).opacity = Math.min(1, lamp * 1.6);

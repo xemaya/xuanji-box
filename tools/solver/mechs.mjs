@@ -179,63 +179,61 @@ const tab4 = { ...wheels('cut4.tab', [2], [1], [0], false), family: 'slider' };
 
 export const MECHS = { lock, gears, shell, key, rings, screws, clock2, gate3, float3, wheel3, hour3, dial4, tab4 };
 
-// ------------------------------------------------------------------ 第二关重做（只追加在这里）
-// 数据从 src/game/level2/logic.ts import（G2）；import 声明会提升，写在这一节里不影响上面的 screws。
-// 设计见 docs/levels/L2/DESIGN.md「机关清单」。
+// ------------------------------------------------------------------ 第二关《玉衡》（2026-12-24 重做：修好它）
+// 数据和走法从 src/game/level2/logic.ts import（import 声明会提升，上面的 screws 也用它）；设计见 docs/levels/L2/DESIGN.md「2026-12-24 修好它」。
+import { isLevel, lightThrough, pearlOut, RING_N, RING_START as CRANK_START, SCREW_MAX, SCREW_START, tongueFree, turnCrank } from '../../src/game/level2/logic.ts';
 
 /**
- * 洛书：高几上一面式盘的圆天盘，九块铜牌刻点数（一至九），嵌在浅槽里，提起一块放进另一格就两块换位。
- * 天盘沿刻「纵横十五」——横、竖、两斜都要合十五，屉才开。
- * 开局一二三 / 四五六 / 七八九，中宫不铆死；合十五的摆法有 8 种，都认。
+ * 摇曲柄：三道环 [内, 中, 外]，曲柄直接带内环，内环的拨齿带中环，中环的带外环；锁着的那道顶住就停。
+ * 一步 = 一笔（往一个方向摇到停手）。状态只看内环朝哪儿、两段空程各走到哪儿，转过几圈不算。
  */
-import { isLevel, lightThrough, LUOSHU_START, luoshuSolved, RING_N, RING_START as MOON_START, SCREW_MAX, SCREW_START, swapTiles, turnRings } from '../../src/game/level2/logic.ts';
-const luoshu2 = {
-  name: 'l2.luoshu', family: 'permutation', start: LUOSHU_START,
-  key: (s) => s.join(''),
-  moves: (s) => { const out = []; for (let i = 0; i < 9; i++) for (let j = i + 1; j < 9; j++) out.push([`换${i}${j}`, swapTiles(s, i, j)]); return out; },
-  goal: luoshuSolved,
-};
-Object.assign(MECHS, { luoshu2 });
-
-/**
- * 月光穿环（2026-12-22）：三道环各缺一口，只有外环推得动，拨齿顶着挡条才带得动里面那道。
- * 一步 = 一笔（往一个方向推到停手）。状态只看外环朝哪儿、两道环各落后多少，转过几圈不算。
- */
-const moon2 = {
-  name: 'l2.moon', family: 'interlock', start: MOON_START,
+const crank2 = (name, start, hold, goal) => ({
+  name, family: 'interlock', start,
   key: (s) => [((s[0] % RING_N) + RING_N) % RING_N, s[1] - s[0], s[2] - s[1]].join(','),
-  moves: (s) => { const out = []; for (let d = 1; d <= 32; d++) for (const g of [1, -1]) out.push([`${g > 0 ? '逆' : '顺'}${d}`, turnRings(s, g * d)]); return out; },
-  goal: (s) => lightThrough(s) === 3,
-};
-Object.assign(MECHS, { moon2 });
+  moves: (s) => {
+    const out = [];
+    for (const g of [1, -1]) for (let d = 1; d <= 32; d++) {
+      const { to, jam } = turnCrank(s, g * d, hold);
+      if (jam) break;
+      out.push([`${g > 0 ? '逆' : '顺'}${d}`, to]);
+    }
+    return out;
+  },
+  goal,
+});
+// 银销还在：把内环的缺口摇到最底下；银销拔了、龙没松：把中环的缺口送到铜舌上头；全松了：月光穿过三道
+Object.assign(MECHS, {
+  pearl2: crank2('l2.pearl', CRANK_START, { mid: true, outer: true }, pearlOut),
+  tongue2: crank2('l2.tongue', CRANK_START, { mid: false, outer: true }, tongueFree),
+  moon2: crank2('l2.moon', [-15, -10, -16], { mid: false, outer: false }, (s) => lightThrough(s) === 3),
+});
 
-// ------------------------------------------------------------------ 第四关《司南》（2026-12-21 重做，模型在 src/game/level4/logic.ts）
+// ------------------------------------------------------------------ 第四关《司南》（2026-12-24 修好它，模型在 src/game/level4/logic.ts）
 /**
- * 让木人不回头：三根轴（中间两根、木人的）、四只齿轮（12、24、36、36）。车转 1 度，木人在屋里偏 1 ± 24 / 木人轴齿数 度；要 0。
- * 走法：取下一只；从手里、备件槽、工具架或别的轴上装一只（轴上原来那只换到手里）。
- * 25 种装法（两只 36 齿一样、中间两根轴先后不论），2 种对。旧版的入台模型（dock4）随旧设计一起删了，见 git 历史 ee06ef7。
+ * 让木人不回头：木人的六角轴上已经是中号齿轮，中间两根轴、两只齿轮（小、大）。车转 1 度，木人在屋里偏 1 ± 1 度；要 0。
+ * 走法：取下一只；装到某根轴上（轴上原来那只换到手里）。7 种摆法，4 种对：中间只留一只。旧版四只齿轮、25 种装法那个模型见 git 历史 f8699ae。
  */
-import { act as l4Act, GEARS as L4_GEARS, slotsOf as l4Slots, START as L4_START, steady as l4Steady } from '../../src/game/level4/logic.ts';
+import { fixed as l4Fixed, MIDS as L4_MIDS, NOW0 as L4_NOW0, slotsOf as l4Slots, steady as l4Steady } from '../../src/game/level4/logic.ts';
 {
-  const start = l4Act(L4_START, { do: 'pull' }).s;
   const chi4 = {
     name: 'l4.chi',
     family: 'gears',
-    start,
-    key: (s) => L4_GEARS.map((g) => (typeof s.gear[g] === 'number' ? s.gear[g] : '-')).join(''),
+    start: { ...L4_NOW0.mid },
+    key: (s) => L4_MIDS.map((g) => s[g]).join(),
     moves: (s) => {
       const out = [];
-      for (const gear of L4_GEARS) {
-        const r = l4Act(s, { do: 'take', gear });
-        if (!r.why && typeof s.gear[gear] === 'number') out.push([`取${gear}`, r.s]);
-        for (const slot of [0, 1, 2]) {
-          const p = l4Act(s, { do: 'put', gear, slot });
-          if (!p.why) out.push([`装${gear}→${slot}`, p.s]);
+      for (const g of L4_MIDS) {
+        if (s[g] !== 'hand') out.push([`取${g}`, { ...s, [g]: 'hand' }]);
+        for (const at of [0, 1]) {
+          if (s[g] === at) continue;
+          const t = { ...s, [g]: at };
+          for (const o of L4_MIDS) if (o !== g && t[o] === at) t[o] = 'hand';
+          out.push([`装${g}→${at}`, t]);
         }
       }
       return out;
     },
-    goal: (s) => l4Steady(l4Slots(s)),
+    goal: (s) => l4Steady(l4Slots((k) => k === l4Fixed('chi4'), { mid: s })),
   };
   Object.assign(MECHS, { chi4 });
 }
@@ -293,56 +291,65 @@ export const L4_MAP = [
   ['汝南', 182, 6, '房2'], ['南阳', 214, 5, '翼6'], ['颍川', 226, 2.5, '房1'], ['南郡', 200, 11, '翼10'], ['上党', 318, 4, '鬼2'], ['太原', 334, 7, '井29'],
 ];
 
-// ------------------------------------------------------------------ 第七关《流注》（G2 起从 src/game/level7/logic.ts import）
-/**
- * 流注：只能动头；按一下护心镜，铜人吸一口气，全身同时往下传一节。
- * 姿态 [头, 左臂, 右臂, 扇, 气]，前四位 0 低 1 平 2 高；气 = 气走到第几节（开局 0，每一息多走一节，三息以后全通）。
- * 开局、舞姿、一息怎么传都在 logic.ts；这里只把它包成求解器的机关模型。
- */
-import { moves as l7Moves, POSE_START as L7_POSE_START, sung as l7Sung } from '../../src/game/level7/logic.ts';
-const liu7 = { name: 'l7.liu', family: 'shift', start: [...L7_POSE_START], key: (s) => s.join(''), moves: (s) => l7Moves(s), goal: (s) => l7Sung(s) };
-Object.assign(MECHS, { liu7 });
-
-// ------------------------------------------------------------------ 第五关《昭明》（透光镜；G2 起从 src/game/level5/logic.ts import）
-/**
- * 南窗下的镜案、两个靶（屏门、合璧）、光怎么走、走法，都在 src/game/level5/logic.ts：求解器算的就是玩家玩的那一份。
- * 这里只按老名字转出去（docs/levels/L5/sketch-g1.mjs 和 G1 复核的脚本用这几个名字），再挂两个模型。
- */
-import { BI as L5_BI_T, DESK as L5_DESK_T, done as l5DoneT, filled as l5FilledT, MEN as L5_MEN_T, moves as l5MovesT, trace as l5TraceT } from '../../src/game/level5/logic.ts';
-export const L5_DESK = L5_DESK_T;
-export const L5_MEN = L5_MEN_T;
-export const L5_BI = L5_BI_T;
-export const l5Trace = (mirrors, st, desk = L5_DESK_T) => l5TraceT(mirrors, st, desk);
-export const l5Filled = l5FilledT;
-export const l5Done = l5DoneT;
-export const l5Moves = (target, st) => l5MovesT(target, st);
-const l5Model = (t) => ({
-  name: t.name,
-  family: 'relay',
-  start: t.start.map((e) => [...e]),
-  key: (s) => JSON.stringify(s),
-  moves: (s) => l5MovesT(t, s).map(([m, n]) => [m, n.map((e) => [...e])]),
-  goal: (s) => l5DoneT(t, s),
-});
-const men5 = l5Model(L5_MEN_T);
-const bi5 = l5Model(L5_BI_T);
-import { FOCUS_MAX, FOCUS_START, adjustFocus, focused } from '../../src/game/level5/logic.ts';
-const focus5 = {
-  // 一枚玉钮、七档（2026-12-22 小改以前是三枚滑钮、343 个位置）。拖一下或点一道刻痕就到，不能把一次转动算作连续几步。
-  name: 'l5.focus', family: 'slide', start: FOCUS_START, key: s => String(s),
-  moves: s => Array.from({ length: FOCUS_MAX + 1 }, (_, j) => j).filter(j => j !== s).map(j => [`转到${j}`, adjustFocus(j)]),
-  goal: focused,
+// ------------------------------------------------------------------ 第七关《机心》（规则在 src/game/level7/logic.ts，整关的状态模型在 docs/levels/L7/play.mjs）
+import { JIA_N, JING_N, JING_START, jingDone, liftJia, nextJia, turnJing } from '../../src/game/level7/logic.ts';
+/** 护臂：六片甲一片压一片，只有没被压着的那片掀得动。被压着的点了只是一跳，不算一步 */
+const jia7 = {
+  name: 'l7.jia',
+  family: 'overlap',
+  start: 0,
+  key: String,
+  moves: (up) => Array.from({ length: JIA_N }, (_, i) => i).filter((i) => liftJia(up, i) === 'ok').map((i) => [`掀第${i + 1}片`, nextJia(up)]),
+  goal: (up) => up === JIA_N,
 };
-Object.assign(MECHS, { men5, bi5, focus5 });
+/** 护心镜：盒面两圈，外圈带着里圈一起走，里圈自己走。一次拖动转几格都算一步 */
+const jing7 = {
+  name: 'l7.jing',
+  family: 'dial',
+  start: [...JING_START],
+  key: (s) => s.join(','),
+  moves: (s) => [0, 1].flatMap((ring) => Array.from({ length: JING_N - 1 }, (_, d) => [`${ring ? '里' : '外'}圈${d + 1}`, [...turnJing(s, ring, d + 1)]])),
+  goal: (s) => jingDone(s),
+};
+Object.assign(MECHS, { jia7, jing7 });
 
-// ------------------------------------------------------------------ 第八关《尘封》（终章；G2 2026-12-10 起从 src/game/level8/logic.ts import）
+// ------------------------------------------------------------------ 第五关《昭明》（2026-12-24 重做，模型在 src/game/level5/logic.ts）
 /**
- * 以镜照之：透光镜放在哪个托上、铜人心在不在、铜人面朝哪（八方），然后让小样放水走一夜。左臂不归玩家扳：镜在手里、心在就平伸（2026-12-22）。
- * 一夜是一整步：酉到寅一口气走完（11 秒，回拨 1.2 秒），夜里什么都扳不动。设计见 docs/levels/L8/DESIGN.md「机关清单」。
- * 走法和「只有面南、左臂平才照到匣」都在 logic.ts；那一条由 docs/levels/L8/logic.check.mjs 用几何核（月柱、镜面斜角、落点）。
+ * 右侧板上的回纹沟：一颗铜珠顺着沟走，走到右下角的头，闩全缩进去。
+ * 一步 = 从一个岔口（或拐角、死路底）拖到相邻的下一个格点。沟是一棵树，拖进死路退得回来，没有死局。
+ * 旧版的两个靶和调焦（men5、bi5、focus5）随旧设计一起删了，见 git 历史 f8699ae；sketch-g0、sketch-g1 要跑也得从那里取。
  */
-import { AIM as L8_AIM, L8_ARM, L8_FACE, L8_HOLD, L8_LIT, L8_START, L8_ZHAO_START, l8Goal, l8InColumn, l8Moves } from '../../src/game/level8/logic.ts';
-export { L8_AIM, L8_ARM, L8_FACE, L8_HOLD, L8_LIT, L8_START, l8InColumn, l8Moves };
-// zhao 的模型从心在起算（安心是单独的一步；G1 spec 复核 r1 1d）
-const ye8 = { name: 'l8.ye', family: 'aim', start: [...L8_ZHAO_START], key: (s) => s.join(''), moves: l8Moves, goal: l8Goal };
-Object.assign(MECHS, { ye8 });
+import { BEAD_END as L5_BEAD_END, BEAD_START as L5_BEAD_START, LANES as L5_LANES, beadHome as l5BeadHome } from '../../src/game/level5/logic.ts';
+const zhu5 = {
+  name: 'l5.zhu', family: 'maze', start: [...L5_BEAD_START], key: (s) => s.join(),
+  moves: (s) => L5_LANES.flatMap(([a, b]) => (String(a) === String(s) ? [[`到${b}`, [...b]]] : String(b) === String(s) ? [[`到${a}`, [...a]]] : [])),
+  goal: (s) => l5BeadHome(s),
+};
+Object.assign(MECHS, { zhu5 });
+export { L5_BEAD_END };
+
+// ------------------------------------------------------------------ 第六关《律吕》（2026-12-24 修好它，数据和走法在 src/game/level6/logic.ts）
+/** 理绳：七只小钩挂着七根绳，四根挂错了绕成一圈。一步 = 两根绳头对调；直了的那根绷紧，不再动 */
+import { HOOKS_START as L6_HOOKS, straight as l6Straight, swapHooks as l6Swap } from '../../src/game/level6/logic.ts';
+const cords6 = {
+  name: 'l6.cords', family: 'swap', start: [...L6_HOOKS], key: (s) => s.join(''),
+  moves: (s) => s.flatMap((_, a) => s.flatMap((_c, b) => (b > a && l6Swap(s, a, b) ? [[`对调${a + 1}${b + 1}`, [...l6Swap(s, a, b)]]] : []))),
+  goal: l6Straight,
+};
+Object.assign(MECHS, { cords6 });
+
+// ------------------------------------------------------------------ 第八关《尘封》（终章，2026-12-24 修好它；规则在 src/game/level8/logic.ts，整关的状态模型在 docs/levels/L8/play.mjs）
+/** 匣底西面的圆盘：一圈八处月相，满月画片插在最底下，转到最顶上的小窗里。一步 = 转过一格（45 度）；护心镜拧半圈是同一种东西，不另写 */
+import { home0 as l8Home, MOON_START as L8_MOON, SKY_SNAP as L8_SKY_SNAP, SKY_START as L8_SKY, SKY_STEP as L8_SKY_STEP, wrapDeg as l8Wrap } from '../../src/game/level8/logic.ts';
+const pan8 = {
+  name: 'l8.pan', family: 'wheels', start: L8_MOON, key: String,
+  moves: (a) => [45, -45].map((d) => [`${d > 0 ? '逆' : '顺'}一格`, l8Wrap(a + d)]),
+  goal: (a) => l8Home(a),
+};
+/** 镜托的环：顶上的星和铜钉错开一个角度，停在差 8 度以内就吸住。一步 = 点一下，15 度。只有一个角度全压得住，见 logic.check「五」 */
+const xing8 = {
+  name: 'l8.xing', family: 'wheels', start: L8_SKY, key: String,
+  moves: (a) => [L8_SKY_STEP, -L8_SKY_STEP].map((d) => [`${d > 0 ? '顺' : '逆'}一格`, l8Wrap(a + d)]),
+  goal: (a) => l8Home(a, L8_SKY_SNAP),
+};
+Object.assign(MECHS, { pan8, xing8 });

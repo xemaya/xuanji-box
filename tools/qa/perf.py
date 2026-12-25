@@ -1,7 +1,7 @@
 """WebGL 实际出帧回归。先 npm run build，再 python3 tools/qa/perf.py。
 
 使用本地 dist、独立的无头 Chrome 和模拟指针。以设备像素比 2 的桌面为默认。
-可传 --levels 1 2 7、--seconds 6、--economy、--night 或 --dist 指向保留的构建。
+可传 --levels 1 2 7、--seconds 6、--economy 或 --dist 指向保留的构建。
 """
 
 import argparse
@@ -40,9 +40,7 @@ async def run(p, opt):
         return await route.fulfill(path=str(f))
 
     measure = "(" + Path(__file__).with_name("motion.js").read_text() + ")"
-    extra = {1: "bolt", 2: "screw", 5: "mirror", 7: "organ"}
-    if opt.night:
-        extra[8] = "moon"
+    extra = {1: "bolt", 2: "screw", 5: "bead", 7: "ring"}
     browser = await p.chromium.launch(channel="chrome", headless=True)
     view = {"width": opt.width, "height": opt.height}
     page = await browser.new_page(viewport=view, device_scale_factor=opt.dpr)
@@ -108,7 +106,6 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--economy", action="store_true")
     mode.add_argument("--original-pixels", action="store_true", help="锁定改造前的高分屏像素上限与四倍抗锯齿")
-    parser.add_argument("--night", action="store_true", help="第八关另测从放水到回到书案的全部六个时辰")
     parser.add_argument("--out", type=Path)
     options = parser.parse_args()
     if options.seconds < 1 or min(options.width, options.height, options.dpr) <= 0:

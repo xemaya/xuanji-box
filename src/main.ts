@@ -23,6 +23,7 @@ import { buildLevel4, hints4 } from './game/level4/level4';
 import { buildLevel5, hints5 } from './game/level5/level5';
 import { buildLevel6, hints6 } from './game/level6/level6';
 import { buildLevel7, hints7 } from './game/level7/level7';
+import { homeL7 } from './game/level7/logic';
 import { buildLevel8, hints8 } from './game/level8/level8';
 import { ITEMS } from './game/items';
 import { LEVELS, levelParam, writeLevelSave } from './game/levelSaves';
@@ -210,6 +211,7 @@ async function boot(): Promise<void> {
     lens: new LensLayer(),
     box: new THREE.Group(),
     faces: {} as Record<FaceId, THREE.Group>,
+    relics: {},
     restoring: true,
     lensOn: false,
   } as Ctx;
@@ -291,7 +293,10 @@ async function boot(): Promise<void> {
     }
     if (surface !== canvas) return;
     if (ctx.inv.held !== id) ctx.inv.click(id);
-    if (ctx.inv.held === id && !input.useAt(x, y)) hud.say('这里没有合适的落处。', 2);
+    if (ctx.inv.held !== id || input.useAt(x, y)) return;
+    // 离得远、地方是对的：先走过去，东西还在手里，别说「没有合适的落处」（冷玩 2026-12-24）
+    if (input.approach(x, y)) hud.say('凑近了。再往要放的地方放一次。', 3);
+    else hud.say('这里没有合适的落处。', 2);
   };
   hud.onBack = input.onBack = () => {
     if (hud.closeHint() || hud.closeNote()) return;
@@ -351,8 +356,9 @@ async function boot(): Promise<void> {
       if (hud.closeHint() || hud.closeNote()) return;
       if (ctx.inv.isExamining) return ctx.inv.closeExamine();
       if (input.locked) return;
-      if (ctx.inv.held) ctx.inv.drop();
-      else rig.back();
+      // 和左上角的「退后」同一件事：手里拿着东西也照样退，退到头了再收起来（冷玩 2026-12-24：要按两次才退）
+      if (rig.current.parent) rig.back();
+      else ctx.inv.drop();
       return;
     }
     if (input.locked) return;
@@ -371,8 +377,8 @@ async function boot(): Promise<void> {
     'overview', 'armil', 'desk3',
     'yard4',
     'an5', 'hall6',
-    state.has('l7_hehui') ? 'ren7' : 'hall7',
-    state.has('l8_zhao') && !state.has('l8_feng') ? (state.has('l8_di') ? 'xia8' : 'ren8') : 'an8',
+    homeL7((f) => state.has(f)),
+    state.has('l8_lens') && !state.has('l8_feng') ? (state.has('l8_show') ? 'xing8' : 'wang8') : 'xia8',
   ];
   const home = homes[chapter.n - 1];
   if (!ended) rig.snap(hasSave ? home : 'intro');

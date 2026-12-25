@@ -1,260 +1,281 @@
 /**
- * 第七关《流注》的纯逻辑：不碰 three、不碰 DOM（照 src/game/puzzles/logic.ts）。
- * 设计、诚实条件见 docs/levels/L7/DESIGN.md；自检 docs/levels/L7/logic.check.mjs；求解器模型 tools/solver/mechs.mjs 的 liu7 从这里 import。
+ * 第七关《机心》纯逻辑：没有 three、没有 DOM，场景（level7.ts 和各机关模块）、求解器（tools/solver/mechs.mjs）、
+ * 自检（docs/levels/L7/logic.check.mjs）都从这里取数。设计见 docs/levels/L7/DESIGN.md「2026-12-24 修好它」。
  *
- * 姿态 Pose = [头, 左臂, 右臂, 扇, 气]，前四位 0 低 1 平 2 高：
- *   头 = 幞头左脚的高低：0 左脚低、头歪向左；1 正；2 左脚高、头歪向右（左右都是铜人自己的左右）；
- *   臂 0 垂 1 平 2 举；扇（右手五片扇骨）0 合 1 半开 2 全开；
- *   气 = 气走到第几节：0 只在头里，1 到左臂，2 到右臂，3 到扇尖。只增不减（诚实条件 1）。
+ * 一具散了的铜人，五脏和一扇一翅都藏在它自己身上。装回一件，它多一样本事，那样本事够得到下一件：
+ *   腰前玉环 → 裙门 → 肾 → 脚抬起来 → 扇 → 右手
+ *   左臂六片甲 → 脾 → 手活了 →（后腰松了）反手开背板 → 肺 → 护心镜 → 心
+ *   后腰的铜条 = 帽翅 → 幞头 → 肝 → 眼睛亮
+ * 七样齐了，它自己舞一段，停在差一臂的地方；那一臂由人举上去，影子才和屏上的描线合住。
  */
 
 // =====================================================================
-//  顉其颐：姿态、一息、目标
+//  一、左臂的护臂：六片互相压着的甲片
 // =====================================================================
 
-export const PARTS = ['头', '左臂', '右臂', '扇'] as const;
-export const PART_STATES = [
-  ['歪向左', '正', '歪向右'],
-  ['垂', '平', '举'],
-  ['垂', '平', '举'],
-  ['合', '半开', '全开'],
-] as const;
-/** 金线的节数：头→左臂、左臂→右臂、右臂→扇 */
-export const SEGS = 3;
+/** 从最上面那片数起，第几片压着第几片：第 k 片只被第 k-1 片压着 */
+export const JIA_N = 6;
+/** 掀第 i 片：正好轮到它给 ok；早就掀开了给 done；还被压着，给压着它的那一片 */
+export function liftJia(up: number, i: number): 'ok' | 'done' | { by: number } {
+  if (i < up) return 'done';
+  return i === up ? 'ok' : { by: i - 1 };
+}
+/** 掀四下就全开：头两片一片一片来，后两下各带着边上那片一起翻开 */
+export const JIA_STOPS = [1, 2, 4, JIA_N] as const;
+/** 眼下掀开了 up 片，再掀一下，开到几片 */
+export const nextJia = (up: number): number => JIA_STOPS.find((n) => n > up) ?? JIA_N;
 
-export type Pose = readonly [number, number, number, number, number];
+// =====================================================================
+//  二、护心镜：两圈花纹接成一条龙
+// =====================================================================
+
+/** 一圈分几格 */
+export const JING_N = 12;
+/** [外圈, 里圈] 各离对准差几格；[0, 0] 就是一条整龙 */
+export type Jing = readonly [number, number];
+export const JING_START: Jing = [4, 9];
+export const mod = (a: number, n: number) => ((a % n) + n) % n;
+/** 转一圈 d 格（正数顺着钟表）。外圈底下连着里圈：转外圈，里圈跟着走；转里圈，外圈不动 */
+export function turnJing(j: Jing, ring: 0 | 1, d: number): Jing {
+  return ring === 0 ? [mod(j[0] + d, JING_N), mod(j[1] + d, JING_N)] : [j[0], mod(j[1] + d, JING_N)];
+}
+export const jingDone = (j: Jing) => j[0] === 0 && j[1] === 0;
+/** 往近的那头转几格才对准（带正负，正数顺着钟表） */
+export const jingOff = (v: number) => mod(-v + JING_N / 2, JING_N) - JING_N / 2;
+
+// =====================================================================
+//  三、舞：影子对上屏上的四片银
+// =====================================================================
+
+/** 姿态 [头, 左臂, 右臂, 扇]：头 0 歪向左 1 正 2 歪向右；臂 0 垂 1 平 2 举；扇 0 合 1 半开 2 全开 */
+export type Pose = readonly [number, number, number, number];
 /** 漆屏上的舞姿「侧首望扇」：头歪向右、左臂垂、右臂举、扇半开 */
-export const POSE_TARGET: readonly number[] = [2, 0, 2, 1];
-
-export type Move = '抬' | '压' | '息';
-/** 合会时（还没醒）：头正、两臂垂、扇合，气只在头里 */
-export const POSE_ASLEEP: Pose = [1, 0, 0, 0, 0];
-/**
- * 醒来的示范（G5 冷玩三轮前，主 session 定）：它自己扳一下右展脚（头往右歪），吸一口气（气走一节，左臂接住头刚才的样子、举起来）。
- * 只教动词，不出字。示范前头正，离答案 8 下（第一手是吸）；示范完离答案 9 下、第一手是压——示范把它往远处摆，不白送解里的一步
- * （logic.check 验）。
- */
-export const DEMO: readonly Move[] = ['抬', '息'];
-
-/** 气这一息走到第几节（含）：开局第一息到左臂，以后每息多一节，三节以后全通 */
-export const reach = (p: Pose) => Math.min(SEGS, p[4] + 1);
-
-/**
- * 一息：气走到的每一节同时取它上面那一节吸气前的样子（诚实条件 1）。
- * 左臂取头（左脚低 → 垂，正 → 平，左脚高 → 举），右臂取左臂，扇取右臂（垂 → 合，平 → 半开，举 → 全开）。
- * 场景里是颈、左肩、右肩、右腕四个小展脚一齐往下抄一格，三节同时，不做成一节接一节的波。
- */
-export function breath(p: Pose): Pose {
-  const k = reach(p);
-  const n = [...p] as [number, number, number, number, number];
-  for (let j = 1; j <= k; j++) n[j] = p[j - 1];
-  n[4] = k;
-  return n;
+export const POSE_TARGET: Pose = [2, 0, 2, 1];
+export const POSE_REST: Pose = [1, 0, 0, 0];
+/** 它自己舞到这一拍停住：头、左臂、扇都摆好了，只有拿扇的右臂垂着 */
+export const POSE_WAIT: Pose = [2, 0, 0, 1];
+/** 舞里的一拍：落在哪个姿态上；有的不是直着过去，先做一段身段（finale7）：扇掩面、转一圈、侧身探扇 */
+export interface Beat {
+  pose: Pose;
+  by?: 'veil' | 'whirl' | 'reach';
 }
+/** 舞：一拍一个姿态，影子一处一处合上。拿扇的胳膊只到得了平；最后一拍它自己举不上去，要人来举 */
+export const DANCE: readonly Beat[] = [
+  { pose: [0, 1, 1, 0] },
+  { pose: [1, 2, 0, 0] },
+  { pose: [0, 2, 1, 2], by: 'veil' },
+  { pose: [2, 1, 1, 2], by: 'whirl' },
+  { pose: [2, 0, 1, 2], by: 'reach' },
+  { pose: POSE_WAIT },
+  { pose: POSE_TARGET },
+];
+/** 四处影子各合上没有。扇长在右臂上，臂不到位，扇张得再对也落不进那一片 */
+export const lit = (p: readonly number[]): boolean[] => POSE_TARGET.map((v, i) => p[i] === v && (i !== 3 || p[2] === POSE_TARGET[2]));
 
-/** 扳头：抬 = 左脚抬一格（头往右歪），压 = 左脚压一格（头往左歪）。到头了返回 null（展脚一顶回弹） */
-export function tilt(p: Pose, m: '抬' | '压'): Pose | null {
-  const h = p[0] + (m === '抬' ? 1 : -1);
-  if (h < 0 || h > 2) return null;
-  return [h, p[1], p[2], p[3], p[4]];
-}
-
-export function step(p: Pose, m: Move): Pose | null {
-  return m === '息' ? breath(p) : tilt(p, m);
-}
-
-/**
- * 玩家接手时的开局＝示范做完：头歪向右、左臂举、右臂垂、扇合，气到左臂。头那片银亮着，第一手不是吸（G1 设计评审）。
- * 原来的开局 [2,0,0,0,0] 就是示范的第一手做完，它吸一口气正好到这里。
- */
-export const POSE_START: Pose = DEMO.reduce<Pose>((p, m) => step(p, m)!, POSE_ASLEEP);
-
-/** 求解器和提示共用：当前能做的几手 */
-export function moves(p: Pose): [Move, Pose][] {
-  const o: [Move, Pose][] = [];
-  for (const m of ['抬', '压', '息'] as const) {
-    const n = step(p, m);
-    if (n) o.push([m, n]);
-  }
-  return o;
-}
-
-/** 漆屏四片银：哪处档位对了哪片亮，只看那一处（诚实条件 2）。亮几片，喉里就哼那句歌的前几个音（诚实条件 13） */
-export const lit = (p: Pose): boolean[] => POSE_TARGET.map((v, i) => p[i] === v);
-/** 四片全亮才歌（诚实条件 7） */
-export const sung = (p: Pose) => lit(p).every(Boolean);
-
-const key = (p: Pose) => p.join('');
-
-/** 第三档提示：按当前姿态现算最短解的第一手；已经对了返回 null。场景里第三档打开以后每做完一手就再算一次，一路带到唱 */
-export function nextMove(p: Pose): Move | null {
-  if (sung(p)) return null;
-  const seen = new Map<string, Move>([[key(p), '息']]);
-  let q: [Pose, Move][] = moves(p).map(([m, n]) => [n, m]);
-  for (const [n, m] of q) if (!seen.has(key(n))) seen.set(key(n), m);
-  while (q.length) {
-    const nq: [Pose, Move][] = [];
-    for (const [x, first] of q) {
-      if (sung(x)) return first;
-      for (const [, n] of moves(x)) {
-        if (seen.has(key(n))) continue;
-        seen.set(key(n), first);
-        nq.push([n, first]);
-      }
-    }
-    q = nq;
-  }
-  return null;
-}
-
-/** 从开局照第三档一路做下去的那一条：压 息 抬 息 压 压 息 抬 抬（最短解只有这一条，logic.check 验） */
-export const SOLUTION: readonly Move[] = (() => {
-  const out: Move[] = [];
-  let p = POSE_START;
-  for (let m = nextMove(p); m; m = nextMove(p)) {
-    out.push(m);
-    p = step(p, m)!;
-  }
-  return out;
-})();
-
-/** 读档：存的姿态坏了（手改过、别的版本）就回开局 */
-export function parsePose(v: unknown): Pose {
-  if (!Array.isArray(v) || v.length !== 5) return POSE_START;
-  if (!v.every((x) => Number.isInteger(x))) return POSE_START;
-  if (v.slice(0, 4).some((x) => x < 0 || x > 2) || v[4] < 0 || v[4] > SEGS) return POSE_START;
-  return [v[0], v[1], v[2], v[3], v[4]];
-}
+/** 右臂从垂着（0）到对上（1），再往上还能过头一截 */
+export const JU_MAX = 1.2;
+/** 松手时差这么多以内就算对上 */
+export const JU_NEAR = 0.13;
+export const juDone = (v: number) => Math.abs(v - 1) <= JU_NEAR;
 
 // =====================================================================
-//  合会：五脏
+//  零件、存档
 // =====================================================================
 
+/** 五脏，和胸腹里的槽一一对应 */
 export const ORGANS = ['肝', '心', '脾', '肺', '肾'] as const;
 export type Organ = (typeof ORGANS)[number];
-export const ALL_ORGANS = (1 << ORGANS.length) - 1;
-export const organBit = (o: Organ) => 1 << ORGANS.indexOf(o);
-/** 装回去接上哪一节金线（-1：不管金线）。肝接头→左臂，心接左臂→右臂，脾接右臂→扇 */
-export const ORGAN_SEG: Record<Organ, number> = { 肝: 0, 心: 1, 脾: 2, 肺: -1, 肾: -1 };
-/** 装回时的字幕：只说看得见、听得见的那一下（2026-12-22 改白话，原来是「肝回，目能视」这样五句） */
-export const ORGAN_SAY: Record<Organ, string> = {
-  肺: '它吸了一口长长的气。',
-  肝: '它的眼睛亮了。',
-  心: '它哼出了一个音。北墙下有什么跟着一响。',
-  脾: '右手的扇子张了一下。',
-  肾: '它站稳了。',
+
+/** 七样零件，也是物品栏里的名字 */
+export const PARTS = ['shen7', 'chi7', 'gan7', 'pi7', 'shan7', 'fei7', 'xin7'] as const;
+export type Part = (typeof PARTS)[number];
+export const got = (p: Part) => `got_${p}`;
+export const fixed = (p: Part) => `l7_on_${p}`;
+export const ORGAN_PART: Record<Organ, Part> = { 肾: 'shen7', 肝: 'gan7', 脾: 'pi7', 肺: 'fei7', 心: 'xin7' };
+
+/** 空位看上去怎样 */
+export const GAP_NAME: Record<Part, string> = {
+  shen7: '一对并排的小圆槽',
+  chi7: '帽子右边的插孔',
+  gan7: '一头圆一头尖的槽',
+  pi7: '弯月样的槽',
+  shan7: '空着的右手',
+  fei7: '两瓣的槽',
+  xin7: '正中的八角槽',
 };
-/** 扇子和银纹差在哪：张过头、还没张够；一样就是空的 */
-export const fanOff = (p: Pose): string => (p[3] > POSE_TARGET[3] ? '扇子张过头了' : p[3] < POSE_TARGET[3] ? '扇子还没张够' : '');
 
-/** 三节金线接没接上 */
-export const joined = (organs: number): boolean[] =>
-  Array.from({ length: SEGS }, (_, s) => ORGANS.some((o, i) => ORGAN_SEG[o] === s && organs & (1 << i)));
-/** 放一件进去：槽形状各异，只收对的那件，次序随意（诚实条件 6）。返回新的掩码；放不进返回 null */
-export function place(organs: number, o: Organ, slot: Organ): number | null {
-  if (o !== slot || organs & organBit(o)) return null;
-  return organs | organBit(o);
-}
-
-// =====================================================================
-//  存档、读档、提示
-// =====================================================================
-
+/** l7_start、l7_xin、l7_finale 沿用旧名（main.ts、第六关结局、第八关都认）；其余是「修好它」这一版的新名 */
 export const L7_FLAG = {
   start: 'l7_start',
-  /** 五脏齐了：胸扇合上、整座转向西窗 */
-  hehui: 'l7_hehui',
-  /** 影子对上舞姿，铜人歌了（spec 的 liu） */
-  liu: 'l7_liu',
-  /** 捧其手：托过了，舞过了，胸扇再开（spec 的 peng） */
-  wu: 'l7_wu',
-  /** 取出木心 */
-  xin: 'l7_xin',
-  /** 结局演完 */
-  finale: 'l7_finale',
+  qun: 'l7_qun', // 腰前玉环拉过，正面的裙甲开了
+  feng: 'l7_feng', // 它反手拉过背板，被腰带勒住，只开一条缝
+  bei: 'l7_bei', // 背板拉开了，它的右手在背后替你拽着
+  mao: 'l7_mao', // 幞头盖掀开了
+  he: 'l7_he', // 护心镜的盒盖弹开了
+  wu: 'l7_wu', // 舞过了，最后一臂也举上去了，胸扇又开着，等着取心
+  xin: 'l7_xin', // 取出木心
+  finale: 'l7_finale', // 朝西窗伸出手，日落
 } as const;
 
 export const L7_SAVE = {
-  /** 装回去的脏器（五位掩码，顺序同 ORGANS） */
-  organs: 'l7_organs',
-  /** 领颅时的姿态（含气走到第几节） */
-  pose: 'l7_pose',
+  jia: 'l7_jia', // 掀开了几片甲：0，或者 JIA_STOPS 里的一个
+  jing: 'l7_jing', // Jing：护心镜的两圈
+  ju: 'l7_ju', // 最后那一臂举到几成 0 … JU_MAX
 } as const;
 
+/** 出去时手里的那颗木心（第八关、信物都认它） */
 export const L7_ITEM = { xin: 'muxin' } as const;
 
-type Has = (f: string) => boolean;
-type Get = <T>(k: string, def: T) => T;
+/** 通关以后这一关的全部记录 */
+export const L7_ALL: Readonly<Record<string, unknown>> = {
+  ...Object.fromEntries(Object.values(L7_FLAG).map((f) => [f, true])),
+  ...Object.fromEntries(PARTS.flatMap((p) => [[got(p), true], [fixed(p), true]])),
+  [L7_SAVE.jia]: JIA_N,
+  [L7_SAVE.jing]: [0, 0],
+  [L7_SAVE.ju]: 1,
+};
 
-export interface L7Scene {
-  /** 装回去的脏器；其余还在座前朱漆盘里 */
-  organs: number;
-  /** 胸扇敞着（合会前、舞罢到取心之间） */
-  chestOpen: boolean;
-  /** 整座已经转向西窗，影子落在漆屏上 */
-  facingWindow: boolean;
-  /** 三节金线接没接上 */
-  joined: boolean[];
-  pose: Pose;
-  /** 能不能领颅（扳头、吸气） */
-  leading: boolean;
-  /** 在唱（歌了以后到取心之前） */
-  singing: boolean;
-  /** 举着的右手亮着、等捧（按住往上托） */
-  handWaiting: boolean;
-  /** 木心还在胸里 */
-  heartIn: boolean;
-  /** 结局以后：朝西窗站着，不亮 */
-  dormant: boolean;
+type Has = (flag: string) => boolean;
+
+/** 存值读进来先验一遍：坏的就回到开局 */
+export function readJia(v: unknown, has: Has): number {
+  if (has(got('pi7'))) return JIA_N;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > JIA_N) return 0;
+  // 上一版一片一片掀，存过 3、5：带着的那片也算开了
+  return v && nextJia(v - 1);
+}
+export function readJing(v: unknown, has: Has): Jing {
+  if (has(L7_FLAG.he)) return [0, 0];
+  const ok = Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && x >= 0 && x < JING_N);
+  // 对准了却没立「盒开」：弹开那一下没演完就关掉了，也从开局的样子转起（不能停在一条整龙上打不开）
+  return ok && !jingDone(v as unknown as Jing) ? [(v as number[])[0], (v as number[])[1]] : JING_START;
 }
 
-export function sceneFromFlags(has: Has, get: Get): L7Scene {
-  const hehui = has(L7_FLAG.hehui);
-  const liu = has(L7_FLAG.liu);
-  const wu = has(L7_FLAG.wu);
-  const xin = has(L7_FLAG.xin);
-  // 合会以后五件一定都在；合会前只认存下的掩码
-  const organs = hehui ? ALL_ORGANS : get<number>(L7_SAVE.organs, 0) & ALL_ORGANS;
-  // 歌了以后姿态就定在舞姿上（气全通）
-  const pose: Pose = liu ? [...POSE_TARGET, SEGS] as unknown as Pose : hehui ? parsePose(get<unknown>(L7_SAVE.pose, null)) : POSE_ASLEEP;
-  return {
-    organs,
-    chestOpen: !hehui || (wu && !xin),
-    facingWindow: hehui,
-    joined: joined(organs),
-    pose,
-    leading: hehui && !liu,
-    singing: liu && !xin,
-    handWaiting: liu && !wu,
-    heartIn: !xin,
-    dormant: has(L7_FLAG.finale),
-  };
+export function readJu(v: unknown, has: Has): number {
+  if (has(L7_FLAG.wu)) return 1;
+  // 对上了却没立「舞过」：那一下没演完就关掉了，从垂着重新举
+  return typeof v === 'number' && v >= 0 && v <= JU_MAX && !juDone(v) ? v : 0;
 }
 
-/** 第三档那一手怎么说。场景里同时让那只玉环或护心镜闪着 */
-export function moveText(m: Move): string {
-  if (m === '息') return '按胸前的护心镜，让它吸一口气。';
-  return m === '抬'
-    ? '拉它右边那只帽翅上的玉环（你看过去在左边），头往那边歪一格。'
-    : '拉它左边那只帽翅上的玉环（你看过去在右边），头往那边歪一格。';
+/** 以前几版第七关的 flag、存值（领头学舞那一版） */
+const OLD_KEYS = ['l7_hehui', 'l7_liu', 'l7_organs', 'l7_pose'];
+
+/**
+ * 旧档落到新关里：旧版的机关这一版都没有了。取出过木心的算通关，补齐全部记录，后面的关照旧；
+ * 做到一半的从这一关开头做起。没有旧东西就返回 null。
+ */
+export function migrateL7(flags: Readonly<Record<string, unknown>>, items: readonly string[]): { flags: Record<string, unknown>; items: string[] } | null {
+  const done = !!flags[L7_FLAG.finale] || !!flags[L7_FLAG.xin];
+  const late = done && Object.keys(L7_ALL).some((k) => !(k in flags));
+  if (!late && !OLD_KEYS.some((k) => k in flags)) return null;
+  const f: Record<string, unknown> = { ...flags };
+  for (const k of OLD_KEYS) delete f[k];
+  if (done) Object.assign(f, L7_ALL);
+  else delete f[L7_FLAG.wu];
+  return { flags: f, items: items.filter((i) => !(PARTS as readonly string[]).includes(i) && (done || i !== L7_ITEM.xin)) };
 }
 
-export function hintsL7(has: Has, get: Get): string[] {
-  if (has(L7_FLAG.xin)) return [];
-  if (has(L7_FLAG.wu)) return ['胸扇又开了，正中那颗木心亮着。', '把木心取出来。'];
-  if (has(L7_FLAG.liu)) return ['它在唱，举着的右手亮着。', '按住它举着的右手，往上一托。'];
-  if (!has(L7_FLAG.hehui))
-    return [
-      '座前的朱漆盘里有五件木刻的脏器，它的胸膛是空的。凑近胸口，盘子会升上来。',
-      '拿起一件，放进形状一样的槽口里，先放哪件都行。放错了，对的那个槽口会亮一阵。',
-    ];
-  const p = parsePose(get<unknown>(L7_SAVE.pose, null));
-  const m = nextMove(p);
-  return [
-    '让它的影子和漆屏上的银纹合在一处，它就会唱。能动的只有两样：拉帽翅上的玉环，头往那边歪；按胸前的护心镜，它吸一口气。' +
-      (p[4] >= SEGS ? '乱了也不怕，吸三口气，全身就都换过一遍。' : '') +
-      '腰间的玉环能退回上一手，点它的脸，它会再做一遍给你看。',
-    '每吸一口气，头的样子传给左臂，左臂刚才的样子传给右臂，右臂刚才的样子传给扇子，几处一起动。扇子离头最远，它要的样子得最先从头上送下去，头最后摆。',
-    m ? moveText(m) : '四片银纹都亮了。',
-  ];
+/** 五脏齐了、扇也在手：它自己舞 */
+export const whole = (has: Has) => PARTS.every((p) => has(fixed(p)));
+/** 舞到差一臂的地方停着，等人来举 */
+export const waiting = (has: Has) => whole(has) && !has(L7_FLAG.wu);
+/** 它的右手在背后勾着背板（扇先插在领口）：脾一装上就去勾，肺拿走了才放 */
+export const holding = (has: Has) => has(fixed('pi7')) && !has(got('fei7'));
+/** 读档停在哪个机位（main.ts 也用） */
+export const homeL7 = (has: Has) => (has(L7_FLAG.wu) ? 'kou7' : waiting(has) ? 'wu7' : 'hall7');
+/** 右脚抬着（肾装上了，脚下的扇还没拿走） */
+export const footUp = (has: Has) => has(fixed('shen7')) && !has(got('shan7'));
+
+// =====================================================================
+//  眼下能动手的地方，和每一处的三档提示
+// =====================================================================
+
+export interface L7Now {
+  jia: number;
+  jing: Jing;
+}
+
+export interface Task {
+  id: string;
+  /** 在哪个机位做。空着手看提示，按玩家正看着的地方给 */
+  at: string[];
+  hint: [string, string, string];
+}
+
+const way = (d: number) => `${d > 0 ? '顺着' : '逆着'}钟表的方向转 ${Math.abs(d)} 格`;
+
+/** 眼下做得了的事，照顺手的次序排。logic.check 拿它数「任何时候至少两处能动手」 */
+export function openTasks(has: Has, now: L7Now): Task[] {
+  const out: Task[] = [];
+  const add = (id: string, at: string[], ...hint: [string, string, string]) => out.push({ id, at, hint });
+  if (!has(L7_FLAG.start) || has(L7_FLAG.finale)) return out;
+  const on = (p: Part) => has(fixed(p));
+  const have = (p: Part) => has(got(p)) && !on(p);
+  const F = L7_FLAG;
+
+  if (has(F.wu)) {
+    add('heart', ['kou7'], '舞停了，胸口又开着。正中的木心亮着，歌还没停。', '管它唱歌的，就是那颗心。', '点胸口正中亮着的木心，把它取出来。');
+    return out;
+  }
+  if (waiting(has)) {
+    add('ju', ['wu7'], '它舞到一半停住了，歌也断了。屏上的描线，还有一处没亮。', '影子别处都合上了，只差拿扇的那条胳膊。', '捏住它拿扇的那只手，往上举，举到影子和描线合在一起。');
+    return out;
+  }
+
+  // ---- 裙、脚、扇
+  if (!has(F.qun)) add('qun', ['yao7'], '腰前垂着一枚青玉环，系着红穗。', '玉环上头连着裙甲的搭扣。', '捏住腰前的玉环，往下拉。');
+  else if (!has(got('shen7'))) add('take-shen', ['yao7'], '裙甲像门一样开了，里头挂着东西。', '两条腿中间挂着一对木腰子。', '点裙门里挂着的木肾，拿下来。');
+  if (have('shen7')) add('fix-shen', ['xiong7'], '木肾是一对连着的圆，胸腹里有个槽和它一个形状。', '最下面那一排，正中的槽。', '选中木肾，点胸腹最下面那个槽。');
+  if (footUp(has)) add('take-shan', ['jiao7'], '它的右脚抬起来了，脚底下原来压着东西。', '脚下的浅槽里躺着一把合起来的折扇。', '点右脚底下的折扇，拿出来。');
+  if (have('shan7'))
+    add('fix-shan', ['shou7'], '它的右手半握着，像是一直捏着什么。', '左手有一支笛，右手该有一把扇。', holding(has) ? '选中折扇，点它背在后头的右手。它腾不出手，扇子会先插在领口。' : '选中折扇，点它空着的右手。');
+
+  // ---- 后腰、帽翅、幞头、肝
+  if (!has(got('chi7'))) add('take-chi', ['houyao7'], '绕到它背后看。后腰的带扣上横插着一根细长的铜条。', '帽子只剩左边一只翅。这根铜条和那只翅一个样子。', '捏住后腰那根铜条，顺着它的长往旁边抽。');
+  if (have('chi7')) add('fix-chi', ['tou7'], '帽子左边伸着一只长翅，右边只剩一个插孔。', '后腰抽下来的铜条，就是右边那只翅。', '选中铜条，点帽子右边的插孔。');
+  if (on('chi7') && !has(F.mao)) add('mao', ['tou7'], '两只帽翅齐了，像一根扁担，两头都有了着力的地方。', '捏住翅尖，帽盖能扳起来。', '捏住帽翅的翅尖，往上扳。');
+  if (has(F.mao) && !has(got('gan7'))) add('take-gan', ['tou7', 'ding7'], '帽盖掀开了，头顶上是一只小铜碗。', '木肝就搁在碗里。', '点头顶碗里的木肝，拿起来。');
+  if (have('gan7')) add('fix-gan', ['xiong7'], '木肝一头圆大，一头收尖，胸腹里有个槽和它一个形状。', '中间那一排，看过去靠左的槽。', '选中木肝，点中间一排左边那个槽。');
+
+  // ---- 护臂、脾、背板、肺、护心镜、心
+  if (now.jia < JIA_N)
+    add('jia', ['bi7'],
+      '它的左前臂裹着六片甲，一片压着一片。',
+      '被压着的掀不动。掀不动的时候，压着它的那片会自己抖一下，亮一道边。',
+      now.jia ? `已经掀开 ${now.jia} 片。下一片转到你面前了，梢头微微翘着，掀它。` : '梢头微微翘着、四边都露在外头的那一片，先掀它。掀开一片，下一片会自己转过来。',
+    );
+  else if (!has(got('pi7'))) add('take-pi', ['bi7'], '六片甲都立起来了，里头嵌着东西。', '最后那片甲底下，嵌着一弯木脾。', '点左臂里嵌着的木脾，拿下来。');
+  if (have('pi7')) add('fix-pi', ['xiong7'], '木脾是弯的，像一弯月牙，胸腹里有个槽和它一个形状。', '中间那一排，看过去靠右的槽。', '选中木脾，点中间一排右边那个槽。');
+  if (on('pi7') && !has(F.bei)) {
+    const loose = has(got('chi7'));
+    // 腰带还勒着的时候，敲过一回就只剩后腰那件事
+    if (loose || !has(F.feng))
+      add('bei', ['bei7'],
+        '它的手活了，反到背后勾着背板的边，停在那里等。',
+        loose ? '腰带松了，背板没东西勒着了。帮它一把。' : '背板的下沿让腰带勒着。先帮它拽一下看看。',
+        loose ? '转到背后，点背板，或者拖它那只手。' : '转到背后，点一下背板，看它怎么开。再看后腰是什么把腰带别紧了。',
+      );
+  }
+  if (has(F.bei) && !has(got('fei7'))) add('take-fei', ['bei7'], '它反着手，替你把背板拽开了。', '木肺挂在背板后头。', '点背板里的木肺，拿出来。');
+  if (have('fei7')) add('fix-fei', ['xiong7'], '木肺是两瓣连在一起的，胸腹里有个槽和它一个形状。', '最上面那一排的槽。', '选中木肺，点胸腹最上面那个槽。');
+  if (on('fei7') && !has(F.he)) {
+    const [o, i] = now.jing;
+    const a = jingOff(o);
+    const b = jingOff(mod(i + a, JING_N));
+    add('jing', ['jing7'],
+      '护心镜跟着它的气一鼓一收，镜面上的两圈松开了，转得动。',
+      '镜面是一条龙，让两圈转岔了。转外圈，里圈会跟着走；转里圈，外圈不动。',
+      [a ? `外圈${way(a)}` : '', b ? `里圈${way(b)}` : ''].filter(Boolean).join('，再把') + '，龙就接上了。',
+    );
+  }
+  if (has(F.he) && !has(got('xin7'))) add('take-xin', ['jing7'], '护心镜像一扇小门，弹开了。', '护心镜护着的，就是心。', '点护心镜里头的木心，拿出来。');
+  if (have('xin7')) add('fix-xin', ['xiong7'], '木心是一盏八角小灯笼，胸腹正中有个八角的槽。', '五个槽里只有正中那个是八角的。', '选中木心，点胸腹正中的八角槽。');
+  return out;
+}
+
+/** 提示：正看着的地方有事做，先说那一处；没有，就说眼下最前头的一件 */
+export function hintsL7(has: Has, now: L7Now, view = ''): string[] {
+  const tasks = openTasks(has, now);
+  const t = tasks.find((o) => o.at.includes(view)) ?? tasks[0];
+  return t ? [...t.hint] : [];
 }

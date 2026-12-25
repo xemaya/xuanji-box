@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import type { ItemDef } from '../items';
-import { shadowed } from '../mats';
-import { buildQing } from './bells6';
 import { buildHuangzhong, HZ_LEN } from './huangzhong6';
 import { L6_ITEM } from './logic';
+import { PART_ITEMS6 } from './parts6';
 
 /** 黄钟管细看：包围盒往下垫到这么低（管子斜放时自己的包围盒下沿在 -1.0） */
 const HZ_PAD = 1.97;
@@ -41,15 +40,5 @@ export const ITEMS6: Record<string, ItemDef> = {
       return out;
     },
   },
-  [L6_ITEM.qing]: {
-    id: L6_ITEM.qing,
-    name: '玉磬',
-    desc: '一块曲尺形的玉，弯角上有个孔，是挂起来敲的。玉面上用金线刻着一颗十二个尖的星，一笔连成；每一笔跨得一样大，只有最后一笔没有刻。',
-    build: (m) => {
-      const q = buildQing(m).root;
-      q.scale.setScalar(0.34);
-      q.position.y = 0.2;
-      return shadowed(q);
-    },
-  },
+  ...PART_ITEMS6,
 };

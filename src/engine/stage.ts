@@ -44,8 +44,11 @@ const GradeShader = {
       vec2 ca = vec2(c.x * uAspect, c.y);
       float r = length(ca);
       // 镜面：边缘轻微桶形畸变 + 色散
+      // 整幅按四角的放大量收回来：不然镜缘取到画面外，四边拉出一条条丝。interact.ts 的 setRay 照同一个式子算
       float k = uLens * 0.06 * r * r;
-      vec2 uv = vUv + c * k;
+      float far = length(vec2(uAspect, 1.0)) * 0.5;
+      float fit = 1.0 + uLens * (0.06 * far * far + 0.0025 * (0.4 + far * 2.0));
+      vec2 uv = 0.5 + c * (1.0 + k) / fit;
       vec3 col = sceneColor(uv);
       if (uLens > 0.0) {
         float ab = uLens * 0.0025 * (0.4 + r * 2.0);

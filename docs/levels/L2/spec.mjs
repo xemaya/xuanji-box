@@ -1,57 +1,58 @@
-// 第二关《玉衡》。2026-12-22：寻星、定时、正极整段换成「月光穿环」（DESIGN 同日条；用户定：不考知识、操作简单）。
-// 旧版（点星、定时两环）见 git 历史 ee06ef7；更旧的见 spec-old.mjs：npm run solve -- L2/spec-old
+// 第二关《玉衡》（2026-12-24 重做：修好它）。写法见 ../TEMPLATE/spec.mjs；机关模型在 tools/solver/mechs.mjs「第二关」。
+// 上几版存成 spec-old.mjs、spec-old-2026-12-22.mjs（九宫盘、暗屉、推外环穿月光），后一份的机关模型已删，跑不了。
+//
+// 一句话：浑仪歪着，三道环锁死，零件都收在它自己身上。扶正它，一道环一道环地修活；最后月光穿过三环，它自己转出那一夜的天。
+//
+// 装零件一律标 told：空位和零件形状对得上，一眼认得，不算思考步。
+// 口径：没有一处靠知识，也没有一处要抄线索。谁锁着谁、谁带着谁、珠子在哪，一摇就看见。
 export default {
   id: 'L2',
   name: '玉衡',
-  status: 'design',
-  minutes: '15–20',
-  places: { sphere: '浑仪正中', base: '水趺', table: '高几', rings: '三环' },
-  // 镜在这一关是帮手：照三环，看得见月光该走的整条路和三个缺口。不照也解得开。
+  status: 'build',
+  minutes: '10–15',
+  // 一件器物，绕着转；每处凑近看算一个地点
+  places: {
+    table: '高几', base: '水趺', door: '立柱小门', core: '环心', head: '北边轴头', rings: '三环', shut: '闭嘴的龙', four: '第四条龙', tray: '承盘底下',
+  },
   tools: ['item:lens'],
   start: ['item:xuanji', 'item:lens'],
   keep: ['item:lens'],
-  systems: ['洛书九宫'],
+  systems: ['校平', '联锁', '修复'],
   links: [
-    { from: 'L1', kind: '器物', what: '第一关升起的璇玑装回大浑仪空着的那一重，玉衡从它环心玉璧的孔里穿过去——「璇玑玉衡」合成一架仪' },
+    { from: 'L1', kind: '器物', what: '第一关升起的璇玑，正是极轴断掉的那一截；玉衡再穿过它环心的玉璧——「璇玑玉衡」合成一架仪' },
+    { from: 'L1', kind: '工具', what: '透光镜照空位：缺的那件零件的影子浮出来（不照也认得）' },
     { from: 'L1', kind: '悬念', what: '信里「为师平生所见，尽付于汝」——玉衡自己转过去，指住师父当年看见的那颗星，星图上没有它' },
   ],
   knowledge: {
-    先校平: { how: '想装璇玑被挡：仪器歪着，旁白「歪的仪，装不正」' },
-    注水取平: { how: '水趺槽沿刻字「注水取平」' },
-    光过三口: { how: '残页白话写明三道环怎么动、月光要到哪儿；玉衡管身刻着「月过三环，光入玉衡」' },
+    空位: { how: '绕浑仪一圈看见的六处：环心断着、轴头光着、一条龙手里空着、银销头上的小环、内环的空卡口、干的水槽', theme: '浑仪：水趺取平、六合仪、三辰仪、四游仪' },
+    注水取平: { how: '水趺槽沿刻字「注水取平」，四枚浮标沉在槽底' },
   },
   steps: [
-    // ---- 水趺：校平（旧版的降摩擦全保留：槽沿刻字、一根螺柱只管一读数、金线、拧的手势）
-    { id: 'tryCore', at: 'sphere', act: 'use', needs: ['item:xuanji'], gives: ['know:先校平'], say: '想装璇玑，被挡：仪器歪着', flag: 'l2.tried' },
-    { id: 'readBase', at: 'base', act: 'look', gives: ['know:注水取平'], say: '槽沿刻字' },
-    { id: 'ewer', at: 'table', act: 'take', gives: ['item:ewer'], say: '高几上的水壶' },
-    { id: 'pour', at: 'base', act: 'pour', needs: ['item:ewer', 'know:注水取平'], gives: ['open:water'], say: '注水入槽' },
-    // 每枚浮标直接指出哪一头高，每根螺柱只管自己——这是校准，不是推理（LESSONS 6.4，不为凑数改回耦合）
-    { id: 'level', at: 'base', act: 'twist', needs: ['open:water'], mech: 'screws', told: true, gives: ['open:level'], say: '拧螺柱调平' },
+    { id: 'look', at: 'table', act: 'look', gives: ['know:空位'], say: '绕着看一圈：它歪着，三道环推不动，好几处空着' },
+    { id: 'on-xuanji', at: 'core', act: 'place', needs: ['item:xuanji', 'know:空位'], told: true, consumes: ['item:xuanji'], gives: ['open:环心'], flag: 'l2_on_xuanji', say: '璇玑接上断掉的那截极轴，内环一松，荡两下停住' },
 
-    // ---- 高几：一面九宫盘（汝阴侯墓太乙九宫占盘的形制）。圆盘嵌九块铜牌，方座里有暗屉。第五轮 F 的转盘算具已删。
-    // 洛书：规则「纵横十五」刻在天盘沿，凑近时旁白用白话说清（哪条线三块加起来十五，哪条线就亮），摆法要想；没有线索门槛，是机关本身的推理。
-    // 反馈：哪条线合十五，那条线的错金亮。开局一二三/四五六/七八九已亮四条过中宫的线（第一轮复核：贪心爬山 2000 次没解开；
-    // 第四轮复核另一种爬法——卡住就随手换——50 次内解开约一半，G3 冷玩要看有没有人是爬出来的）。
-    {
-      id: 'luoshu', at: 'table', act: 'swap', mech: 'luoshu2', gives: ['open:drawer'],
-      say: '提起铜牌换位，排成纵横十五；屉开', pattern: '数阵',
-    },
-    {
-      id: 'drawer', at: 'table', act: 'take', needs: ['open:drawer'],
-      gives: ['item:yuheng', 'know:光过三口'],
-      say: '屉中玉衡（管身刻字）与观星簿残页', flag: 'l2.drawer',
-    },
+    // 扶正它。每根螺柱只管自己那一头：是校准，不是推理
+    { id: 'ewer', at: 'table', act: 'take', gives: ['item:ewer'], flag: 'got_ewer', say: '案角的水壶' },
+    { id: 'pour', at: 'base', act: 'pour', needs: ['item:ewer'], consumes: ['item:ewer'], gives: ['open:水', 'know:注水取平'], flag: 'l2_water', say: '灌水，浮标浮起来' },
+    { id: 'level', at: 'base', act: 'twist', needs: ['open:水', 'know:注水取平'], mech: 'screws', told: true, gives: ['open:柱门'], flag: 'l2_level', say: '拧螺柱调平：铅坠离开门扣，小圆门自己弹开，月光落到外环上' },
+    { id: 'bing', at: 'door', act: 'take', needs: ['open:柱门'], gives: ['item:曲柄'], flag: 'got_bing2', say: '拿曲柄' },
+    { id: 'on-bing', at: 'head', act: 'place', needs: ['item:曲柄', 'know:空位'], told: true, consumes: ['item:曲柄'], gives: ['open:曲柄'], flag: 'l2_on_bing2', say: '曲柄套上轴头：摇得动内环了，里头有东西骨碌碌滚' },
+    // 珠子在内环肚里，永远在最低处：想明白要转的是缺口，不是珠子。mechs.mjs pearl2
+    { id: 'zhu', at: 'rings', act: 'crank', needs: ['open:曲柄', 'open:环心'], mech: 'pearl2', gives: ['item:火珠'], flag: 'got_zhu2', say: '把内环的缺口摇到最底下，珠子露出来', pattern: '借孔取物' },
+    { id: 'on-zhu', at: 'four', act: 'place', needs: ['item:火珠', 'know:空位'], told: true, consumes: ['item:火珠'], gives: ['open:外环'], flag: 'l2_on_zhu2', say: '火珠压沉这一头，那头的爪子翘起来，松开外环' },
 
-    // ---- 装仪
-    { id: 'core', at: 'sphere', act: 'use', needs: ['item:xuanji', 'open:level', 'know:先校平'], gives: ['open:core'], say: '装回璇玑' },
-    { id: 'tube', at: 'sphere', act: 'use', needs: ['item:yuheng', 'open:core'], gives: ['open:tube'], say: '玉衡穿过璇玑环心' },
+    // 闭嘴的那条龙
+    { id: 'jaw', at: 'shut', act: 'twist', gives: ['open:龙嘴'], flag: 'l2_jaw', say: '拧它托着的青珠，龙须一翘，嘴张开' },
+    { id: 'gou', at: 'shut', act: 'take', needs: ['open:龙嘴'], gives: ['item:铜钩'], flag: 'got_gou2', say: '取铜钩' },
+    { id: 'on-gou', at: 'rings', act: 'place', needs: ['item:铜钩', 'know:空位'], told: true, consumes: ['item:铜钩'], gives: ['open:钩住'], flag: 'l2_on_gou2', say: '钩住银销的小环' },
+    { id: 'pin', at: 'rings', act: 'pull', needs: ['open:钩住'], gives: ['open:中环'], flag: 'l2_pin', say: '拔出银销，中环落下来晃几晃' },
 
-    // ---- 月光穿环：想一步——先对好外环没用，要倒过来从最里面对起，每对好一道换个方向。
-    // 顺手的做法（从外往里）一定失败，失败看得见：一去带里面的，外环的缺口就走开，光又断了。
-    {
-      id: 'moon', at: 'rings', act: 'turn', needs: ['open:tube', 'open:level', 'know:光过三口'], mech: 'moon2',
-      gives: ['goal'], say: '抓着外环转：先把内环的缺口送到月光上，反过来送中环，再反过来送外环；三口对齐，光进玉衡', pattern: '联动', flag: 'l2.rings',
-    },
+    // 两条线在这里碰头。mechs.mjs tongue2
+    { id: 'tongue', at: 'rings', act: 'crank', needs: ['open:曲柄', 'open:环心', 'open:中环'], mech: 'tongue2', gives: ['open:铜舌'], flag: 'l2_tongue', say: '摇内环，顶着中环走，把中环的缺口送到铜舌上头，铜舌弹起来', pattern: '联动' },
+    { id: 'heng', at: 'tray', act: 'slide', needs: ['open:铜舌'], gives: ['item:玉衡'], flag: 'got_heng2', say: '从承盘底下抽出玉衡' },
+    { id: 'on-heng', at: 'core', act: 'place', needs: ['item:玉衡', 'open:环心', 'know:空位'], told: true, consumes: ['item:玉衡'], gives: ['open:玉衡'], flag: 'l2_on_heng2', say: '玉衡穿过璇玑，两头落进内环的卡口' },
+
+    // 月光穿环：想一步——先对里面的没用，要从最外面那道对起，每对好一道就往回摇。mechs.mjs moon2
+    { id: 'moon', at: 'rings', act: 'crank', needs: ['open:玉衡', 'open:外环', 'open:中环', 'open:柱门'], mech: 'moon2', gives: ['goal'], flag: 'l2_rings', say: '先把外环的缺口送进月光里，退回来对中环，最后对内环：光一道一道往里进，照进玉衡', pattern: '联动' },
   ],
 };

@@ -102,6 +102,24 @@ export class Clay {
   t: number[] = [];
   c: number[] = [];
   idx: [number[], number[]] = [[], []];
+  /** 这一段塑的是哪一块（dragon2.ts：身子、头、四肢），每个点都记着，张嘴、低头时要分得开 */
+  part = 0;
+  tag: number[] = [];
+
+  /** 把另一份料并进来 */
+  join(o: Clay): this {
+    const n = this.p.length / 3;
+    const far = <T>(a: T[], b: T[]) => {
+      for (const v of b) a.push(v);
+    };
+    far(this.p, o.p);
+    far(this.n, o.n);
+    far(this.t, o.t);
+    far(this.c, o.c);
+    far(this.tag, o.tag);
+    for (const k of [0, 1] as const) for (const i of o.idx[k]) this.idx[k].push(i + n);
+    return this;
+  }
 
   /** open：0 藏在缝里，1 露在外头；gild：鎏金的分量 */
   vert(p: P3, n: P3, open: number, uv?: readonly [number, number], gild = 0): number {
@@ -110,6 +128,7 @@ export class Clay {
     // 没给 UV 的留空，合成的时候按每个三角面的朝向投影
     this.t.push(uv ? uv[0] : NaN, uv ? uv[1] : NaN);
     this.c.push(...tone(clamp01(open + 0.16 * blotch(p[0], p[1], p[2]) * (1 - open * 0.5)), gild));
+    this.tag.push(this.part);
     return this.p.length / 3 - 1;
   }
 
@@ -244,8 +263,8 @@ export class Clay {
         }
   }
 
-  /** 两种料各成一张网；mirror：左右翻过来的那一条 */
-  geometry(kind: number, mirror: boolean): THREE.BufferGeometry {
+  /** 两种料各成一张网；mirror：左右翻过来的那一条；bend：每个点跟着弯多少（张嘴、低头），照没翻之前的位置算 */
+  geometry(kind: number, mirror: boolean, bend?: (x: number, y: number, z: number, part: number) => [number, number]): THREE.BufferGeometry {
     const src = this.idx[kind];
     // 同一个点朝三个方向投影各算一个，接缝处才不会把贴图拉成一道道折线
     const map = new Int32Array(this.p.length).fill(-1);
@@ -253,6 +272,7 @@ export class Clay {
     const nor: number[] = [];
     const uv: number[] = [];
     const col: number[] = [];
+    const ben: number[] = [];
     const idx = new Array<number>(src.length);
     const s = mirror ? -1 : 1;
     const { p, n, t, c } = this;
@@ -275,6 +295,7 @@ export class Clay {
           if (own) uv.push(t[v * 2], t[v * 2 + 1]);
           else uv.push((side === 0 ? p[v * 3 + 2] : p[v * 3]) / PERIOD, (side === 1 ? p[v * 3 + 2] : p[v * 3 + 1]) / PERIOD);
           col.push(c[v * 3], c[v * 3 + 1], c[v * 3 + 2]);
+          if (bend) ben.push(...bend(p[v * 3], p[v * 3 + 1], p[v * 3 + 2], this.tag[v]));
         }
         idx[k + q] = map[key];
       }
@@ -284,6 +305,7 @@ export class Clay {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    if (bend) g.setAttribute('aBend', new THREE.Float32BufferAttribute(ben, 2));
     g.setIndex(idx);
     return g;
   }
@@ -294,6 +316,9 @@ export function patina(m: THREE.MeshStandardMaterial): THREE.MeshStandardMateria
   m.vertexColors = true;
   m.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader
+      // 多重采样时，三角形边上的像素取的是面外头的点，顶点色会顺着坡度推到零以下，算出来的光就是负的：
+      // 远看是沿着棱的一串黑点。推到一以上也不行：金属的反光里有一项 1 / (1 - 颜色)，会翻成很大的负数。两头都截住
+      .replace('#include <color_fragment>', 'diffuseColor.rgb = clamp(diffuseColor.rgb * max(vColor.rgb, vec3(0.0)), 0.0, 1.0);')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * mix(1.55, 0.7, clamp(vColor.g, 0.0, 1.0)), 0.2, 1.0);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= mix(0.25, 1.0, smoothstep(0.1, 0.45, vColor.g));');
   };

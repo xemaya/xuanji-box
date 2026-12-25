@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import type { Ctx } from '../ctx';
-import { box, canvasTex, FONT_SEAL, hitMat, type Mats } from '../mats';
+import { mergeGeometries as fuse } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { box, canvasTex, FONT_SEAL, type Mats } from '../mats';
+import { padMat } from '../repair';
 import { buildFrame } from './frame6';
-import { STAR, tubeAng, type Src } from './logic';
-import { envScale, l6Image, toneLacquer, useL6Tex } from './tex6';
+import { STAR, tubeAng } from './logic';
+import type { Shou } from './shou6';
+import { envScale, l6Image, softSpecular, toneLacquer, useL6Tex } from './tex6';
 
 /**
  * 钟磬架：黑漆朱绘的簨，两根青铜伏兽虡；挂六口甬钟（师父的编钟小样）和架端一只挂磬的空钩。
@@ -22,6 +24,8 @@ export const BELL_X = [-7.2, -5.05, -3.0, -1.05, 0.8, 2.55];
 export const HOOK_X = 5.9;
 /** 钟体高（不含甬），从大到小 */
 const HB = [2.4, 2.21, 2.03, 1.87, 1.72, 1.58];
+/** 磬挂起来，鼓那头往下沉这么多（弧度）。磬上的星刻的时候先往回转这么多，挂起来才和案面上那颗一个朝向 */
+export const QING_TILT = 0.12;
 /** 钟往后仰一点（钟口朝前上），正鼓、侧鼓都对着镜头 */
 const TILT = 0.16;
 
@@ -36,10 +40,12 @@ export interface Bell {
   glows: THREE.Mesh[];
   /** 钟体高 */
   h: number;
+  /** 钟身外壳 */
+  shell: THREE.Mesh;
   /** 敲击点（本地，相对 pivot）：正鼓、左侧鼓、右侧鼓 */
   hitAt: THREE.Vector3[];
   /** 晃：振幅、相位、扭 */
-  swing: { a: number; t: number; twist: number };
+  swing: { a: number; t: number; twist: number; side: number };
 }
 
 export interface Rack {
@@ -49,16 +55,24 @@ export interface Rack {
   hookZone: THREE.Mesh;
   /** 磬挂上去的位置（本地） */
   qingAt: THREE.Group;
-  mallet: THREE.Group;
+  /** 右头那只兽：角、下巴各自能动 */
+  shou: Shou;
+  /** 第 k 口钟的发声处（架子坐标）：正中、左小鸟、右小鸟 */
+  hitAt(k: number): THREE.Vector3[];
+  /** 磬的敲击点（架子坐标） */
+  qingHit: THREE.Vector3;
   update(dt: number): void;
-  /** 敲一下：钟晃（侧鼓带一点扭），槌落下来 */
-  strike(src: Src, part?: number): Promise<void>;
-  /** 按下时扬槌 */
-  raise(src: Src, part?: number): void;
+  /** 槌落在钟上的那一下：钟晃（侧鼓带一点扭） */
+  swing(k: number, part?: number, amp?: number): void;
+  /** 第 k 口（6 是玉磬）钟身亮一下：它自己奏的时候，看得见敲的是哪一口 */
+  flare(k: number): void;
+  /** 槌落在磬上 */
+  swingQing(): void;
   /** 磬自己振起来（同声相应、玉振）：不落槌，磬身细细地颤、慢慢停 */
   hum(long?: boolean): void;
-  /** 发声处的世界坐标（灰飞、字幕不用它；镜头和槌用） */
-  srcWorld(src: Src, part?: number): THREE.Vector3;
+  /** 手拽着第 k 件往一边歪（0–5 钟、6 磬、7 空钩；左右、前后各 -1 … 1）。放手自己晃回来 */
+  pull(k: number, x: number, z: number): void;
+  letGo(k: number): void;
 }
 
 // ---------------------------------------------------------------------
@@ -868,7 +882,6 @@ function buildBell(mats: Mats, bm: BellMats, h: number): Bell {
   xuan.position.y = -h * 0.05 - shankLen * 0.62;
   const wo = new THREE.Mesh(new THREE.TorusGeometry(h * 0.05, h * 0.016, 8, 16), stem);
   wo.position.set(0, xuan.position.y + h * 0.02, -h * 0.13);
-  bell.add(shank, heng, xuan, wo);
   const top = -h * 0.05 - shankLen;
   const B = new THREE.Group();
   B.position.y = top;
@@ -892,7 +905,17 @@ function buildBell(mats: Mats, bm: BellMats, h: number): Bell {
     stem,
   );
   cap.rotation.x = -Math.PI / 2;
-  B.add(cap);
+  cap.position.y = top;
+  // 甬、衡、旋、斡、舞同一份料，合成一件
+  const stems = new THREE.Mesh(
+    fuse([shank, heng, xuan, wo, cap].map((o) => {
+      o.updateMatrix();
+      return (o.geometry as THREE.BufferGeometry).toNonIndexed().applyMatrix4(o.matrix);
+    }))!,
+    stem,
+  );
+  stems.receiveShadow = true;
+  bell.add(stems);
   // 钲部：中间一方钲、两边各三排枚、枚间两道篆带，外面一圈边框——都是铸出来的凸线
   const frame = ribbonsGeometry(h);
   const frameMesh = new THREE.Mesh(frame, bm.frame);
@@ -943,13 +966,14 @@ function buildBell(mats: Mats, bm: BellMats, h: number): Bell {
     [a1 * 0.69, a1 * 0.62],
   ];
   parts.forEach(([cx, w], i) => {
-    const z = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, zh, halfD(h, 1) * 2.4), hitMat());
+    const z = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, zh, halfD(h, 1) * 2.4), padMat());
     z.position.set(cx, zy, 0);
     B.add(z);
     zones.push(z);
     const gl = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.5, zh * 1.1), glowMat(i === 0 ? 0xffc878 : 0x9fd4ff));
     gl.position.copy(hitAt[i]).add(new THREE.Vector3(0, h * 0.06, 0.06));
     gl.renderOrder = 7;
+    gl.visible = false;
     B.add(gl);
     glows.push(gl);
   });
@@ -957,10 +981,10 @@ function buildBell(mats: Mats, bm: BellMats, h: number): Bell {
   const upper: THREE.Mesh[] = [];
   const uTop = h * 0.02;
   const uBot = zy + zh / 2;
-  const uBox = new THREE.Mesh(new THREE.BoxGeometry(halfW(h, 0.45) * 2 + 0.02, uTop - uBot, halfD(h, 0.45) * 2.4), hitMat());
+  const uBox = new THREE.Mesh(new THREE.BoxGeometry(halfW(h, 0.45) * 2 + 0.02, uTop - uBot, halfD(h, 0.45) * 2.4), padMat());
   uBox.position.set(0, (uTop + uBot) / 2, 0);
   B.add(uBox);
-  const sBox = new THREE.Mesh(new THREE.BoxGeometry(h * 0.3, shankLen + h * 0.05, h * 0.3), hitMat());
+  const sBox = new THREE.Mesh(new THREE.BoxGeometry(h * 0.3, shankLen + h * 0.05, h * 0.3), padMat());
   sBox.position.y = shank.position.y;
   bell.add(sBox);
   upper.push(uBox, sBox);
@@ -973,7 +997,7 @@ function buildBell(mats: Mats, bm: BellMats, h: number): Bell {
   pivot.traverse((o) => {
     if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material !== undefined && !(o as THREE.Mesh).userData.noShadow) (o as THREE.Mesh).castShadow = true;
   });
-  return { pivot, zones, upper, glows, h, hitAt, swing: { a: 0, t: 0, twist: 0 } };
+  return { pivot, shell, zones, upper, glows, h, hitAt, swing: { a: 0, t: 0, twist: 0, side: 0 } };
 }
 
 // ---------------------------------------------------------------------
@@ -1275,7 +1299,7 @@ function qinFromEdge(c: HTMLCanvasElement, shape: THREE.Shape, toPx: (p: THREE.V
  * 倨孔两面对钻，孔口一圈喇叭口。股上错金刻一颗十二个尖的星，缺最后一笔：刻在正面那一层里，不是贴上去的。
  * 原点在倨孔，股朝左下、鼓朝右下。
  */
-export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhysicalMaterial } {
+export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhysicalMaterial; star: { at: THREE.Vector3; r: number } } {
   const ang = (135 * Math.PI) / 180;
   const guBo = 0.78;
   const gu = { len: guBo * 2, w: guBo };
@@ -1363,10 +1387,11 @@ export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhys
   const base = qingCanvas();
   const N = 1024;
   const toPx = (p: THREE.Vector2) => new THREE.Vector2(((p.x - bb.min.x) / side) * N, (1 - (p.y - bb.min.y) / side) * N);
-  // 星心在股的正中；星的上方朝挂起来以后的正上方，和从镜头看圆案同一个朝向（最高那根管在上，往左数）
-  const at = toPx(O.clone().addScaledVector(dGu, gu.len * 0.56).addScaledVector(nGu, gu.w * 0.5));
+  // 星心在股上，靠外一点（靠里那头玉往上收，会切掉星的两只角）；星的上方朝挂起来以后的正上方，和从镜头看圆案同一个朝向（最高那根管在上，往左数）
+  const heart = O.clone().addScaledVector(dGu, gu.len * 0.67).addScaledVector(nGu, gu.w * 0.5);
+  const at = toPx(heart);
   const R = (gu.w * 0.4 * N) / side;
-  const pt = (i: number) => [at.x - Math.sin(tubeAng(i)) * R, at.y - Math.cos(tubeAng(i)) * R] as const;
+  const pt = (i: number) => [at.x - Math.sin(tubeAng(i) + QING_TILT) * R, at.y - Math.cos(tubeAng(i) + QING_TILT) * R] as const;
   const star = (g: CanvasRenderingContext2D, style: string, w: number, off = 0) => {
     g.save();
     g.translate(off, off);
@@ -1472,15 +1497,14 @@ export function buildQing(mats: Mats): { root: THREE.Group; jade: THREE.MeshPhys
     lip.position.set(0, -0.12, z * (thick / 2 - 0.012));
     root.add(lip);
   }
-  return { root, jade: back };
+  return { root, jade: back, star: { at: new THREE.Vector3(heart.x, heart.y, thick * 0.5), r: gu.w * 0.4 } };
 }
 
 // ---------------------------------------------------------------------
 //  架
 // ---------------------------------------------------------------------
 
-export function buildRack(ctx: Ctx): Rack {
-  const { mats } = ctx;
+export function buildRack(mats: Mats): Rack {
   const root = new THREE.Group();
   // 钟铜：暖褐金带锈（拉回第一关的铜色，不做绿锈）
   const body = mats.bronze.clone();
@@ -1540,6 +1564,7 @@ export function buildRack(ctx: Ctx): Rack {
     mei.bumpScale = 0.5;
     mei.color = new THREE.Color(r * 1.05, g * 1.05, b * 1.05);
     mei.roughness = 0.6;
+    for (const m of [shell, frame, stem, mei]) softSpecular(m, 1.5);
     return { shell, frame, stem, mei };
   });
   const paintShell = (gu: CanvasImageSource | null, base: CanvasImageSource) => {
@@ -1573,7 +1598,7 @@ export function buildRack(ctx: Ctx): Rack {
   const postMat = mats.bronzeDark.clone();
   // 簨：黑漆朱绘
   // 颜色交给贴图（黑漆地、朱绘）：材质色是乘子，原来 0x1a0d0a 把朱绘整条压成了死黑
-  const lac = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.9, 0.86, 0.84), roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.3 });
+  const lac = softSpecular(new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.9, 0.86, 0.84), roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.3 }), 0.5);
   // AI 漆面调回黑漆朱绘再铺（直接铺是金底织锦，比钟抢眼——G5 美术第一轮）
   void l6Image('l6_lacquer').then((img) => {
     if (!img) return;
@@ -1592,11 +1617,13 @@ export function buildRack(ctx: Ctx): Rack {
   const beam = box(BEAM_LEN, 0.62, 0.62, lac, 0.06);
   beam.position.set(0, BEAM_Y, 0);
   root.add(beam);
-  root.add(buildFrame(mats, BEAM_LEN, BEAM_Y));
+  const frame = buildFrame(mats, BEAM_LEN, BEAM_Y);
+  root.add(frame.root);
 
   // 钩：铜钩从梁上垂下，勾着钟的斡
   const hookGeo = new THREE.TorusGeometry(0.16, 0.035, 8, 20, Math.PI * 1.4);
-  const mkHook = (x: number) => {
+  const still: THREE.BufferGeometry[] = [];
+  const mkHook = (x: number, fixed = true) => {
     const g = new THREE.Group();
     const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.55, 8), postMat);
     rod.position.y = -0.27;
@@ -1605,7 +1632,10 @@ export function buildRack(ctx: Ctx): Rack {
     hk.rotation.y = Math.PI / 2;
     g.add(rod, hk);
     g.position.set(x, BEAM_Y - 0.31, 0);
-    root.add(g);
+    if (fixed) {
+      g.updateMatrixWorld(true);
+      for (const o of [rod, hk]) still.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
+    } else root.add(g);
     return g;
   };
   const bells: Bell[] = [];
@@ -1620,7 +1650,12 @@ export function buildRack(ctx: Ctx): Rack {
     root.add(b.pivot);
     bells.push(b);
   });
-  const hook = mkHook(HOOK_X);
+  {
+    const o = new THREE.Mesh(fuse(still)!, postMat);
+    o.castShadow = o.receiveShadow = true;
+    root.add(o);
+  }
+  const hook = mkHook(HOOK_X, false);
   // 架端这只空钩是个线索（「架端那只空钩是挂什么的？」）：钩口正对镜头、大一号、亮一点的铜，远看认得出是钩
   {
     const hk = hook.children[1] as THREE.Mesh;
@@ -1633,7 +1668,7 @@ export function buildRack(ctx: Ctx): Rack {
     m.emissiveIntensity = 0.5;
     hk.material = m;
   }
-  const hookZone = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.4, 1.2), hitMat());
+  const hookZone = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.4, 1.2), padMat());
   hookZone.position.set(HOOK_X + 0.2, BEAM_Y - 2.3, 0);
   root.add(hookZone);
   // 磬用一根丝绳挂在钩下：绳长让磬身和钟身一样高（倨孔在钩下约 0.9）
@@ -1666,80 +1701,95 @@ export function buildRack(ctx: Ctx): Rack {
     qingAt.add(cord);
   }
 
-  // 槌：木柄、包着皮的圆头
-  const mallet = new THREE.Group();
-  {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.5, 8), mats.wood);
-    handle.position.y = -0.75;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), new THREE.MeshStandardMaterial({ color: 0x5a3220, roughness: 0.85 }));
-    head.scale.set(1, 1.25, 1);
-    head.position.y = -1.5;
-    mallet.add(handle, head);
-    mallet.visible = false;
-    root.add(mallet);
-  }
-
-  /** part：0 正鼓、1 左侧鼓、2 右侧鼓（侧鼓不说哪边就算右边） */
-  const srcWorld = (src: Src, part?: number): THREE.Vector3 => {
-    if (src === 'qing') return qingAt.localToWorld(new THREE.Vector3(0.9, -1.0, 0.2));
-    const i = Number(src.slice(1));
-    const b = bells[i];
-    const local = b.hitAt[src[0] === 'z' ? 0 : (part ?? 2)].clone();
-    return b.pivot.localToWorld(local);
-  };
-  // 槌：手握在柄的上端（group 原点），槌头在柄下 1.5。落下时槌头正贴在发声处前面一点，柄斜向右上
-  let aim = new THREE.Vector3();
-  const HEAD = new THREE.Vector3(-0.78, -1.24, 0.32);
-  const poseMallet = (up: number) => {
-    mallet.position.copy(aim).sub(HEAD).add(new THREE.Vector3(0, 0, 0.14));
-    mallet.rotation.set(-0.25 - up * 0.55, 0, -0.55 - up * 0.45);
-  };
-  const aimMallet = (src: Src, part?: number) => {
-    aim = root.worldToLocal(srcWorld(src, part));
-    mallet.visible = true;
-  };
-  /** -1 不动；≥0 落槌以后的时间 */
-  let malletT = -1;
-  let raised = false;
   /** 磬：a 晃的幅度，t 时间，f 颤的快慢（敲是晃，自振是颤） */
   const qs = { a: 0, t: 0, f: 5, decay: 1.4 };
+  /** 敲着的那一口亮一下：照它自己的外壳再罩一层光。头一回敲到才做 */
+  const halos = new Map<number, { k: number; mat: THREE.ShaderMaterial; skins: THREE.Mesh[] }>();
+  const haloOf = (k: number) => {
+    let h = halos.get(k);
+    if (h) return h;
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { k: { value: 0 }, tint: { value: new THREE.Color(k < 6 ? 0xffb85c : 0x7fb890) } },
+      vertexShader: 'varying float vF; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vF = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }',
+      fragmentShader: 'uniform float k; uniform vec3 tint; varying float vF; void main(){ gl_FragColor = vec4(tint * k * (2.0 + 3.0 * vF * vF), 1.0); }',
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    });
+    const src: THREE.Mesh[] = [];
+    if (k < 6) src.push(bells[k].shell);
+    else
+      qingAt.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const q = m.material as THREE.Material;
+        if (m.isMesh && q.visible && !q.transparent && m.parent?.name !== 'cord') src.push(m);
+      });
+    const skins = src.map((m) => {
+      const skin = new THREE.Mesh(m.geometry, mat);
+      skin.renderOrder = 6;
+      m.add(skin);
+      return skin;
+    });
+    // 身后透出一圈光：正面看，亮的是钟的轮廓外头
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+      uniforms: mat.uniforms,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform float k; uniform vec3 tint; varying vec2 vUv; void main(){ float r = max(0.0, 1.0 - length(vUv)); gl_FragColor = vec4(tint * k * 1.1 * r * r, 1.0); }',
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    back.renderOrder = 5;
+    if (k < 6) {
+      const b = bells[k];
+      back.position.set(0, -b.h * 0.5, -b.h * 0.34);
+      back.scale.set(b.h * 2.1, b.h * 2.3, 1);
+      b.shell.add(back);
+    } else {
+      back.position.set(0.3, -0.75, -0.3);
+      back.scale.set(4.2, 2.4, 1);
+      qingAt.add(back);
+    }
+    skins.push(back);
+    halos.set(k, (h = { k: 0, mat, skins }));
+    return h;
+  };
+  /** 手拽歪的那一份：和槌敲出来的晃动加在一起 */
+  const leans = [...bells.map((b) => b.pivot), qingAt, hook].map((g) => ({ g, x: 0, z: 0, t: 0, held: false, on: false }));
   return {
     root,
     bells,
     hook,
     hookZone,
     qingAt,
-    mallet,
-    srcWorld,
-    raise(src, part) {
-      aimMallet(src, part);
-      poseMallet(1);
-      raised = true;
-      malletT = -1;
+    shou: frame.shou,
+    hitAt: (k) => bells[k].hitAt.map((v) => v.clone().add(bells[k].pivot.position)),
+    qingHit: new THREE.Vector3(HOOK_X + 0.95, BEAM_Y - 0.97 - QING_DROP - 0.86, 0.14),
+    swing(k, part = 0, amp = 1) {
+      const b = bells[k];
+      b.swing.a = Math.min(Math.max(0.09, 0.055 * amp), Math.abs(b.swing.a) * 0.5 * Math.exp(-b.swing.t * 1.6) + 0.055 * amp);
+      // 敲得重，左右也跟着晃（正面看过去，前后晃是看不出来的）
+      b.swing.side = amp > 1 ? 0.045 * amp * (k % 2 ? -1 : 1) : 0;
+      b.swing.t = 0;
+      b.swing.twist = part ? (part === 1 ? -0.06 : 0.06) * amp : 0;
     },
-    async strike(src, part) {
-      if (!raised) {
-        aimMallet(src, part);
-        poseMallet(0.6);
-      }
-      raised = false;
-      malletT = 0;
-      if (src === 'qing') {
-        window.setTimeout(() => Object.assign(qs, { a: 0.05, t: 0, f: 5.2, decay: 1.6 }), 60);
-        return;
-      }
-      const b = bells[Number(src.slice(1))];
-      // 槌落下那一刻才晃（落槌 0.06 秒）
-      window.setTimeout(() => {
-        b.swing.a = Math.max(b.swing.a * 0.6, 0.05);
-        b.swing.t = 0;
-        b.swing.twist = src[0] === 'c' ? (part === 1 ? -0.06 : 0.06) : 0;
-      }, 60);
+    swingQing() {
+      Object.assign(qs, { a: 0.06, t: 0, f: 5.2, decay: 1.4 });
     },
     hum(long = false) {
       Object.assign(qs, { a: long ? 0.022 : 0.014, t: 0, f: 31, decay: long ? 0.45 : 0.9 });
     },
+    pull(k, x, z) {
+      Object.assign(leans[k], { x: 0.13 * x, z: -0.1 * z, t: 0, held: true, on: true });
+    },
+    letGo(k) {
+      leans[k].held = false;
+    },
+    flare(k) {
+      haloOf(k).k = 1;
+    },
     update(dt) {
+      halos.forEach((h) => {
+        h.k = Math.max(0, h.k - dt * 1.5);
+        h.mat.uniforms.k.value = h.k * h.k;
+        for (const m of h.skins) m.visible = h.k > 0;
+      });
       if (qs.a > 1e-4) {
         qs.t += dt;
         const e = Math.exp(-qs.t * qs.decay);
@@ -1755,20 +1805,26 @@ export function buildRack(ctx: Ctx): Rack {
         const e = Math.exp(-b.swing.t * 1.6);
         b.pivot.rotation.x = b.swing.a * e * Math.sin(b.swing.t * 6.2);
         b.pivot.rotation.y = b.swing.twist * e * Math.sin(b.swing.t * 9.1);
-        if (e < 0.01) b.swing.a = 0;
-      }
-      // 槌：落下以后弹回、过一会儿收起
-      if (malletT >= 0) {
-        malletT += dt;
-        // 0.06 秒落下，碰到以后弹开一点、慢慢收回
-        const t = malletT;
-        const up = t < 0.06 ? 1 - t / 0.06 : 0.35 * Math.sin(Math.min(1, (t - 0.06) / 0.5) * Math.PI) * Math.exp(-(t - 0.06) * 1.5);
-        poseMallet(up);
-        if (malletT > 1.2) {
-          mallet.visible = false;
-          malletT = -1;
+        if (b.swing.side) b.pivot.rotation.z = b.swing.side * e * Math.sin(b.swing.t * 6.2);
+        if (e < 0.01) {
+          b.swing.a = 0;
+          if (b.swing.side) b.swing.side = b.pivot.rotation.z = 0;
         }
       }
+      leans.forEach((l, k) => {
+        if (!l.on) return;
+        if (!l.held) l.t += dt;
+        const e = Math.exp(-l.t * 1.9);
+        const w = e * Math.cos(l.t * 6.2);
+        l.g.rotation.z = l.x * w;
+        // 前后那一份：槌敲出来的晃动已经写进 rotation.x 了，加在它上头；没在晃的从零算起
+        const own = k < 6 ? (bells[k].swing.a < 1e-4 ? 0 : l.g.rotation.x) : k === 6 && qs.a > 1e-4 ? l.g.rotation.x : 0;
+        l.g.rotation.x = own + l.z * w;
+        if (e < 0.01) {
+          l.on = false;
+          l.g.rotation.z = 0;
+        }
+      });
     },
   };
 }

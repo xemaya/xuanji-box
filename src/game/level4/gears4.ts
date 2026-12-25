@@ -144,37 +144,53 @@ function tint(g: THREE.BufferGeometry, k = 1): THREE.BufferGeometry {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
+/** 六角轴、圆轴各多粗（格） */
+export const HEX_R = 0.052;
+export const ROUND_R = 0.036;
 /**
- * 正面看的铸铜齿轮（XY 平面）：齿根锈、齿尖亮、倒角、凸起的轮毂和一道键槽。mat 要开 vertexColors
+ * 正面看的铸铜齿轮（XY 平面）：齿根锈、齿尖亮、倒角、凸起的轮毂。mat 要开 vertexColors
  */
-export function castGear(n: number, r0: number, r1: number, t: number, top: number, mat: THREE.Material, slotMat: THREE.Material = slotDark, seed = 0, rust = 1, arms = 0): THREE.Group {
+export type Bore = 'sq' | 'round' | 'hex';
+export function castGear(n: number, r0: number, r1: number, t: number, top: number, mat: THREE.Material, slotMat: THREE.Material = slotDark, seed = 0, rust = 1, arms = 0, bore: Bore = 'sq'): THREE.Group {
   const g = new THREE.Group();
   const gm = (mat as THREE.MeshStandardMaterial).clone();
   gm.map = castTex(r0, r1, rust, seed + n);
   g.add(new THREE.Mesh(patina(spurGeometry(n, r0, r1, t, top, 0, arms), r0, r1, 'xy', rust, seed), gm));
-  const hr = Math.min(0.09, Math.max(0.022, r0 * 0.42));
+  const hr = Math.max(bore === 'hex' ? HEX_R * 1.5 : bore === 'round' ? ROUND_R * 1.45 : 0, Math.min(0.09, Math.max(0.022, r0 * 0.42)));
   const hub = new THREE.Mesh(tint(new THREE.CylinderGeometry(hr, hr * 1.12, t * 2.1, 18), 1.12), mat);
   hub.rotation.x = Math.PI / 2;
   g.add(hub);
-  // 轴孔（方榫）和一道键槽：暗的
+  if (bore !== 'sq') {
+    // 六角孔、圆孔：孔口一圈磨亮的铜边，形状离得远也认得出
+    const seg = bore === 'hex' ? 6 : 24;
+    const br = bore === 'hex' ? HEX_R : ROUND_R;
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(br, br, t * 2.16, seg).rotateX(Math.PI / 2), slotMat);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(br * 1.02, 0.0075, 6, seg), mat);
+    tint(rim.geometry, 1.5);
+    for (const z of [-1, 1]) {
+      const m = z < 0 ? rim : rim.clone();
+      m.position.z = z * t * 1.05;
+      g.add(m);
+    }
+    g.add(h);
+    return g;
+  }
+  // 轴孔（方榫）：暗的
   const hole = new THREE.Mesh(new THREE.BoxGeometry(hr * 0.62, hr * 0.62, t * 2.2), slotMat);
   g.add(hole);
-  const key = new THREE.Mesh(new THREE.BoxGeometry(hr * 0.22, hr * 0.5, t * 2.2), slotMat);
-  key.position.y = hr * 0.5;
-  g.add(key);
   return g;
 }
 
 /** 能拆下来的齿轮：新磨的铜，和架子上的旧铸铜分得开 */
 export function polishedBronze(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color: new THREE.Color(0.86, 0.58, 0.26), metalness: 1, roughness: 0.3, envMapIntensity: 1.6, vertexColors: true });
+  return new THREE.MeshStandardMaterial({ color: new THREE.Color(0.8, 0.55, 0.26), metalness: 0.78, roughness: 0.56, envMapIntensity: 1.2, vertexColors: true });
 }
 
 export const GEAR_T = 0.075;
 /** 一只能拆的齿轮（12、24、36 齿）。大的开窗：24 齿四根辐，36 齿六根辐 */
-export function makeGear(teeth: number, mat: THREE.Material, seed = 0): THREE.Group {
+export function makeGear(teeth: number, mat: THREE.Material, seed = 0, bore: Bore = 'sq'): THREE.Group {
   const r = pitch(teeth);
-  return castGear(teeth, r - MODULE * 1.15, r + MODULE * 0.9, GEAR_T, 0.34, mat, slotDark, teeth + seed, 0.45, teeth === 36 ? 6 : teeth === 24 ? 4 : 0);
+  return castGear(teeth, r - MODULE * 1.15, r + MODULE * 0.9, GEAR_T, 0.34, mat, slotDark, teeth + seed, 0.45, teeth === 36 ? 6 : teeth === 24 ? 4 : teeth === 18 ? 3 : 0, bore);
 }
 
 // =====================================================================
@@ -190,16 +206,23 @@ export interface Train {
   /** 三根轴的点区，跟着轴走 */
   hits: [THREE.Mesh, THREE.Mesh, THREE.Mesh];
   driveHit: THREE.Mesh;
+  /** 两根摇臂的点区；把第 i 根连着它那根轴一起拨开一点（弧度），0 = 回去 */
+  armHits: [THREE.Mesh, THREE.Mesh];
+  swayArm(i: 0 | 1, a: number): void;
   /** 换了齿轮：两根中间轴滑到新的咬合位置。k 从 0 到 1；k = 1 就是装好 */
   refit(to: Slots): (k: number) => void;
   /** 车转了 theta，木人相对车身多转了 rel */
   pose(theta: number, rel: number): void;
+  /** 拨着晃一下主轮，咬着的跟着晃；0 = 回去 */
+  nudge(a: number): void;
   /** 某根轴在哪（车身本地） */
   at(i: Slot): P2;
   /** 拖着的那只离开轴，跟着指针走；null = 放回去 */
   lift(g: Gear | null, p?: P2): void;
-  /** 亮一亮某根轴上的齿轮，0–1 */
+  /** 齿轮描一圈金边，0–1 */
   glow(k: number): void;
+  /** 那一只的模型（装的动画、透光镜的影子用） */
+  gear(g: Gear): THREE.Group;
 }
 
 /** 摇臂：一头套在 pivot 上，长孔里滑着一根轴 */
@@ -239,7 +262,7 @@ export function buildTrain(ctx: Ctx): Train {
     m.position.set(x, y, z);
     root.add(m);
   };
-  bar(W, 0.09, cx, BOARD.y0 + 0.02);
+  bar(W, 0.07, cx, BOARD.y0 + 0.005);
   bar(W, 0.08, cx, BOARD.y1 - 0.02);
   bar(0.08, H, BOARD.x0 + 0.03, cy);
   bar(0.08, H, BOARD.x1 - 0.03, cy);
@@ -260,7 +283,7 @@ export function buildTrain(ctx: Ctx): Train {
   drive.position.set(DRIVE_AT[0], DRIVE_AT[1], Z.gear);
   {
     const r = pitch(DRIVE);
-    const g = castGear(DRIVE, r - MODULE * 1.15, r + MODULE * 0.9, GEAR_T, 0.34, cast, slotDark, 3, 1, 0);
+    const g = castGear(DRIVE, r - MODULE * 1.15, r + MODULE * 0.9, GEAR_T, 0.34, cast, slotDark, 3, 1, 0, 'round');
     drive.add(g);
     const lac = lacquerMat(1.1, true);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.66, 0.016, 8, 40), lac);
@@ -272,9 +295,13 @@ export function buildTrain(ctx: Ctx): Train {
       s.position.z = -GEAR_T / 2 - 0.008;
       drive.add(s);
     }
-    const cap = disc(0.042, 0.05, bronzeMat(1), 20);
-    cap.position.z = -GEAR_T / 2 - 0.02;
+    // 轴头铆死：一片圆垫、一颗六角的大铆头，把轴心盖得严严实实（看着就不是能插东西的地方）
+    const cap = disc(0.082, 0.05, bronzeMat(0.8), 28);
+    cap.position.z = -GEAR_T / 2 - 0.028;
     drive.add(cap);
+    const nut = disc(0.04, 0.03, bronzeMat(1.1), 20);
+    nut.position.z = -GEAR_T / 2 - 0.064;
+    drive.add(nut);
   }
   root.add(drive);
   // 主轮的轴往前伸到车轴上：车轴一只伞齿，竖着一小截轴
@@ -299,35 +326,33 @@ export function buildTrain(ctx: Ctx): Train {
     post.add(crown);
   }
   root.add(post);
-  // 轴头：方榫，空着时看得出这里少一只齿轮
-  const studOf = (p: P2) => {
+  // 轴头：中间两根是圆的，木人那根是六角的，一眼认得出哪只齿轮套得上哪根
+  const studOf = (p: P2, hex = false) => {
     const g = new THREE.Group();
     g.position.set(p[0], p[1], 0);
     const shaft = disc(0.034, Math.abs(Z.gear - 0.06 - Z.arm), armMat, 18);
     shaft.position.z = (Z.arm + Z.gear - 0.06) / 2;
     g.add(shaft);
-    const sq = box(0.044, 0.044, 0.08, bronzeMat(1.15), 0.004);
-    sq.position.z = Z.gear - 0.05;
-    g.add(sq);
-    const col = disc(0.062, 0.03, armMat, 22);
+    const r = hex ? HEX_R * 0.94 : ROUND_R * 0.94;
+    const tip = new THREE.Mesh(
+      new THREE.LatheGeometry([[0, 0], [r, 0], [r, 0.115], [r * 0.8, 0.13], [0, 0.13]].map(([a, b]) => new THREE.Vector2(a, b)), hex ? 6 : 20).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(0.95, 0.66, 0.32), metalness: 1, roughness: 0.25, envMapIntensity: 1.8, flatShading: hex }),
+    );
+    tip.position.z = Z.gear + 0.035;
+    g.add(tip);
+    const col = disc(hex ? 0.085 : 0.062, 0.03, armMat, 22);
     col.position.z = Z.arm - 0.03;
     g.add(col);
     root.add(g);
     return g;
   };
   let lay = layout([null, null, null]);
-  const studs = [studOf(lay.mid[0]), studOf(lay.mid[1]), studOf(MAN_AT)] as const;
-  // 木人那根轴的轴座上围一圈金瓣，和车顶莲座是一样的
+  const studs = [studOf(lay.mid[0]), studOf(lay.mid[1]), studOf(MAN_AT, true)] as const;
+  // 木人那根轴的轴座上围一道金圈，和车顶莲座是一样的金
   {
-    const petal = new THREE.MeshStandardMaterial({ color: 0xb08a4c, metalness: 0.8, roughness: 0.38 });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), petal);
-      m.scale.set(0.62, 1.2, 0.4);
-      m.position.set(MAN_AT[0] + Math.cos(a) * 0.1, MAN_AT[1] + Math.sin(a) * 0.1, Z.arm - 0.012);
-      m.rotation.z = a - Math.PI / 2;
-      root.add(m);
-    }
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.009, 8, 40), new THREE.MeshStandardMaterial({ color: 0xb08a4c, metalness: 0.85, roughness: 0.34 }));
+    ring.position.set(MAN_AT[0], MAN_AT[1], Z.arm - 0.02);
+    root.add(ring);
   }
 
   // ---- 两根摇臂：甲套在主轮轴上，乙套在木人轴上；中间轴在臂上的长孔里滑
@@ -338,11 +363,11 @@ export function buildTrain(ctx: Ctx): Train {
     root.add(a);
   });
 
-  // ---- 四只能拆的齿轮
+  // ---- 能拆的齿轮：小、中、大各一只
   const mat = polishedBronze();
   const gears = {} as Record<Gear, THREE.Group>;
   GEARS.forEach((g, i) => {
-    const m = makeGear(TEETH[g], mat, i);
+    const m = makeGear(TEETH[g], mat, i, g === 'chi4' ? 'hex' : 'round');
     m.visible = false;
     root.add(m);
     gears[g] = m;
@@ -357,6 +382,14 @@ export function buildTrain(ctx: Ctx): Train {
   const driveHit = new THREE.Mesh(new THREE.CylinderGeometry(pitch(DRIVE), pitch(DRIVE), 0.1, 24).rotateX(Math.PI / 2), hitMat());
   driveHit.position.set(DRIVE_AT[0], DRIVE_AT[1], Z.gear);
   root.add(driveHit);
+  // 两根摇臂：齿轮盖不住的那一截
+  const armHits = arms.map((a, i) => {
+    const l = i ? 0.7 : 0.62;
+    const h = new THREE.Mesh(new THREE.BoxGeometry(l + 0.12, 0.15, 0.06), hitMat());
+    h.position.set(l / 2, 0, 0);
+    a.add(h);
+    return h;
+  }) as unknown as [THREE.Mesh, THREE.Mesh];
 
   let slots: Slots = [null, null, null];
   let theta = 0, rel = 0;
@@ -389,7 +422,9 @@ export function buildTrain(ctx: Ctx): Train {
     seat();
   };
   shadowed(root);
-  for (const h of [...hits, driveHit]) {
+  // 描边只描咬在一起的那几只
+  const edges = [drive, ...GEARS.map((g) => gears[g])].map((o) => goldEdge(o, 0.01));
+  for (const h of [...hits, driveHit, ...armHits]) {
     h.castShadow = h.receiveShadow = false;
     (h.material as THREE.Material).side = THREE.DoubleSide;
   }
@@ -399,6 +434,14 @@ export function buildTrain(ctx: Ctx): Train {
     root,
     hits,
     driveHit,
+    armHits,
+    swayArm(i, a) {
+      const [x, y] = cur[i], p = pivots[i], [c, s] = [Math.cos(a), Math.sin(a)];
+      cur[i][0] = p[0] + (x - p[0]) * c - (y - p[1]) * s;
+      cur[i][1] = p[1] + (x - p[0]) * s + (y - p[1]) * c;
+      seat();
+      [cur[i][0], cur[i][1]] = [x, y];
+    },
     refit(to) {
       const from: [P2, P2] = [[...cur[0]], [...cur[1]]];
       const a0 = [...ang];
@@ -428,6 +471,11 @@ export function buildTrain(ctx: Ctx): Train {
       rel = r;
       turn();
     },
+    nudge(a) {
+      drive.rotation.z = theta + a;
+      ang = spin(slots, theta + a, lay);
+      seat();
+    },
     at: (i) => (i === 2 ? [...MAN_AT] : [...cur[i]]) as P2,
     lift(g, p) {
       if (lifted && lifted !== g) gears[lifted].scale.setScalar(1);
@@ -439,10 +487,8 @@ export function buildTrain(ctx: Ctx): Train {
       }
       seat();
     },
-    glow(k) {
-      mat.emissive.setRGB(0.5 * k, 0.26 * k, 0.07 * k);
-      cast.emissive.setRGB(0.4 * k, 0.2 * k, 0.05 * k);
-    },
+    gear: (g) => gears[g],
+    glow: (k) => edges.forEach((f) => f(k)),
   };
 }
 
@@ -450,49 +496,210 @@ export function buildTrain(ctx: Ctx): Train {
 //  木楔：全关只有一块
 // =====================================================================
 
-/** 楔的尖朝 -Z（塞进轮底），底面在 y = 0，单位是格 */
+/** 老榆木的一片：灰褐的底，细密的木纹，几道裂口、几个虫眼。画出来的，图标和实物同一张 */
+let elm4: THREE.CanvasTexture | null = null;
+function oldElm(): THREE.CanvasTexture {
+  if (elm4) return elm4;
+  const W = 512, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const x = c.getContext('2d')!;
+  let seed = 41;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  x.fillStyle = '#5b4634';
+  x.fillRect(0, 0, W, H);
+  // 一条条年轮：绕着一个结子弯过去
+  const bend = (u: number, t: number) => u + 26 * Math.exp(-(((t - 300) / 90) ** 2)) * Math.sign(u - 210) * Math.exp(-(((u - 210) / 70) ** 2)) + 5 * Math.sin(t / 70 + u / 60);
+  for (let i = 0; i < 230; i++) {
+    const u = rnd() * (W + 40) - 20, deep = rnd() < 0.35;
+    x.strokeStyle = deep ? `rgba(28,18,11,${0.25 + rnd() * 0.4})` : `rgba(${140 + rnd() * 30},${108 + rnd() * 24},${78 + rnd() * 16},${0.08 + rnd() * 0.2})`;
+    x.lineWidth = deep ? 0.8 + rnd() * 1.8 : 0.8 + rnd() * 3;
+    x.beginPath();
+    for (let t = 0; t <= H; t += 16) t ? x.lineTo(bend(u, t), t) : x.moveTo(bend(u, 0), 0);
+    x.stroke();
+  }
+  for (let i = 0; i < 900; i++) {
+    x.fillStyle = `rgba(20,12,7,${0.15 + rnd() * 0.35})`;
+    x.fillRect(rnd() * W, rnd() * H, 0.8 + rnd(), 3 + rnd() * 14);
+  }
+  // 裂口、虫眼
+  for (const [u, t, l] of [[92, 330, 170], [334, 392, 120], [448, 20, 140]] as const) {
+    x.strokeStyle = 'rgba(10,6,4,.85)';
+    x.lineWidth = 2.6;
+    x.beginPath();
+    x.moveTo(u, t);
+    for (let k = 1; k <= 8; k++) x.lineTo(u + (rnd() - 0.5) * 7, t + (l * k) / 8);
+    x.stroke();
+  }
+  x.fillStyle = 'rgba(10,6,4,.8)';
+  for (let i = 0; i < 9; i++) {
+    x.beginPath();
+    x.arc(rnd() * W, rnd() * H, 1.6 + rnd() * 1.6, 0, 7);
+    x.fill();
+  }
+  elm4 = canvasTex(c);
+  elm4.wrapS = elm4.wrapT = THREE.RepeatWrapping;
+  return elm4;
+}
+
+/**
+ * 楔的尖朝 -Z（塞进轮底），底面在 y = 0，单位是格。
+ * 一块用了多少年的老榆木：边棱磨圆了、油得发黑，斜面上一道道轮子碾的印子，厚的一头叫锤子砸得卷了边、发了毛。
+ * 厚头上钻了两个眼，穿一圈麻绳，抽它的时候拽这儿。
+ */
 export function makeWedge(): THREE.Group {
   const g = new THREE.Group();
   const L = 0.74, H = 0.46, W = 0.56;
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const x = c.getContext('2d')!;
-  x.fillStyle = '#c79a5e';
-  x.fillRect(0, 0, 256, 128);
-  // 木纹：顺长的细线，几道深的年轮
-  for (let i = 0; i < 90; i++) {
-    const y = Math.random() * 128;
-    x.strokeStyle = `rgba(${Math.random() < 0.3 ? '70,38,14' : '150,100,48'},${0.12 + Math.random() * 0.3})`;
-    x.lineWidth = 0.6 + Math.random() * 1.6;
-    x.beginPath();
-    x.moveTo(0, y);
-    x.bezierCurveTo(80, y + Math.random() * 8 - 4, 170, y + Math.random() * 8 - 4, 256, y + Math.random() * 6 - 3);
-    x.stroke();
+  const hash = (a: number, b: number, c: number) => {
+    const v = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const soft = (k: number) => k * k * (3 - 2 * k);
+  /** 平滑的杂点，-1 到 1 */
+  const noise = (x: number, y: number, z: number) => {
+    const [i, j, k] = [Math.floor(x), Math.floor(y), Math.floor(z)];
+    const [u, v, w] = [soft(x - i), soft(y - j), soft(z - k)];
+    let s = 0;
+    for (let n = 0; n < 8; n++) s += (n & 1 ? u : 1 - u) * (n & 2 ? v : 1 - v) * (n & 4 ? w : 1 - w) * hash(i + (n & 1), j + ((n >> 1) & 1), k + (n >> 2));
+    return s * 2 - 1;
+  };
+  const step = (a: number, b: number, v: number) => soft(Math.min(1, Math.max(0, (v - a) / (b - a))));
+  const geo = new THREE.BoxGeometry(2, 1, 1, 22, 16, 34);
+  const P = geo.attributes.position, UV = geo.attributes.uv, F = geo.attributes.normal;
+  const col = new Float32Array(P.count * 3);
+  for (let i = 0; i < P.count; i++) {
+    // 靠棱的那一格收窄：棱是磨出来的一道，不是整块鼓起来
+    const tight = (q: number, n: number, w: number) => (q <= 1 / n + 1e-6 ? q * n * w : q >= 1 - 1 / n - 1e-6 ? 1 - (1 - q) * n * w : w + ((q - 1 / n) / (1 - 2 / n)) * (1 - 2 * w));
+    const u = tight((P.getX(i) + 1) / 2, 22, 0.03) * 2 - 1, v = tight(P.getY(i) + 0.5, 16, 0.04), t = tight(P.getZ(i) + 0.5, 34, 0.022);
+    const top = 0.05 + (H - 0.05) * Math.min(1, t / 0.82);
+    // 离最近的一条棱多远：五个面里第二近的那个
+    const away = [(1 - Math.abs(u)) * W * 0.5, v * top, (1 - v) * top, t * L, (1 - t) * L].sort((a, b) => a - b)[1];
+    // 厚的一头砸得往外翻
+    const burr = step(0.88, 1, t) * (0.05 + 0.035 * noise(u * 3, v * 4, 3));
+    let x = u * (W / 2) * (1 + burr), y = v * top * (1 + burr * 0.7), z = t * L;
+    // 棱上磨掉一层，有的地方多有的地方少
+    const worn = away < 1e-6 ? 0.012 + 0.012 * (0.5 + 0.5 * noise(u * 5, v * 5, t * 7)) : 0;
+    x -= Math.sign(u) * worn;
+    y += v < 0.5 ? worn : -worn;
+    // 碾出来的坑洼、砸出来的凹陷（只看在哪儿，不看是哪个面：棱上两个面的点得合得上）
+    if (v > 0.99) y += noise(u * 4 + 9, 5, t * 7) * 0.007;
+    if (t > 0.99) z += 0.016 * noise(u * 5, v * 5, 1) - 0.016 * (1 - Math.max(Math.abs(u), Math.abs(v * 2 - 1)));
+    P.setXYZ(i, x, Math.max(0, y), z);
+    // 木纹顺着长走
+    const across = Math.abs(F.getX(i)) > 0.5 ? v : (u + 1) / 2;
+    if (Math.abs(F.getZ(i)) > 0.5) UV.setXY(i, 0.3 + 0.12 * across, 0.3 + 0.03 * v);
+    else UV.setXY(i, across * (Math.abs(F.getX(i)) > 0.5 ? 0.8 : 1) + (F.getX(i) > 0.5 ? 0.37 : 0), t);
+    // 颜色：底子、棱上的油黑、斜面上碾出来的亮印、砸白了的厚头
+    const c = [0.56, 0.54, 0.5];
+    const mix = (to: number[], k: number) => to.forEach((q, n) => (c[n] += (q - c[n]) * Math.min(1, Math.max(0, k))));
+    mix([0.23, 0.2, 0.17], 0.75 * step(-0.35, 0.6, noise(u * 2.2, v * 2, t * 4)));
+    if (F.getY(i) > 0.5 && t < 0.86) mix([1.15, 1.0, 0.86], step(0.75, 0.3, Math.abs(u + 0.1 * noise(t * 5, 1, 1))) * (0.3 + 0.5 * step(0.1, 0.7, noise(u * 13, 4, t * 1.6))));
+    mix([0.05, 0.036, 0.028], step(0.66, 0.94, t) * 0.5);
+    mix([0.016, 0.01, 0.007], step(0.105, 0.012, away + 0.05 * noise(u * 5, v * 5, t * 8)) * 0.95);
+    if (F.getZ(i) > 0.5) mix([1.0, 0.82, 0.64], step(0.95, 0.4, Math.max(Math.abs(u), Math.abs(v * 2 - 1)) + 0.22 * noise(u * 4, v * 5, 7)) * (0.55 + 0.4 * noise(u * 9, v * 9, 2)));
+    col.set(c, i * 3);
   }
-  const t = canvasTex(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(1.3, 1.3);
-  const wood = new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 1.2, roughness: 0.62, color: 0xffffff });
-  const sh = new THREE.Shape();
-  sh.moveTo(0, 0);
-  sh.lineTo(L, 0);
-  sh.lineTo(L, H * 0.9);
-  sh.lineTo(L - 0.05, H);
-  sh.lineTo(L - 0.14, H);
-  sh.lineTo(0, 0.05);
-  sh.closePath();
-  const geo = new THREE.ExtrudeGeometry(sh, { depth: W - 0.04, bevelEnabled: true, bevelSize: 0.018, bevelThickness: 0.02, bevelSegments: 2 });
-  geo.translate(0, 0.018, -(W - 0.04) / 2);
-  geo.rotateY(-Math.PI / 2); // 尖在原点，厚的一头朝 +Z
-  const b = new THREE.Mesh(geo, wood);
-  g.add(b);
-  // 厚头上穿一圈麻绳，抽它的时候拽这儿
-  const rope = new THREE.MeshStandardMaterial({ color: 0x8c2f1c, roughness: 0.9 });
-  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 8, 24), rope);
-  loop.rotation.y = Math.PI / 2;
-  loop.position.set(0, H * 0.52, L + 0.09);
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  // 同一处的点共用法线：棱是磨圆的，不是切出来的
+  geo.computeVertexNormals();
+  {
+    const N = geo.attributes.normal;
+    const at = new Map<string, number[]>();
+    for (let i = 0; i < P.count; i++) {
+      const k = [P.getX(i), P.getY(i), P.getZ(i)].map((q) => q.toFixed(4)).join();
+      at.set(k, [...(at.get(k) ?? []), i]);
+    }
+    const n = new THREE.Vector3();
+    for (const l of at.values()) {
+      if (l.length < 2) continue;
+      n.set(0, 0, 0);
+      for (const i of l) n.add(new THREE.Vector3(N.getX(i), N.getY(i), N.getZ(i)));
+      n.normalize();
+      for (const i of l) N.setXYZ(i, n.x, n.y, n.z);
+    }
+  }
+  const wood = new THREE.MeshStandardMaterial({ map: oldElm(), roughness: 0.62, vertexColors: true });
+  wood.bumpMap = wood.map;
+  wood.bumpScale = 0.9;
+  g.add(new THREE.Mesh(geo, wood));
+  // 麻绳：三股拧成一圈，从厚头的两个眼里穿过去
+  const hemp = new THREE.MeshStandardMaterial({ color: 0x5e4c30, roughness: 0.96 });
+  const loop = new THREE.Group();
+  for (let s = 0; s < 3; s++) {
+    const pts = Array.from({ length: 72 }, (_, i) => {
+      const a = (i / 72) * Math.PI * 2, w = a * 9 + (s * Math.PI * 2) / 3;
+      const r = 0.105 * (1 + 0.1 * Math.cos(a * 2)) + 0.0105 * Math.cos(w);
+      return new THREE.Vector3(0.0105 * Math.sin(w) + 0.012 * Math.sin(a * 3), Math.sin(a) * r, Math.cos(a) * r);
+    });
+    loop.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 150, 0.0118, 5, true), hemp));
+  }
+  loop.position.set(0, H * 0.5, L + 0.055);
+  loop.rotation.set(0.12, 0, 0.1);
   g.add(loop);
-  g.userData.mat = wood;
+  const hole = new THREE.MeshStandardMaterial({ color: 0x120b07, roughness: 1 });
+  for (const s of [-1, 1]) {
+    const h = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.009, 6, 16), hole);
+    h.position.set(0, H * 0.5 + s * 0.092, L - 0.004);
+    g.add(h);
+  }
   return shadowed(g);
+}
+
+// =====================================================================
+//  描金边：说「成了」「在这儿」的时候，漆面、铜面原样不动，只在轮廓外头露出一道暖金
+// =====================================================================
+
+/** 给 o 描边。返回的函数给 0 到 1：0 不画。w 是边有多宽（o 自己的单位） */
+export function goldEdge(o: THREE.Object3D, w = 0.014): (k: number) => void {
+  const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.62, 0.2, 0.03), side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false });
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `vec3 transformed = position + normalize(normal) * ${w.toFixed(4)};`);
+  };
+  mat.customProgramCacheKey = () => `edge4${w}`;
+  const rims: THREE.Mesh[] = [];
+  const all: THREE.Mesh[] = [];
+  o.traverse((c) => {
+    const m = c as THREE.Mesh;
+    const own = m.material as THREE.Material | undefined;
+    if (m.isMesh && own && !Array.isArray(own) && own.visible && !own.transparent) all.push(m);
+  });
+  for (const m of all) {
+    const e = new THREE.Mesh(m.geometry, mat);
+    e.castShadow = e.receiveShadow = e.visible = false;
+    e.renderOrder = 4;
+    e.raycast = () => undefined;
+    m.add(e);
+    rims.push(e);
+  }
+  let on = false;
+  return (k) => {
+    if (!on && k <= 0.01) return;
+    on = k > 0.01;
+    mat.opacity = Math.min(1, k);
+    for (const e of rims) e.visible = on;
+  };
+}
+
+// =====================================================================
+//  牵杆头上的铜环、车尾的铜钩：两头对上之前，越近越亮
+// =====================================================================
+
+/** 套在铜环（铜钩）外头的一道金边：越近越粗。整道边都是实的，不罩半透明的晕（罩上了像铜环坏了） */
+export function glowRing(r: number, tube: number, arc = Math.PI * 2): THREE.Mesh {
+  const wide = { value: 0 };
+  const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.9, 0.3, 0.04), side: THREE.BackSide });
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.wide = wide;
+    s.vertexShader = `uniform float wide;\n${s.vertexShader}`.replace('#include <begin_vertex>', 'vec3 transformed = position + normalize(normal) * wide;');
+  };
+  mat.customProgramCacheKey = () => 'ring4';
+  const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 12, 36, arc), mat);
+  m.castShadow = m.receiveShadow = m.visible = false;
+  m.userData.wide = wide;
+  return m;
+}
+export function lightRing(m: THREE.Mesh, k: number): void {
+  m.visible = k > 0.01;
+  (m.userData.wide as { value: number }).value = 0.026 * k;
 }

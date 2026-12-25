@@ -6,7 +6,7 @@ import { loadChapterTexture as load } from '../chapterTextures';
  * 照第六关 tex6.ts：不进 mats.ts 的全局预载；第七关开关之前铜人不显示，贴图晚到一两秒看不出来。
  * 加载失败就不换——材质保留原来的通用贴图，游戏照样能玩。
  */
-export type L7Tex = 'l7_bronze' | 'l7_boxwood' | 'l7_screen' | 'l7_tray' | 'l7_mirror' | 'l7_dragon' | 'l7_chanzhi' | 'l7_robe';
+export type L7Tex = 'l7_bronze' | 'l7_boxwood' | 'l7_screen' | 'l7_mirror' | 'l7_dragon' | 'l7_chanzhi' | 'l7_robe' | 'l7_long' | 'l7_shan' | 'l7_qunjia';
 
 /**
  * 一件东西单独调环境反射的强弱（照 tex6.ts 的 envScale：three 里材质没挂 envMap 时只认场景的强度）。

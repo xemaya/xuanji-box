@@ -19,7 +19,6 @@ function lathePts(pts: [number, number][], mat: THREE.Material): THREE.Mesh {
 /**
  * 报时木人：站在阁门前的一只小转盘上，开局脸朝里。日出那一幅画走到金针底下，画片边上的铜拨子顶起针后的铜舌，
  * 他转过身来，捧着的牌背面朝外，上头别着闸柄。走到天亮他把牌举起来、翻过来：一轮日出。
- * 第八关每报一个时辰，他把牌放下一半又举回去（nod）。
  */
 export function setupMuren(env: L3Env) {
   const { ctx, xy, active, busy } = env;
@@ -36,6 +35,7 @@ export function setupMuren(env: L3Env) {
   const armL = new THREE.Group();
   const armR = new THREE.Group();
   const placard = new THREE.Group();
+  let face: THREE.Mesh;
   {
     // 宋人报时木人：圆领袍、宽袖、金带，头戴展脚幞头
     const robe = new THREE.MeshStandardMaterial({ color: 0x23324a, roughness: 0.72 });
@@ -106,7 +106,7 @@ export function setupMuren(env: L3Env) {
     front.position.z = 0.006;
     placard.add(front);
     const tex = canvasTex(hourPicture(3));
-    const face = new THREE.Mesh(new THREE.CircleGeometry(0.046, 28), new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.7 }));
+    face = new THREE.Mesh(new THREE.CircleGeometry(0.046, 28), new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.7 }));
     face.position.set(0, 0.02, 0.0085);
     placard.add(face);
     placard.rotation.y = Math.PI; // 画朝里，背面朝外
@@ -181,14 +181,6 @@ export function setupMuren(env: L3Env) {
       placard.position.y = 0.52;
       placard.rotation.y = 0;
     },
-    /** 第八关的把手（只在 l8_start 以后调）：举着的牌放下一半又举回去，报一个时辰 */
-    nod: async () => {
-      const dip = (k: number) => {
-        armL.rotation.x = armR.rotation.x = -2.9 + 1.0 * k;
-        placard.position.y = 0.52 - 0.16 * k;
-      };
-      await tween(0.35, dip, ease.inOut);
-      await tween(0.45, (k) => dip(1 - k), ease.inOut);
-    },
+    figure: { armL, armR, placard, face },
   };
 }

@@ -4,6 +4,7 @@ import type { ItemDef } from '../items';
 import { canvasTex, type Mats } from '../mats';
 import { blockGeometry, Pile, place, soaked, stock, type Stock } from './craft3';
 import { addDragon } from './dragon3';
+import { DAWN } from './logic';
 import { hourPicture } from './pictures3';
 import { PIC, POT_X } from './size3';
 import { useL3Tex } from './tex3';
@@ -148,7 +149,7 @@ export function buildLong(m: Mats): THREE.Group {
 // =====================================================================
 
 /** 圆画片：铜边，外沿伸出一根小铜拨子，越过画轮的边。画朝 +z，+y 朝画轮外 */
-export function buildPian(m: Mats): THREE.Group {
+export function buildPian(m: Mats, hour = DAWN): THREE.Group {
   const g = new THREE.Group();
   const p = new Pile();
   const R = PIC.R;
@@ -160,7 +161,7 @@ export function buildPian(m: Mats): THREE.Group {
   p.block(m.gold, [0.022, 0.1, 0.013], [0, R + 0.05, 0.057], { c: 0.004 });
   p.ball(m.gold, 0.019, [0, R + 0.1, 0.057]);
   p.build(g);
-  const tex = canvasTex(hourPicture(3));
+  const tex = canvasTex(hourPicture(hour));
   const face = new THREE.Mesh(new THREE.CircleGeometry(R, 40), new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.55 }));
   face.position.z = 0.0235;
   g.add(face);
@@ -206,21 +207,8 @@ export const ITEMS3: Record<string, ItemDef> = {
   long3: { id: 'long3', name: '铜龙头', desc: '嘴是空的，颈根一圈法兰。水从颈里进去，从舌尖上落下来。', build: (m) => tilt(buildLong(m), 0.1, -0.35) },
   pian3: { id: 'pian3', name: '日出画片', desc: '圆木片上画着一轮刚出山的太阳，天亮就是这一幅。边上伸着一根小铜拨子。', build: (m) => tilt(buildPian(m), 0.05, 0.4) },
   bing3: { id: 'bing3', name: '闸柄', desc: '一只铜曲柄，套口是方的，木握把磨得发亮。', build: (m) => tilt(buildBing(m), 0.1, 0.8, 0.5) },
+  // 第八关的信物：夜里再走一次，走到满月当头，木人递出来的
+  yue8: { id: 'yue8', name: '满月画片', desc: '圆木片上画着一轮满月。边上伸着一根小铜拨子，和水钟里那十二幅是一套。', build: (m) => tilt(buildPian(m, 0), 0.05, 0.4) },
 };
-
-/** 一件零件的影子：举着透光镜，空位上浮出它的样子 */
-export function ghostOf(o: THREE.Object3D, mat: THREE.Material): THREE.Mesh {
-  const list: THREE.BufferGeometry[] = [];
-  o.updateWorldMatrix(true, true);
-  const inv = o.matrixWorld.clone().invert();
-  o.traverse((c) => {
-    const m = c as THREE.Mesh;
-    if (!m.isMesh) return;
-    const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-    list.push(g);
-  });
-  return new THREE.Mesh(mergeGeometries(list)!, mat);
-}
 
 export { place };

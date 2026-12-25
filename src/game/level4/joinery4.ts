@@ -56,8 +56,14 @@ export function bar(w: number, h: number, d: number, o: BarOpts = {}): Geo {
     const along = rest.includes(long) ? long : rest[0];
     const across = rest[0] === along ? rest[1] : rest[0];
     if (o.slab) {
-      const m = 0.4 / Math.max(H[along] * 2, H[across] * 2);
-      g.uv.push(0.05 + (q[along] + H[along]) * m + (du > 0.5 ? 0.5 : 0), 0.05 + (q[across] + H[across]) * m + (dv > 0.5 ? 0.5 : 0));
+      // 绕着长的那根轴一面接一面往下铺，像一整块石头四面凿出来的：相邻两面不照镜子，棱上也不拉花
+      const [A, B] = [0, 1, 2].filter((k) => k !== long);
+      const m = 0.4 / Math.max(H[long] * 2, (H[A] + H[B]) * 4);
+      const t = f === long ? q[A] + H[A]
+        : f === A ? (s[A] > 0 ? q[B] + H[B] : 2 * H[B] + 2 * H[A] + (H[B] - q[B]))
+        : s[B] > 0 ? 2 * H[B] + (H[A] - q[A]) : 4 * H[B] + 2 * H[A] + (q[A] + H[A]);
+      const l = f === long ? q[B] + H[B] : q[long] + H[long];
+      g.uv.push(0.05 + l * m + (du > 0.5 ? 0.5 : 0), 0.05 + t * m + (dv > 0.5 ? 0.5 : 0));
     } else g.uv.push(q[along] / period + du, q[across] / period + dv + f * 0.29);
     g.a.push(q[0], q[1], q[2]);
     g.h.push(H[0], H[1], H[2]);
@@ -251,15 +257,17 @@ export interface Age {
 
 const M4 = new THREE.Matrix4(), Q4 = new THREE.Quaternion(), E4 = new THREE.Euler(), S4 = new THREE.Vector3(), V4 = new THREE.Vector3(), N4 = new THREE.Vector3(), NM = new THREE.Matrix3();
 type V3 = readonly [number, number, number];
+/** 转角，先后次序可以另给 */
+type Turn = readonly [number, number, number, THREE.EulerOrder?];
 
 /** 攒零件，按材质并成网格 */
 export class Batch {
   private bins = new Map<THREE.Material, { p: number[]; n: number[]; uv: number[]; a: number[]; h: number[]; k: number[]; i: number[] }>();
   constructor(private parent: THREE.Object3D) {}
-  put(mat: THREE.Material, g: Geo, at: V3 = [0, 0, 0], turn: V3 = [0, 0, 0], age: Age = {}, scale: number | V3 = 1): this {
+  put(mat: THREE.Material, g: Geo, at: V3 = [0, 0, 0], turn: Turn = [0, 0, 0], age: Age = {}, scale: number | V3 = 1): this {
     let b = this.bins.get(mat);
     if (!b) this.bins.set(mat, (b = { p: [], n: [], uv: [], a: [], h: [], k: [], i: [] }));
-    M4.compose(V4.set(...at), Q4.setFromEuler(E4.set(...turn)), typeof scale === 'number' ? S4.setScalar(scale) : S4.set(...scale));
+    M4.compose(V4.set(...at), Q4.setFromEuler(E4.set(turn[0], turn[1], turn[2], turn[3] ?? 'XYZ')), typeof scale === 'number' ? S4.setScalar(scale) : S4.set(...scale));
     NM.getNormalMatrix(M4);
     const base = b.p.length / 3;
     const cnt = g.p.length / 3;
@@ -279,7 +287,7 @@ export class Batch {
     return this;
   }
   /** 方料的简写 */
-  bar(mat: THREE.Material, size: V3, at: V3, age: Age = {}, o: BarOpts = {}, turn: V3 = [0, 0, 0]): this {
+  bar(mat: THREE.Material, size: V3, at: V3, age: Age = {}, o: BarOpts = {}, turn: Turn = [0, 0, 0]): this {
     return this.put(mat, bar(size[0], size[1], size[2], o), at, turn, age);
   }
   flush(): Map<THREE.Material, THREE.Mesh> {
@@ -413,4 +421,93 @@ export function kit4(ctx: Ctx, unit: number): Kit {
   k = { tile: aged(tile, 'stone', unit), lac: aged(lac, 'lacquer', unit), brass: aged(brass, 'metal', unit), iron, stone: aged(stone, 'stone', unit) };
   kits.set(unit, k);
   return k;
+}
+
+/** 另配一套能淡掉的料：绕到前面挡镜头的石栏、门楼用。k = 1 实、0 看不见 */
+export function fadeKit(ctx: Ctx, unit: number): Kit & { fade(k: number): void } {
+  const base = kit4(ctx, unit);
+  const look = { lac: 'lacquer', brass: 'metal', stone: 'stone', tile: 'stone' } as const;
+  const twin = (m: THREE.Material) => {
+    const c = m.clone();
+    c.transparent = true;
+    return c as THREE.MeshStandardMaterial;
+  };
+  const own = (k: keyof typeof look) => aged(twin(base[k]), look[k], unit);
+  const out = { lac: own('lac'), brass: own('brass'), stone: own('stone'), tile: own('tile'), iron: twin(base.iron) } as unknown as Kit;
+  // 贴图晚到，克隆的时候还没有：跟着原来那份换上
+  const pairs = (Object.keys(out) as (keyof Kit)[]).map((k) => [out[k], base[k]] as unknown as [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial]);
+  return Object.assign(out, {
+    fade(k: number) {
+      for (const [m, src] of pairs) {
+        if (m.map !== src.map || m.bumpMap !== src.bumpMap) {
+          m.map = src.map;
+          m.bumpMap = src.bumpMap;
+          m.bumpScale = src.bumpScale;
+          m.needsUpdate = true;
+        }
+        m.opacity = k;
+        m.depthWrite = k > 0.5;
+      }
+    },
+  });
+}
+
+/**
+ * 一组里不会各自动的小件按材质并成一件，省提交次数。keep 是会动的、别处还要用的，整支跳过。
+ * 透明的、藏着的、排了先后的不碰。
+ */
+export function weld(root: THREE.Object3D, keep: THREE.Object3D[] = []): void {
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert();
+  const heaps = new Map<string, THREE.Mesh[]>();
+  const walk = (o: THREE.Object3D) => {
+    if (keep.includes(o) || !o.visible) return;
+    o.children.forEach(walk);
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material) || m.children.length || m.renderOrder) return;
+    if (m.material.transparent || !m.material.visible) return;
+    const key = m.material.uuid + m.castShadow + m.receiveShadow;
+    heaps.set(key, [...(heaps.get(key) ?? []), m]);
+  };
+  root.children.forEach(walk);
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3(), M = new THREE.Matrix4();
+  for (const list of heaps.values()) {
+    if (list.length < 2) continue;
+    const names = Object.keys(list[0].geometry.attributes).filter((k) => list.every((m) => m.geometry.attributes[k]));
+    const data: Record<string, number[]> = Object.fromEntries(names.map((k) => [k, []]));
+    const idx: number[] = [];
+    let base = 0;
+    for (const m of list) {
+      const g = m.geometry;
+      M.multiplyMatrices(inv, m.matrixWorld);
+      nm.getNormalMatrix(M);
+      const n = g.attributes.position.count;
+      for (const k of names) {
+        const a = g.attributes[k];
+        for (let i = 0; i < n; i++) {
+          if (k === 'position' || k === 'normal') {
+            v.fromBufferAttribute(a as THREE.BufferAttribute, i);
+            if (k === 'position') v.applyMatrix4(M);
+            else v.applyMatrix3(nm).normalize();
+            data[k].push(v.x, v.y, v.z);
+          } else for (let c = 0; c < a.itemSize; c++) data[k].push(a.getComponent(i, c));
+        }
+      }
+      const flip = M.determinant() < 0;
+      const count = g.index ? g.index.count : n;
+      for (let i = 0; i < count; i += 3) {
+        const t = [0, flip ? 2 : 1, flip ? 1 : 2].map((d) => (g.index ? g.index.getX(i + d) : i + d));
+        idx.push(base + t[0], base + t[1], base + t[2]);
+      }
+      base += n;
+    }
+    const g = new THREE.BufferGeometry();
+    for (const k of names) g.setAttribute(k, new THREE.Float32BufferAttribute(data[k], list[0].geometry.attributes[k].itemSize));
+    g.setIndex(idx);
+    const one = new THREE.Mesh(g, list[0].material);
+    one.castShadow = list[0].castShadow;
+    one.receiveShadow = list[0].receiveShadow;
+    for (const m of list) m.removeFromParent();
+    root.add(one);
+  }
 }

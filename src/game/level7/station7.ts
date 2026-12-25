@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Ctx } from '../ctx';
 import { shadowed, SUNLIT, variant } from '../mats';
-import type { Figure } from './figure7';
+import { type Figure, figMats } from './figure7';
+import { weld } from './limbs7';
 import { envScale, l7Image, useL7Tex } from './tex7';
 
 /**
  * 第七关的位置：书斋西南角、西窗下（WORLD「书斋里有什么」）。方位照 WORLD：-Z 北、+X 西、+Z 南。
- * 铜人立在一张紫檀高座上（座面和第三关的条案一样高），座前一只朱漆盘；
- * 它东北边、日影落下的方向立一架黑漆屏风，屏上平脱银片的舞姿（银片用目标姿态在同一盏光下投影生成，诚实条件 10）。
+ * 铜人立在一张紫檀高座上（座面和第三关的条案一样高），四面都绕得过去；
+ * 它东北边、日影落下的方向远远地立一架黑漆屏风，屏上平脱银片的舞姿（银片用目标姿态在同一盏光下投影生成，诚实条件 10）。
  * 光是第六关交过来的那盏西窗斜阳（`ctx.l6.sun()`），本关调到申时。
  */
 export const FLOOR = -9;
@@ -31,9 +31,13 @@ const SUN_DIST = 44;
 export const SUN_POS = SUN_AIM.clone().addScaledVector(SUN_DIR, SUN_DIST);
 /** 日落时太阳往下落多少 */
 const SUN_DROP = 7.9;
+export const SUN_POWER = 6;
 
-/** 屏：在铜人东北 6 单位、影子落下的那条线上 */
-const SCREEN_D = 6.2;
+/**
+ * 屏：在铜人东北、影子落下的那条线上。原来离 6.2，绕到铜人背后镜头就钻进屏里；挪到 16，绕一整圈都不挡，
+ * 影子斜着落下去、也放大了三成多，屏心跟着放低，整个影子照样落在屏上
+ */
+const SCREEN_D = 16;
 /**
  * 屏面朝向：迎着光（方位 55°）往交互机位那边（方位约 20°）偏 15°。
  * 正对着光的话从机位看过去屏面斜 35°；偏一点以后光斜 15°（影子拉长不到 4%，银片是同一个投影生成的，照样对齐），屏面只斜 20° 左右
@@ -41,9 +45,10 @@ const SCREEN_D = 6.2;
 const SCREEN_YAW = THREE.MathUtils.degToRad(40);
 const SCREEN_N = new THREE.Vector3(Math.sin(SCREEN_YAW), 0, Math.cos(SCREEN_YAW));
 export const SCREEN = {
-  c: F.clone().addScaledVector(SHADOW_H, SCREEN_D).setY(2.7),
+  // 上沿要高过举起来的扇子：矮了扇影画出框，描线切成平的（2026-12-24 冷玩）
+  c: F.clone().addScaledVector(SHADOW_H, SCREEN_D).setY(-0.4),
   w: 9.0,
-  h: 9.8,
+  h: 10.7,
   n: SCREEN_N,
   /** 正对屏看时的「右」 */
   r: new THREE.Vector3(SCREEN_N.z, 0, -SCREEN_N.x),
@@ -55,11 +60,6 @@ export interface Station7 {
   root: THREE.Group;
   /** 铜人装在这儿（高座面上） */
   seat: THREE.Group;
-  /** 朱漆盘：五件脏器摆在盘里的位置（高座局部） */
-  tray: THREE.Group;
-  trayAt: Record<string, THREE.Vector3>;
-  /** 朱漆盘升到腰前（1）、落回座面（0）：装脏器用近景，盘和槽口才同框 */
-  liftTray(k: number): void;
   /** 四片银（头、左臂、右臂、扇）和一道身形的刻线 */
   silver: THREE.MeshStandardMaterial[];
   screen: THREE.Group;
@@ -122,7 +122,7 @@ export function applySun(sun: { light: THREE.SpotLight; shaft: THREE.Object3D },
   light.decay = 0;
   light.distance = 0;
   light.color.setRGB(1, 0.68 - 0.32 * k, 0.4 - 0.28 * k);
-  light.intensity = 6 * (1 - 0.25 * k);
+  light.intensity = SUN_POWER * (1 - 0.25 * k);
   light.castShadow = true;
   light.shadow.camera.near = 20;
   light.shadow.camera.far = 80;
@@ -144,20 +144,46 @@ export function applySun(sun: { light: THREE.SpotLight; shaft: THREE.Object3D },
   if (m?.uniforms?.opacity) m.uniforms.opacity.value = 0.055 * (1 - 0.5 * k);
 }
 
+/**
+ * 案上摆的、屏后头的东西，斜阳里照不出看得见的影子，却有二百来件；铜人喘着气，影子帧帧重画，它们也帧帧陪着画。
+ * 本关开着的时候叫它们别投影（true），铜人交给第八关时原样还回去（false）。
+ */
+export function roomShadows(scene: THREE.Scene, mine: THREE.Object3D): (quiet: boolean) => void {
+  const off: THREE.Mesh[] = [];
+  const box = new THREE.Box3();
+  const c = new THREE.Vector3();
+  const visit = (o: THREE.Object3D) => {
+    if (o === mine) return;
+    o.children.forEach(visit);
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.castShadow) return;
+    box.setFromObject(m).getCenter(c);
+    const onDesk = box.min.y > -0.3 && Math.abs(c.x) < 10 && Math.abs(c.z) < 7;
+    if (!onDesk && c.sub(SCREEN.c).dot(SHADOW_H) < 2) return;
+    m.castShadow = false;
+    off.push(m);
+  };
+  return (quiet) => {
+    for (const m of off) m.castShadow = true;
+    off.length = 0;
+    if (quiet) scene.children.forEach(visit);
+  };
+}
+
 /** 紫檀：照第一关的紫檀（mats.wood） */
 export function buildStation7(ctx: Ctx): Station7 {
   const { stage, mats } = ctx;
   const root = new THREE.Group();
   stage.scene.add(root);
+  const M = figMats(mats);
 
   // 斜阳直照的木头：底色退掉一点红
   const sunWood = variant(mats.woodDark, { color: SUNLIT, clearcoat: 0.25 });
   const sunCarved = variant(mats.carved, { color: new THREE.Color(0.36, 0.31, 0.25), clearcoat: 0.2 });
 
   // ---- 高座：紫檀香几式，四腿内翻马蹄，面下一圈牙板 ----
-  // 铜人站在高座靠后的地方，座前留出放朱漆盘的地方
   const stand = new THREE.Group();
-  stand.position.copy(F).add(new THREE.Vector3(Math.sin(STAND_YAW), 0, Math.cos(STAND_YAW)).multiplyScalar(0.45));
+  stand.position.copy(F).add(new THREE.Vector3(Math.sin(STAND_YAW), 0, Math.cos(STAND_YAW)).multiplyScalar(0.12));
   stand.rotation.y = STAND_YAW;
   root.add(stand);
   {
@@ -165,19 +191,21 @@ export function buildStation7(ctx: Ctx): Station7 {
     const D = 3.8;
     // 紫檀：用深一档的木色（第一关的 wood 在斜阳下发橙红，像新漆的红木小桌）
     const wood = sunWood;
-    // 座面另用一份：清漆、底层镜面都压低（第二轮之后：终章从窗这一侧看，座面斜着反出一片灰白；和漆屏同一个原因）
-    const topWood = variant(sunWood, { clearcoat: 0.15, specularIntensity: 0.3 });
+    // 座面另用一份：不上清漆、镜面压到底。斜阳只有十三度高，迎着它看，稍有一点漆光就是一大片白
+    const topWood = variant(sunWood, { clearcoat: 0, specularIntensity: 0.05 });
     const top = new THREE.Mesh(new RoundedBoxGeometry(W, 0.3, D, 3, 0.06), topWood);
     top.position.y = -0.15;
     stand.add(top);
     envScale(top, 0.35);
+    // 底下的零件散着造，同一样木头的并成一件
+    const under = new THREE.Group();
     // 面下束腰一圈，再一道托腮
     const edge = new THREE.Mesh(new RoundedBoxGeometry(W - 0.3, 0.2, D - 0.3, 2, 0.04), wood);
     edge.position.y = -0.4;
-    stand.add(edge);
+    under.add(edge);
     const sill = new THREE.Mesh(new RoundedBoxGeometry(W - 0.1, 0.1, D - 0.1, 2, 0.04), wood);
     sill.position.y = -0.55;
-    stand.add(edge);
+    under.add(sill);
     for (const [w, d, x, z] of [
       [W - 0.5, 0.06, 0, D / 2 - 0.18],
       [W - 0.5, 0.06, 0, -D / 2 + 0.18],
@@ -186,16 +214,16 @@ export function buildStation7(ctx: Ctx): Station7 {
     ] as const) {
       const apron = new THREE.Mesh(new RoundedBoxGeometry(w, 0.55, d, 2, 0.02), sunCarved);
       apron.position.set(x, -0.86, z);
-      stand.add(apron);
+      under.add(apron);
     }
     for (const sx of [-1, 1])
       for (const sz of [-1, 1]) {
         const leg = new THREE.Mesh(new RoundedBoxGeometry(0.42, FLOOR * -1 - 0.5, 0.42, 2, 0.07), wood);
         leg.position.set(sx * (W / 2 - 0.22), (FLOOR + 0.0) / 2 - 0.25, sz * (D / 2 - 0.22));
-        stand.add(leg);
+        under.add(leg);
         const hoof = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.36, 0.56, 2, 0.1), wood);
         hoof.position.set(sx * (W / 2 - 0.18), FLOOR + 0.16, sz * (D / 2 - 0.18));
-        stand.add(hoof);
+        under.add(hoof);
       }
     // 腿间一圈托泥
     for (const [w, d, x, z] of [
@@ -206,81 +234,15 @@ export function buildStation7(ctx: Ctx): Station7 {
     ] as const) {
       const r = new THREE.Mesh(new RoundedBoxGeometry(w, 0.14, d, 2, 0.04), wood);
       r.position.set(x, FLOOR + 1.2, z);
-      stand.add(r);
+      under.add(r);
     }
+    weld(under, stand, M);
   }
   shadowed(stand);
   // 铜人装在座面上（转座底面在 F）
   const seat = new THREE.Group();
   seat.position.copy(F);
   root.add(seat);
-
-  // ---- 朱漆盘：座前，五件脏器一字排开 ----
-  const tray = new THREE.Group();
-  tray.position.set(0.1, 0, 1.38);
-  stand.add(tray);
-  const trayAt: Record<string, THREE.Vector3> = {};
-  {
-    // 朱漆：底层镜面压低（斜阳擦过盘壁时整圈发粉，第一轮美术评审说像塑料蛋糕盒）
-    const lac = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(0.55, 0.12, 0.07), roughness: 0.45, specularIntensity: 0.3, clearcoat: 0.3, clearcoatRoughness: 0.35 });
-    useL7Tex(lac, 'l7_tray', { repeat: [1, 0.5] });
-    // 盘壁单独贴一份（原来是贴图到之前克隆的，一直是素色，斜阳下发橙）
-    const lacIn = lac.clone();
-    useL7Tex(lacIn, 'l7_tray', { repeat: [1, 0.12] });
-    const bottom = new THREE.Mesh(new RoundedBoxGeometry(2.6, 0.06, 0.95, 2, 0.025), lac);
-    bottom.position.y = 0.03;
-    tray.add(bottom);
-    const walls: THREE.BufferGeometry[] = [];
-    for (const [w, d, x, z] of [
-      [2.6, 0.06, 0, 0.445],
-      [2.6, 0.06, 0, -0.445],
-      [0.06, 0.95, 1.27, 0],
-      [0.06, 0.95, -1.27, 0],
-    ] as const) {
-      walls.push(new RoundedBoxGeometry(w, 0.16, d, 2, 0.02).translate(x, 0.1, z));
-    }
-    tray.add(new THREE.Mesh(mergeGeometries(walls)!, lacIn));
-    // 盘沿一圈金：四根细条压在盘壁顶上
-    const lips: THREE.BufferGeometry[] = [];
-    for (const [w, d, x, z] of [
-      [2.64, 0.075, 0, 0.445],
-      [2.64, 0.075, 0, -0.445],
-      [0.075, 0.96, 1.27, 0],
-      [0.075, 0.96, -1.27, 0],
-    ] as const) {
-      lips.push(new RoundedBoxGeometry(w, 0.02, d, 2, 0.008).translate(x, 0.185, z));
-    }
-    // 盘升到近景里，亮金的盘沿正好把斜阳照进镜头、糊成一片白：盘沿用哑一些的金
-    const lipGold = mats.gold.clone();
-    lipGold.roughness = 0.62;
-    lipGold.color.multiplyScalar(0.55);
-    tray.add(new THREE.Mesh(mergeGeometries(lips)!, lipGold));
-    const order = ['肝', '心', '脾', '肺', '肾'];
-    order.forEach((o, i) => (trayAt[o] = new THREE.Vector3(-0.96 + i * 0.48, 0.1, 0)));
-    shadowed(tray);
-    tray.traverse((m) => {
-      const mesh = m as THREE.Mesh;
-      if (mesh.isMesh) envScale(mesh, 0.3);
-    });
-  }
-
-  // 托盘的两根铜杆：落着的时候缩在座里、不显；盘升起来，杆跟着从座面里抽出来
-  const TRAY_UP = 3.12;
-  const posts = new THREE.Mesh(
-    mergeGeometries(
-      [-0.8, 0.8].flatMap((x) => [new THREE.CylinderGeometry(0.045, 0.045, 1, 16).translate(x, 0.5, 0), new THREE.CylinderGeometry(0.028, 0.028, 1, 16).translate(x, 1.5, 0)]),
-    )!,
-    mats.bronze,
-  );
-  posts.position.copy(tray.position);
-  posts.visible = false;
-  posts.castShadow = posts.receiveShadow = true;
-  stand.add(posts);
-  const liftTray = (k: number) => {
-    tray.position.y = TRAY_UP * k;
-    posts.visible = k > 0.001;
-    posts.scale.y = Math.max(0.001, (TRAY_UP * k) / 2);
-  };
 
   // ---- 漆屏：黑漆座屏，屏心 AI 漆面（四边螺钿缠枝），中间平脱银片的舞姿 ----
   const screen = new THREE.Group();
@@ -305,7 +267,8 @@ export function buildStation7(ctx: Ctx): Station7 {
     const back = new THREE.Mesh(new THREE.BoxGeometry(SCREEN.w, SCREEN.h, 0.12), new THREE.MeshStandardMaterial({ color: 0x0b0706, roughness: 0.6 }));
     back.position.z = -0.07;
     screen.add(back);
-    // 紫檀屏框、站牙、底座
+    // 紫檀屏框、站牙、底座，同一样木头的并成一件
+    const frame = new THREE.Group();
     const fr = 0.34;
     for (const [w, h, x, y] of [
       [SCREEN.w + fr * 2, fr, 0, SCREEN.h / 2 + fr / 2],
@@ -315,29 +278,30 @@ export function buildStation7(ctx: Ctx): Station7 {
     ] as const) {
       const b = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.36, 2, 0.06), sunWood);
       b.position.set(x, y, -0.04);
-      screen.add(b);
+      frame.add(b);
     }
     const baseY = FLOOR - SCREEN.c.y;
     const bottomY = -SCREEN.h / 2 - fr;
     // 屏下一段绦环板，落到地上的两只抱鼓墩
     const skirt = new THREE.Mesh(new RoundedBoxGeometry(SCREEN.w + fr * 2, bottomY - baseY - 1.0, 0.3, 2, 0.05), sunCarved);
     skirt.position.set(0, (bottomY + baseY + 1.0) / 2, -0.04);
-    screen.add(skirt);
+    frame.add(skirt);
     for (const sx of [-1, 1]) {
       const post = new THREE.Mesh(new RoundedBoxGeometry(fr, bottomY - baseY, 0.4, 2, 0.06), sunWood);
       post.position.set(sx * (SCREEN.w / 2 + fr / 2), (bottomY + baseY) / 2, -0.04);
-      screen.add(post);
+      frame.add(post);
       const foot = new THREE.Mesh(new RoundedBoxGeometry(0.7, 0.7, 2.4, 3, 0.25), sunWood);
       foot.position.set(sx * (SCREEN.w / 2 + fr / 2), baseY + 0.35, -0.04);
-      screen.add(foot);
+      frame.add(foot);
       // 站牙：前后各一块
       for (const sz of [-1, 1]) {
         const ya = new THREE.Mesh(new RoundedBoxGeometry(0.16, 1.4, 0.7, 2, 0.05), sunCarved);
         ya.position.set(sx * (SCREEN.w / 2 + fr / 2), baseY + 1.3, -0.04 + sz * 0.6);
         ya.rotation.x = sz * 0.35;
-        screen.add(ya);
+        frame.add(ya);
       }
     }
+    weld(frame, screen, M);
     shadowed(screen);
     panel.castShadow = false;
   }
@@ -552,5 +516,5 @@ export function buildStation7(ctx: Ctx): Station7 {
     });
   };
 
-  return { root, seat, tray, trayAt, liftTray, silver, screen, fill, rim, bake };
+  return { root, seat, silver, screen, fill, rim, bake };
 }

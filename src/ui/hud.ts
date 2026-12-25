@@ -485,7 +485,7 @@ export class Hud {
         for (const p of paras) p.classList.add('show');
         fin.classList.add('show');
         row.classList.add('show');
-        // 「展开全文」和下面这排钮在同一处：字刚好自己放完时那一下点过来，不能算成选了「掩卷」（冷玩 2026-12-22）
+        // 字刚好自己放完时那一下点过来，不能算成选了下面这排钮（冷玩 2026-12-22；2026-12-24 起「展开全文」另放一角）
         window.setTimeout(() => (row.inert = false), 600);
         done();
       };

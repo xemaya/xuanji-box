@@ -1,73 +1,55 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ease, tween, wait } from '../../engine/tween';
-import type { DragCtx } from '../../engine/interact';
+import { ease, jolt, tween, wait } from '../../engine/tween';
 import type { Ctx } from '../ctx';
-import { closing, nextChapter, passage } from '../passage';
+import { nextChapter, passage } from '../passage';
 import type { Room } from '../room';
-import { buildCar } from './car4';
-import { buildDrumCart, DRUM_R } from './drum4';
-import { GEAR_Z, makeWedge } from './gears4';
+import { setupCab } from './cab4';
+import type { DragCtx, Interactable } from '../../engine/interact';
+import { buildCar, FIG_Y } from './car4';
+import { setupCrank } from './crank4';
+import { buildDrumCart } from './drum4';
+import { buildDust } from './dust4';
+import { ALL4, facing, type L4Env, type View4 } from './env4';
+import { setupGo } from './go4';
 import {
-  act,
-  type Act,
-  braced,
-  DISC,
-  drift,
-  fault,
-  followAt,
-  type Gear,
-  GEARS,
-  hintsL4,
-  inHand,
-  L4_FLAG,
-  L4_ITEM,
-  L4_SAVE,
-  MAN,
-  PARK,
-  type Placed,
-  readState,
-  repaired,
-  returned,
-  type Result,
-  ROUTE_LEN,
-  routeAt,
-  type S4,
-  type Slot,
-  slotsOf,
-  SOLVED,
-  steady,
+  canHitch, DISC, drift, fixed, GAP_NAME, got, hintsL4, L4_FLAG, L4_SAVE, leftOver, migrateL4, MIDS, notYet, overSill, PARK, type Part, PARTS, type Placed, readNow, ROUTE_LEN, sealed, slotsOf, steady, wrap, XIE,
 } from './logic';
+import { ITEMS4, LEFT } from './parts4';
+import { relic4 } from './relic4';
+import { setupPole } from './pole4';
+import { setupRoll } from './roll4';
 import { buildStation4, CELL, PLINTH_H, place, SUN_I, toWorld, TOP } from './station4';
+import { setupTurn } from './turn4';
+import { setupWedge } from './wedge4';
+import { setupWheel } from './wheel4';
 import { buildYard } from './yard4';
 
 /**
- * 第四关《司南》：窗下矮榻上的车场（设计见 docs/levels/L4/DESIGN.md，纯逻辑在 ./logic.ts）。
- *
- * 把一辆不听话的指南车修到会自己走：
- *   抽掉轮下的木楔，扳车辕试转 → 后门里换齿轮，让木人的手不管车怎么转都指着窗 →
- *   挂上鼓车、塞好木楔、把重锤摇上去 → 再抽掉木楔，车自己走到窗下，手落进承口。
- *
- * 只有两个机位要玩家待：总览 yard4、齿轮近观 cabin4；车在路上和结局由镜头跟着。
+ * 第四关《司南》：窗下两辆小车，各坏一半，缺的那一半都在对方身上（设计见 docs/levels/L4/DESIGN.md「2026-12-24 修好它」，
+ * 纯逻辑在 ./logic.ts）。
+ *   后门（cab4）→ 鼓槌 → 小木偶（roll4）→ 滚鼓车，咚 → 底箱（cab4）→ 中号齿轮 → 木人的轴 ─┐
+ *   尾箱（roll4）→ 车辖 → 右轮（wheel4）→ 木楔（wedge4）→ 摇锤（crank4）→ 木手 → 袖口（turn4）─┴→ 转车、挂车 → 抽木楔 → 自己走（go4）
  */
-
-const L4_KEEP = ['lens'];
-const VIEWS = ['yard4', 'cabin4'];
 const HALF = Math.PI / 2;
-/** 转过这么多才算「转过」（60°） */
-const TURNED = Math.PI / 3;
-/** 总览的朝向：从西边偏南往东看。窗在正南，木人的手横着指向画面右边 */
-const YAW = -HALF + 0.42;
-
-const stateOf = (ctx: Ctx): S4 => (ctx.state.has(L4_FLAG.finale) ? readState(SOLVED) : readState(ctx.state.get(L4_SAVE.state, null)));
+/** 总览从东南往西北看：指南车的右边、鼓车的右边都朝着人 */
+const YAW = 0.5;
 
 export function hints4(ctx: Ctx): string[] {
-  return hintsL4(stateOf(ctx), (f) => ctx.state.has(f));
+  return hintsL4((f) => ctx.state.has(f), readNow((k) => ctx.state.get(k, null)), ctx.rig.current.id);
 }
 
 export function buildLevel4(ctx: Ctx, room: Room): void {
   const { state, input, hud, sfx, rig, stage, inv } = ctx;
   const scene = stage.scene;
+
+  // 旧版（2026-12-23 以前）的存档先换成这一版的
+  const old = migrateL4(state.flags, state.items);
+  if (old) {
+    state.flags = old.flags;
+    state.items = old.items;
+    state.save();
+  }
   const has = (f: string) => state.has(f);
   const started = () => has(L4_FLAG.start);
   const active = () => started() && !has(L4_FLAG.finale);
@@ -77,6 +59,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     hud.say = (text: string, dur?: number) => say0(text, active() ? Math.max(dur ?? 3.6, 1.5 + text.length * 0.16) : dur);
   }
 
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   // =====================================================================
   //  器物
   // =====================================================================
@@ -87,22 +70,9 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   scene.add(car.root);
   const drum = buildDrumCart(ctx);
   scene.add(drum.root);
-  // 木楔两处各摆一块模型，只亮在的那一块
-  const wedges = { car: makeWedge(), drum: makeWedge() };
-  for (const w of [wedges.car, wedges.drum]) (w.userData.mat as THREE.MeshStandardMaterial).color.setRGB(0.5, 0.45, 0.4);
-  wedges.car.position.set(1.12, 0, 0.34);
-  car.body.add(wedges.car);
-  wedges.drum.position.set(1.12, 0, 0.24);
-  drum.body.add(wedges.drum);
-  const wedgeHits = (['car', 'drum'] as const).map((k) => {
-    const h = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.72, 1.05), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
-    h.position.set(0.04, 0.3, 0.42);
-    wedges[k].add(h);
-    return h;
-  });
 
   // 榻上两支烛（夜里点的，天亮了还没灭）
-  const candles = ([[-9.1, 9.5, 1.1, 43], [9.6, 15.4, 0.9, 13]] as const).map(([x, y, h, i]) => {
+  const candles = ([[-4.0, 15.6, 1.1, 43], [9.6, 15.4, 0.9, 13]] as const).map(([x, y, h, i]) => {
     const p = toWorld(x, y);
     const g = room.addCandle(p.x, p.z, h, i);
     g.position.y = TOP - PLINTH_H - 0.12;
@@ -155,15 +125,23 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().negate()); // 细头朝落点
     shaft.scale.set(1, len, 1);
   };
-  /** 车厢里看齿轮的灯；门开着的近观里主光压低，免得门上那只齿轮烧白 */
-  const CABIN_I = 1.5;
-  let cabinK = 0;
+  /** 跟着眼下看的那一处走的两盏小灯：指南车一盏、鼓车一盏（车的本地坐标，格；末一个数是多亮） */
+  const CAB_AT: Record<string, [number, number, number, number]> = { yard4: [-0.9, 2.5, -3.2, 0.7], men4: [-1.5, 3.1, -3.6, 0.85], lun4: [-3.4, 1.7, 0.7, 1.6], ren4: [-1.6, 4.4, -2.2, 1.0], gu4: [-0.9, 2.5, -3.2, 0.5], zhu4: [-1.7, 2.6, -4.2, 0.5], gou4: [-0.9, 2.5, -3.2, 0.9] };
+  const WELL_AT: Record<string, [number, number, number, number]> = { yard4: [-2.1, 2.5, 0.2, 1.7], jing4: [-2.3, 2.7, -1.2, 1.15], wei4: [-0.2, 2.3, -2.6, 1.1], gu4: [-2.3, 3.3, -1.0, 0.7], gou4: [-1.6, 1.9, 2.2, 0.8] };
+  const follow = (l: THREE.PointLight, to: [number, number, number, number], root: THREE.Object3D | null, dt: number) => {
+    const w = V(to[0], to[1], to[2]).multiplyScalar(CELL);
+    // 看木人的时候，灯在看的人肩膀上头，脸和空袖口都照得到
+    if (root && rig.current.id === 'ren4') w.copy(rig.current.target).lerp(ctx.stage.camera.position, 0.62).add(V(0, 0.22, 0));
+    else if (root) root.localToWorld(w);
+    const k = 1 - Math.exp(-dt * 4);
+    l.position.lerp(w, l.intensity ? k : 1);
+    return l.intensity + (to[3] - l.intensity) * k;
+  };
   let nearK = 0;
   const cabinLamp = new THREE.PointLight(0xffc890, 0, 3.4, 1.4);
-  cabinLamp.position.copy(toWorld(DISC[0] - 4.9, DISC[1] + 0.6, 1.5 * CELL)); // 不跟着车转，扳车时才不会晃到木人背上
   scene.add(cabinLamp);
-  const wellLamp = new THREE.PointLight(0xffc890, 0, 1.8, 1.6);
-  wellLamp.position.set(-0.75 * CELL, 1.5 * CELL, -1.7 * CELL);
+  const wellLamp = new THREE.PointLight(0xffc890, 0, 1.9, 1.6);
+  wellLamp.position.set(-1.7 * CELL, 2.1 * CELL, -0.5 * CELL);
   drum.root.add(wellLamp);
   // 亮度为零的点光仍会参与全屋的材质计算：只在本章留着这几个灯位，开合时只调亮度
   const setLamps = (on: boolean) => {
@@ -172,821 +150,464 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
   setLamps(false);
 
   // =====================================================================
-  //  状态 → 样子
+  //  各机关共用的把手
   // =====================================================================
-  let s = stateOf(ctx);
-  /** 正在演一段动画：别的操作先等等 */
-  let busy = false;
-  /** 车在石盘上转了多少（右为正） */
-  let theta = 0;
-  let lift = s.wound ? 1 : 0;
-  let doorsOpen = false;
+  const now = readNow((k) => state.get(k, null));
+  let turn = now.turn;
+  LEFT.g = leftOver(now);
+  let depth = 0;
+  const busy = { on: false };
+  /** 木人该指的方向（世界里的角，南 = π）。齿轮没装齐：歪着，跟着车走 */
+  const manAt = (t: number) => (has(fixed('chi4')) ? Math.PI + drift(slotsOf(has, now)) * t : Math.PI + 0.75 + t);
+  let manFrom = 0;
+  const holding = (): string[] => [
+    ...PARTS.filter((p) => has(got(p)) && !has(fixed(p)) && !(p === 'xia4' && now.kou)),
+    ...(now.wedge === 'hand' && has(got(XIE)) ? [XIE] : []),
+    ...MIDS.filter((g) => now.mid[g] === 'hand'),
+  ];
 
-  const save = () => {
-    state.batch(() => {
-      state.set(L4_SAVE.state, { ...s, gear: { ...s.gear } });
-      const mine = inHand(s);
-      const keep = state.items.filter((i) => L4_KEEP.includes(i) || mine.includes(i));
-      state.items = [...keep, ...mine.filter((i) => !keep.includes(i))];
-    });
-    if (inv.held && !state.items.includes(inv.held)) inv.held = null;
-  };
-  /** 走一步逻辑；能走就存下 */
-  const go = (a: Act): Result => {
-    const r = act(s, a);
-    if (!r.why) {
-      s = r.s;
-      save();
-    }
-    return r;
-  };
-  const hold = (id: string | null) => {
-    inv.held = id;
-    inv.refresh(id ?? undefined);
-  };
-
-  /** 车在 p，从出发起一共转了 turned（右为正），两轮各滚了 roll */
-  const setCar = (p: Placed, turned: number, roll: number) => {
-    place(car.root, p);
-    const d = drift(slotsOf(s));
-    car.figure.rotation.y = HALF + (d - 1) * turned;
-    car.train.pose(turned, (d - 1) * turned);
-    car.wheels[0].rotation.x = roll + turned;
-    car.wheels[1].rotation.x = roll - turned;
-  };
-  const setDrum = (p: Placed, roll: number, turned = 0) => {
-    place(drum.root, p);
-    drum.wheels[0].rotation.x = (roll + turned) / DRUM_R;
-    drum.wheels[1].rotation.x = (roll - turned) / DRUM_R;
-  };
-  const HOME: Placed = { x: DISC[0], y: DISC[1], ang: HALF };
-  const setTheta = (t: number) => {
-    theta = t;
-    setCar({ ...HOME, ang: HALF + t }, t, 0);
-  };
-  const setLift = (k: number) => {
-    lift = k;
-    drum.setLift(k);
-  };
-  const dress = () => {
-    const slots = slotsOf(s);
-    car.train.refit(slots)(1);
-    car.spare.visible = s.gear.chi36a === 'door';
-    yard.rackGear.visible = s.gear.chi36b === 'rack';
-    wedges.car.visible = s.wedge === 'car';
-    wedges.drum.visible = s.wedge === 'drum';
-    drum.setBar(s.hitched ? 1 : 0);
-    setLift(s.wound ? 1 : 0);
-  };
-  const settle = () => {
-    dress();
-    setTheta(0);
-    setDrum(s.hitched ? followAt(0) : PARK, 0);
-  };
-  settle();
-
-  // =====================================================================
-  //  机位
-  // =====================================================================
-  rig.add({
-    id: 'yard4', parent: null, target: toWorld(-2.6, -9.3, 0.7), yaw: YAW, pitch: 0.36, dist: 5.7,
-    yawRange: 0.5, pitchMin: 0.14, pitchMax: 0.85, distMin: 3, distMax: 8.5,
-  });
-  rig.add({
-    id: 'cabin4', parent: 'yard4', target: toWorld(DISC[0] - 0.86, DISC[1], 1.8 * CELL), yaw: -HALF + 0.06, pitch: 0.13, dist: 2.8,
-    yawRange: 0.5, pitchMin: 0.0, pitchMax: 0.6, distMin: 1.3, distMax: 3.4,
-  });
-  rig.add({ id: 'fin4', parent: null, target: yard.tip.clone().add(new THREE.Vector3(-0.02, 0.02, -0.28)), yaw: -HALF + 0.35, pitch: 0.16, dist: 1.75, yawRange: 0.5, pitchMin: 0.05, pitchMax: 0.8, distMin: 1, distMax: 3 });
-  {
-    const t = yard.tip.clone().add(new THREE.Vector3(0, 0.3, 0.55));
-    rig.add({ id: 'fin4b', parent: null, target: t, yaw: -2.35, pitch: 0.5, dist: 3.3, yawRange: 0.6, pitchMin: 0.2, pitchMax: 1.0, distMin: 1.5, distMax: 4.5 });
-  }
-  rig.add({ id: 'fin4w', parent: null, target: toWorld(3.9, 8.4, 0.78), yaw: -HALF + 0.3, pitch: 0.2, dist: 4.9, yawRange: 1.2, pitchMin: 0.1, pitchMax: 1.2, distMin: 3.5, distMax: 9 });
-
-  // =====================================================================
-  //  门
-  // =====================================================================
-  const setDoors = (open: boolean, dur = 0.7) => {
-    if (doorsOpen === open) return Promise.resolve();
-    doorsOpen = open;
-    return tween(dur, (k) => {
-      const v = open ? k : 1 - k;
-      car.setDoors(v);
-      cabinLamp.intensity = CABIN_I * v;
-      cabinK = v;
+  /** 眼下这个机位上，镜头慢慢偏到这个朝向 */
+  const swing = async (yaw: number, dur: number) => {
+    const v = rig.current, by = wrap(yaw - rig.yaw), per = v.yawRange === Infinity ? 0.0055 : 0.0022;
+    let was = 0;
+    await tween(dur, (k) => {
+      if (rig.current !== v || rig.busy) return;
+      rig.orbit((-by * (k - was)) / per, 0);
+      was = k;
     }, ease.inOutSine);
   };
-  /** 近观里，只属于总览的点区一律不响 */
-  const wide = () => active() && !busy && rig.current.id === 'yard4';
-  const near = () => active() && !busy && rig.current.id === 'cabin4';
 
-  input.add(car.doorHit, {
-    name: '车厢后门',
-    views: ['yard4'],
-    enabled: () => wide() && !s.hitched,
-    onClick: () => {
-      if (!doorsOpen) sfx.slide(0.5, 0.7);
-      void setDoors(true);
-      void rig.go('cabin4', 1.0);
-      if (!has('l4_told_cabin')) {
-        state.set('l4_told_cabin');
-        hud.say('画着车轮的那只跟着车转；最上面那根轴，连着木人。', 7);
-      }
-    },
-  });
-
-  // =====================================================================
-  //  扳车
-  // =====================================================================
-  let turnGen = 0;
-  let from = 0;
-  let pull: THREE.Vector2 | null = null;
-  let perRad = 180;
-  let lastTooth = 0;
-  let told: 'L' | 'R' | null = null;
-  const screen = (p: THREE.Vector3) => {
-    const r = stage.canvas.getBoundingClientRect();
-    const v = p.clone().project(stage.camera);
-    return new THREE.Vector2(((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height);
-  };
-  const nudge = async () => {
-    busy = true;
-    sfx.deny();
-    await tween(0.34, (k) => setTheta(0.028 * Math.sin(k * Math.PI * 3) * (1 - k)), ease.linear);
-    setTheta(0);
-    busy = false;
-  };
-  const cheer = async () => {
-    state.set(L4_FLAG.ren);
-    sfx.bell(659.3, 0.16, 0, 3);
-    sfx.bell(987.8, 0.12, 0.18, 3);
-    sfx.solve();
-    hud.say('车怎么转，木人的手都指着窗。', 5);
-    await tween(0.7, (k) => glowAll(k), ease.out);
-    await wait(1.2);
-    await tween(1.6, (k) => glowAll(1 - k), ease.inOutSine);
-  };
-  let won = 0;
-  const glowAll = (k: number) => {
-    won = k;
-    car.train.glow(k * 0.8);
-    yard.discGlow.opacity = 0.9 * k;
-  };
-  /** 转到了哪一边 */
-  const reach = (side: 'L' | 'R') => {
-    if (side === 'L' ? s.left : s.right) return;
-    const was = repaired(s);
-    go({ do: 'turn', side });
-    if (!was && repaired(s)) void cheer();
-  };
-  const letGo = async () => {
-    const gen = ++turnGen;
-    const t0 = theta;
-    const slots = slotsOf(s);
-    if (Math.abs(t0) > 0.5) {
-      if (!steady(slots)) hud.say(fault(slots), 4.5);
-      else if (!repaired(s)) hud.say(s.left ? '这回手没有动。再往右转转看。' : s.right ? '这回手没有动。再往左转转看。' : '再转大一点看看。', 4);
+  let keep = false, peeks = 0, peeked = '';
+  /** 镜头上一回自己走（不是人点过去的）是什么时候 */
+  let clock = 0, drifted = -9;
+  const dust = buildDust(scene);
+  /** 近处两个机位之间直着走，路上要是从鼓车里头穿过去，就从它上头绕 */
+  const over = async (id: string, dur: number) => {
+    const v = rig.views.get(id);
+    if (!v || rig.busy || rig.override) return rig.go(id, dur);
+    const [t0, y0, p0, d0] = [rig.target.clone(), rig.yaw, rig.pitch, rig.dist];
+    const y1 = v.yawRange === Infinity ? y0 : y0 + Math.atan2(Math.sin(v.yaw - y0), Math.cos(v.yaw - y0));
+    const stand = (out: THREE.Vector3, t: THREE.Vector3, yaw: number, pitch: number, dist: number) =>
+      out.set(t.x + dist * Math.sin(yaw) * Math.cos(pitch), t.y + dist * Math.sin(pitch), t.z + dist * Math.cos(yaw) * Math.cos(pitch));
+    const c = drum.root.position, t = new THREE.Vector3(), p = new THREE.Vector3();
+    let hit = false;
+    for (let i = 1; i < 24 && !hit; i++) {
+      const k = i / 24;
+      stand(p, t.lerpVectors(t0, v.target, k), y0 + (y1 - y0) * k, p0 + (v.pitch - p0) * k, d0 + (v.dist - d0) * k);
+      hit = Math.abs(p.x - c.x) < 1.6 * CELL && Math.abs(p.z - c.z) < 1.4 * CELL && p.y < TOP + 5.6 * CELL;
     }
-    told = null;
-    // 松手慢慢回正
-    await tween(0.35 + Math.abs(t0) * 0.75, (k) => {
-      if (gen === turnGen) turnTo(t0 * (1 - k));
-    }, ease.inOutSine);
-  };
-  const turnTo = (t: number) => {
-    setTheta(t);
-    const tooth = Math.round(t / 0.13);
-    if (tooth !== lastTooth) {
-      lastTooth = tooth;
-      sfx.gear(0.55);
-    }
-  };
-  const grabbed = (d: DragCtx) => {
-    turnGen++;
-    from = theta;
-    pull = null;
-    if (s.hitched) {
-      hud.say('后面挂着鼓车，车转不了身。', 3.5);
-      return;
-    }
-    if (s.wedge === 'car') {
-      void nudge();
-      hud.say('转不动。右边的轮子下面塞着一块木楔。', 3.6);
-      return;
-    }
-    // 屏幕上往哪边拖算右转：看抓着的这一点朝哪边走
-    const c = car.root.position;
-    const p = d.point.clone();
-    const turnedBy = (a: number) => p.clone().sub(c).applyAxisAngle(new THREE.Vector3(0, 1, 0), -a).add(c);
-    const v = screen(turnedBy(0.06)).sub(screen(turnedBy(-0.06)));
-    perRad = THREE.MathUtils.clamp(v.length() / 0.12, 95, 140);
-    pull = v.normalize();
-    // 抓得太靠近转轴、或者正好朝着镜头走：就按左右拖
-    if (v.lengthSq() < 0.5 || Math.abs(pull.x) < 0.35) pull.set(Math.sign(pull.x) || 1, 0);
-  };
-  const dragging = (d: DragCtx) => {
-    if (!pull) return;
-    const a = THREE.MathUtils.clamp(from + (d.totalDx * pull.x + d.totalDy * pull.y) / perRad, -HALF, HALF);
-    turnTo(a);
-    if (Math.abs(a) >= TURNED) {
-      const side = a < 0 ? 'L' : 'R';
-      if (told !== side) {
-        told = side;
-        reach(side);
-      }
-    }
-  };
-  let grabHover = false;
-  for (const h of car.grabs)
-    input.add(h, {
-      name: '车辕',
-      views: VIEWS,
-      enabled: () => active() && !busy,
-      cursor: 'grab',
-      onHover: (on) => (grabHover = on),
-      onDragStart: grabbed,
-      onDrag: dragging,
-      onDragEnd: (d) => {
-        if (pull) {
-          pull = null;
-          if (d.click && Math.abs(theta) < 0.05) hud.say('按住它，往左、往右拖。', 3);
-          void letGo();
-        }
-      },
-    });
-
-  // =====================================================================
-  //  齿轮
-  // =====================================================================
-  const refit = async () => {
-    busy = true;
-    const slots = slotsOf(s);
-    car.spare.visible = s.gear.chi36a === 'door';
-    yard.rackGear.visible = s.gear.chi36b === 'rack';
-    const step = car.train.refit(slots);
-    const t0 = theta;
-    await tween(0.5, (k) => {
-      step(k);
-      if (t0) setTheta(t0 * (1 - k));
-    }, ease.inOut);
-    step(1);
-    setTheta(0);
-    if (slots.some(Boolean)) sfx.gear(1);
-    busy = false;
-  };
-  const putGear = (g: Gear, slot: Slot) => {
-    turnGen++;
-    const old = slotsOf(s)[slot];
-    const r = go({ do: 'put', gear: g, slot });
-    if (r.why) return;
-    sfx.clunk(0.7);
-    hold(old && old !== g ? old : null);
-    void refit();
-  };
-  const takeGear = (g: Gear) => {
-    turnGen++;
-    if (go({ do: 'take', gear: g }).why) return;
-    sfx.pickup();
-    hold(g);
-    void refit();
-  };
-  const heldGear = (): Gear | null => (GEARS as readonly string[]).includes(inv.held ?? '') ? (inv.held as Gear) : null;
-  let carrying: Gear | null = null;
-  const boardPoint = (d: DragCtx): [number, number] | null => {
-    // 指针落在齿轮平面上的哪儿（车身本地）
-    car.body.updateWorldMatrix(true, false);
-    const o = car.body.localToWorld(new THREE.Vector3(0, 0, GEAR_Z - 0.14));
-    const n = car.body.localToWorld(new THREE.Vector3(0, 0, GEAR_Z - 1.14)).sub(o).normalize();
-    const p = d.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, o), new THREE.Vector3());
-    if (!p) return null;
-    car.body.worldToLocal(p);
-    return [p.x, p.y];
-  };
-  car.train.hits.forEach((h, i) => {
-    const slot = i as Slot;
-    input.add(h, {
-      name: slot === MAN ? '木人的轴' : '中间的轴',
-      views: ['cabin4'],
-      enabled: near,
-      cursor: 'pointer',
-      onDragStart: () => {
-        carrying = slotsOf(s)[slot];
-      },
-      onDrag: (d) => {
-        if (!carrying) return;
-        const p = boardPoint(d);
-        if (p) car.train.lift(carrying, p);
-      },
-      onDragEnd: (d) => {
-        const g = carrying;
-        carrying = null;
-        car.train.lift(null);
-        if (!g || d.click || d.cancelled) return;
-        const p = boardPoint(d);
-        // 松在哪根轴附近就套上哪根；松在外头就取下来拿着
-        let best: Slot | null = null, bd = 0.34;
-        if (p)
-          for (const k of [0, 1, 2] as const) {
-            const q = car.train.at(k);
-            const l = Math.hypot(p[0] - q[0], p[1] - q[1]);
-            if (l < bd) [best, bd] = [k, l];
-          }
-        if (best === null) takeGear(g);
-        else if (best !== slot) putGear(g, best);
-        else void refit();
-      },
-      onClick: () => {
-        const g = heldGear();
-        if (g) return putGear(g, slot);
-        const there = slotsOf(s)[slot];
-        if (there) return takeGear(there);
-        sfx.tick();
-        hud.say(inHand(s).some((x) => x !== L4_ITEM.xie) ? '这根轴空着。先在右边选中一只齿轮，再点它。' : '这根轴空着。', 3);
-      },
-    });
-  });
-  input.add(car.train.driveHit, {
-    name: '车轮的齿轮',
-    views: ['cabin4'],
-    enabled: near,
-    cursor: 'pointer',
-    onClick: () => {
-      sfx.tick();
-      hud.say('这只铸死在车轮的轴上，拆不下来。车转多少，它就转多少。', 4);
-    },
-  });
-  input.add(car.spareHit, {
-    name: '门里的齿轮',
-    views: ['cabin4'],
-    enabled: () => near() && s.gear.chi36a === 'door',
-    onClick: () => takeGear('chi36a'),
-  });
-  input.add(yard.rackHit, {
-    name: '工具架',
-    views: ['yard4'],
-    enabled: () => wide() && s.gear.chi36b === 'rack',
-    onClick: () => takeGear('chi36b'),
-  });
-  input.add(car.figureHit, {
-    name: '木人',
-    views: VIEWS,
-    enabled: () => active() && !busy,
-    onClick: () => {
-      sfx.tick();
-      hud.say('木人伸着手，指着窗。', 3);
-    },
-  });
-
-  // =====================================================================
-  //  木楔
-  // =====================================================================
-  const slideWedge = (w: THREE.Group, out: boolean) => {
-    const x0 = 1.12;
-    w.visible = true;
-    return tween(0.36, (k) => {
-      const v = out ? k : 1 - k;
-      w.position.x = x0 + 0.9 * v;
-      w.position.y = 0.12 * Math.sin(v * Math.PI);
-    }, out ? ease.in : ease.out).then(() => {
-      if (out) w.visible = false;
-      w.position.set(x0, 0, w.position.z);
-    });
-  };
-  const pullWedge = async (at: 'car' | 'drum') => {
-    if (busy || s.wedge !== at) return;
-    const r = act(s, { do: 'pull' });
-    if (r.why) return;
-    busy = true;
-    sfx.slide(0.3, 1);
-    if (r.then === 'go') {
-      s = r.s;
-      await slideWedge(wedges[at], true);
-      sfx.clunk(1);
-      await drive();
-      return;
-    }
-    s = r.s;
-    save();
-    await slideWedge(wedges[at], true);
-    inv.refresh(L4_ITEM.xie);
-    if (r.then === 'fall') {
-      await lurch(1);
-      hud.say('锤落了下来，鼓车往前窜了一截，又滑了回来。它还没有挂上指南车。', 5);
-    } else {
-      sfx.pickup();
-      if (lift > 0) await dropWeight();
-      hud.say('木楔抽出来了。', 2.6);
-    }
-    busy = false;
-  };
-  const putWedge = async (at: 'car' | 'drum') => {
-    if (busy) return;
-    if (s.wedge === at) return void pullWedge(at);
-    if (s.wedge !== 'hand') {
-      hud.say('这只轮子下面空着。木楔塞在另一辆车的轮子下面。', 3.6);
-      return;
-    }
-    if (!inv.use(L4_ITEM.xie, true)) return;
-    busy = true;
-    turnGen++;
-    setTheta(0);
-    go({ do: 'wedge', at });
-    inv.refresh();
-    await slideWedge(wedges[at], false);
-    sfx.clunk(0.8);
-    hud.say('木楔塞紧了，轮子滚不动了。', 3);
-    busy = false;
-  };
-  (['car', 'drum'] as const).forEach((k, i) => {
-    input.add(wedgeHits[i], { name: '木楔', views: ['yard4'], enabled: () => wide() && s.wedge === k, onClick: () => void pullWedge(k) });
-  });
-  for (const h of car.wheelHits) input.add(h, { name: '指南车的轮子', views: ['yard4'], enabled: wide, onClick: () => void putWedge('car') });
-  for (const h of drum.wheelHits) input.add(h, { name: '鼓车的轮子', views: ['yard4'], enabled: wide, onClick: () => void putWedge('drum') });
-
-  // =====================================================================
-  //  鼓车：挂上、解开、摇锤
-  // =====================================================================
-  /** 停车处 → 小石盘 → 转向东；k 从 0 到 1 */
-  const spur = (k: number): [Placed, number, number] => {
-    const L = PARK.y - DISC[1];
-    const cut = 0.68;
-    const go1 = ease.inOutSine(Math.min(1, k / cut));
-    const t = ease.inOutSine(Math.max(0, (k - cut) / (1 - cut)));
-    return [{ x: PARK.x, y: PARK.y - L * go1, ang: Math.PI - HALF * t }, L * go1, -HALF * t];
-  };
-  const hitch = async () => {
-    const r = act(s, { do: 'hitch' });
-    if (r.why === 'drumWedged') {
-      sfx.deny();
-      hud.say('推不动，它轮子下面塞着木楔。', 3.4);
-      return;
-    }
-    if (r.why) return;
-    busy = true;
-    turnGen++;
-    setTheta(0);
-    s = r.s;
-    save();
-    if (doorsOpen) void setDoors(false, 0.5);
-    sfx.stone(1.4);
-    await tween(2.1, (k) => setDrum(...spur(k)), ease.linear);
-    await tween(0.4, (k) => drum.setBar(k), ease.in);
-    sfx.latch();
-    state.set(L4_FLAG.gua);
-    hud.say('「嗒」，鼓车挂在了指南车后面。', 3);
-    busy = false;
-  };
-  const unhitch = async () => {
-    const r = act(s, { do: 'unhitch' });
-    if (r.why === 'wound') return void hud.say('重锤还吊着，车憋着劲，解不开。', 3.4);
-    if (r.why === 'drumWedged') return void hud.say('鼓车轮子下面塞着木楔，推不开。', 3.4);
-    if (r.why) return;
-    busy = true;
-    s = r.s;
-    save();
-    sfx.click(1);
-    await tween(0.35, (k) => drum.setBar(1 - k), ease.out);
-    sfx.stone(1.2);
-    await tween(1.8, (k) => setDrum(...spur(1 - k)), ease.linear);
-    hud.say('鼓车解开，推回了原处。', 3);
-    busy = false;
-  };
-  const drumClick = () => {
-    if (inv.held === L4_ITEM.xie) return void putWedge('drum');
-    if (s.hitched) return void hud.say('鼓车挂好了。要解开它，点两辆车中间的那根杆。', 3.6);
-    void hitch();
-  };
-  input.add(drum.hit, { name: '鼓车', views: ['yard4'], enabled: wide, fallback: true, onClick: drumClick });
-  input.add(drum.barHit, { name: '鼓车的杆', views: ['yard4'], enabled: wide, onClick: () => void (s.hitched ? unhitch() : drumClick()) });
-
-  /** 两辆车（或者单一辆鼓车）往前窜 d 格 */
-  const roll = (d: number) => {
-    if (s.hitched) {
-      setCar(routeAt(d), 0, d);
-      setDrum(followAt(d), d);
-    } else setDrum({ ...PARK, y: PARK.y - d }, d);
-  };
-  const dropWeight = async () => {
-    const l0 = lift;
-    if (l0 <= 0) return;
-    await tween(0.16 + 0.3 * l0, (k) => setLift(l0 * (1 - k)), ease.in);
-    sfx.clunk(1);
-  };
-  /** 锤落下来，推着车往前窜一截；然后滑回原处 */
-  const lurch = async (reach: number) => {
-    const l0 = lift;
-    sfx.stone(0.5);
-    await tween(0.55, (k) => {
-      setLift(l0 * (1 - k));
-      roll(reach * k);
-    }, ease.out);
-    sfx.clunk(1);
-    drum.beat();
-    sfx.drum(0.4);
-    await wait(0.35);
-    await tween(0.8, (k) => roll(reach * (1 - k)), ease.inOutSine);
-  };
-  let winding = false;
-  /** 没顶住轮子：摇起来的这点劲 */
-  let slack = 0;
-  const slip = async () => {
-    winding = false;
-    busy = true;
-    const l0 = lift, r0 = slack * 0.8;
-    slack = 0;
-    await tween(0.35, (k) => {
-      setLift(l0 * (1 - k));
-      roll(r0 * (1 - k));
-    }, ease.in);
-    sfx.clunk(1);
-    hud.say('轮子没有东西顶着：锤刚吊起来，车就往前滚，锤又落了回去。', 5);
-    busy = false;
-  };
-  let windTick = 0;
-  input.add(drum.crankHit, {
-    name: '摇柄',
-    views: ['yard4'],
-    enabled: wide,
-    cursor: 'grab',
-    onDragStart: () => {
-      if (s.wound) return void hud.say('重锤已经到顶了。', 2.6);
-      winding = true;
-    },
-    onDrag: () => {},
-    onDragEnd: () => {
-      if (!winding) return;
-      winding = false;
-      if (!braced(s)) void slip();
-      else if (lift < 1) {
-        sfx.tick();
-        hud.say('按住摇柄别松，一直摇到顶。', 3);
-      }
-    },
-  });
-  const wind = (dt: number) => {
-    if (!winding || busy) return;
-    if ((windTick += dt) > 0.16) {
-      windTick = 0;
-      sfx.gear(0.8);
-    }
-    if (braced(s)) {
-      setLift(Math.min(1, lift + dt / 3));
-      if (lift >= 1) {
-        winding = false;
-        go({ do: 'wind' });
-        state.set(L4_FLAG.shang);
-        sfx.latch();
-        hud.say(s.hitched ? '「嗒」，重锤到顶了。车憋着劲，只差轮子下面那块木楔。' : '「嗒」，重锤到顶了。可是鼓车还没有挂上指南车。', 5);
-      }
-    } else {
-      slack = Math.min(1, slack + dt / 0.9);
-      setLift(0.24 * slack);
-      roll(0.8 * slack);
-      if (slack >= 1) void slip();
-    }
-  };
-
-  // =====================================================================
-  //  车自己走
-  // =====================================================================
-  /** 镜头跟车：直接写机位的四个数，收尾时 rig.go 能从这儿接着走 */
-  interface Pose { t: THREE.Vector3; yaw: number; pitch: number; dist: number }
-  const cam: Pose = { t: new THREE.Vector3(), yaw: 0, pitch: 0, dist: 0 };
-  const film = () => {
-    cam.t.copy(rig.target);
-    [cam.yaw, cam.pitch, cam.dist] = [rig.yaw, rig.pitch, rig.dist];
-    rig.override = (c) => {
-      const cp = Math.cos(cam.pitch);
-      c.position.set(cam.t.x + cam.dist * Math.sin(cam.yaw) * cp, cam.t.y + cam.dist * Math.sin(cam.pitch), cam.t.z + cam.dist * Math.cos(cam.yaw) * cp);
-      c.lookAt(cam.t);
-      rig.target.copy(cam.t);
-      [rig.yaw, rig.pitch, rig.dist] = [cam.yaw, cam.pitch, cam.dist];
+    if (!hit) return rig.go(id, dur);
+    const mine = (cam: THREE.PerspectiveCamera, _dt: number, time: number) => {
+      const k = Math.abs(y1 - y0) > 0.05 ? (rig.yaw - y0) / (y1 - y0) : (rig.dist - d0) / (v.dist - d0 || 1);
+      const up = Math.sin(Math.PI * THREE.MathUtils.clamp(k, 0, 1));
+      cam.position.copy(stand(p, rig.target, rig.yaw, rig.pitch, rig.dist));
+      cam.position.y = Math.max(cam.position.y, THREE.MathUtils.lerp(cam.position.y, TOP + 6.6 * CELL, up));
+      // 和平时一样极轻地晃着，接得上
+      cam.position.x += Math.sin(time * 0.31) * 0.012;
+      cam.position.y += Math.sin(time * 0.23 + 1.3) * 0.01;
+      cam.lookAt(rig.target);
     };
+    rig.override = mine;
+    await rig.go(id, dur * 1.15);
+    if (rig.override === mine) rig.override = null;
   };
-  const sm = (a: number, b: number, x: number) => ease.inOutSine(THREE.MathUtils.clamp((x - a) / (b - a), 0, 1));
-  /** 走到 d 时镜头该在哪 */
-  const follow = (d: number): Pose => {
-    const c = routeAt(d), f = followAt(d);
-    const k = sm(ROUTE_LEN - 9, ROUTE_LEN - 1, d);
-    const t = toWorld(c.x * 0.68 + f.x * 0.32, c.y * 0.68 + f.y * 0.32, 0.74 + 0.1 * k);
-    return { t, yaw: YAW + 0.02 * k, pitch: 0.4 - 0.12 * k, dist: 5.3 - 0.4 * k };
-  };
-  const start = { t: new THREE.Vector3(), yaw: 0, pitch: 0, dist: 0 };
-  const filmTo = (p: Pose, k: number) => {
-    cam.t.lerpVectors(start.t, p.t, k);
-    cam.yaw = start.yaw + (p.yaw - start.yaw) * k;
-    cam.pitch = start.pitch + (p.pitch - start.pitch) * k;
-    cam.dist = start.dist + (p.dist - start.dist) * k;
-  };
-  const mark = () => {
-    start.t.copy(cam.t);
-    [start.yaw, start.pitch, start.dist] = [cam.yaw, cam.pitch, cam.dist];
-  };
-  let sunOn = DISC as readonly [number, number];
-  const travel = (d: number) => {
-    const p = routeAt(d);
-    setCar(p, p.ang - HALF, d);
-    const f = followAt(d);
-    setDrum(f, d, f.ang - HALF);
-    sunOn = [p.x, p.y];
-  };
-  /** 存档还停在抽楔之前（pullWedge 没有 save）：路上刷新页面，回到「只差抽掉木楔」那一步 */
-  async function drive(): Promise<void> {
-    busy = true;
-    input.locked = true;
-    inv.drop();
-    const ok = steady(slotsOf(s));
-    film();
-    mark();
-    const T = ok ? 18 : 13;
-    let beat = 0;
-    let tooth = 0;
-    sfx.stone(1.2);
-    hud.say('木楔一抽，重锤往下坠，车自己走了。', 3.6);
-    await tween(T, (u) => {
-      // 起步、收尾慢，中间匀着走
-      const e = 0.09;
-      const v = 1 / (1 - e);
-      const k = u < e ? (v * u * u) / (2 * e) : u > 1 - e ? 1 - (v * (1 - u) * (1 - u)) / (2 * e) : v * (u - e / 2);
-      const d = ROUTE_LEN * k;
-      travel(d);
-      setLift(1 - k);
-      filmTo(follow(d), sm(0, 0.14, u));
-      const b = Math.floor(k * 8 + 0.02);
-      if (b > beat) {
-        beat = b;
-        drum.beat();
-        void wait(0.2).then(() => sfx.drum(0.55));
+  const env: L4Env = {
+    ctx, car, drum, yard, has, active, busy, now,
+    part: (id) => ({ name: ITEMS4[id].name, gap: GAP_NAME[id as Part], fixed: fixed(id as Part) }),
+    save() {
+      state.batch(() => {
+        state.set(L4_SAVE.chi, { ...now.mid });
+        state.set(L4_SAVE.xie, now.wedge);
+        state.set(L4_SAVE.lift, now.lift);
+        state.set(L4_SAVE.turn, now.turn);
+        state.set(L4_SAVE.gun, now.s);
+        state.set(L4_SAVE.lunzi, now.lunzi);
+        state.set(L4_SAVE.kou, now.kou);
+      });
+    },
+    idle: () => active() && !busy.on,
+    async act(f) {
+      depth++;
+      busy.on = true;
+      try {
+        await f();
+      } finally {
+        depth--;
+        busy.on = depth > 0;
       }
-      const g = Math.floor(d / 0.5);
-      if (g !== tooth) {
-        tooth = g;
-        sfx.gear(0.3);
+      if (!depth) env.check();
+    },
+    setCar(p, turned, roll) {
+      place(car.root, p);
+      const man = manAt(turned) - p.ang;
+      car.figure.rotation.y = man;
+      car.train.pose(turned, man);
+      car.big.rotation.y = turned;
+      car.wheels[0].rotation.x = roll + turned;
+      if (has(L4_FLAG.lun)) car.wheels[1].rotation.x = roll - turned;
+    },
+    setTurn(t) {
+      turn = t;
+      env.setCar({ x: DISC[0], y: DISC[1], ang: t }, t, 0);
+    },
+    get turn() {
+      return turn;
+    },
+    easeMan(k) {
+      if (k <= 0) manFrom = car.figure.rotation.y;
+      car.figure.rotation.y = manFrom + wrap(manAt(turn) - turn - manFrom) * k;
+    },
+    setDrum(p, roll) {
+      place(drum.root, p);
+      // 沟里那道石坎：碾过去的时候轮子垫高一点
+      if (Math.abs(p.y - PARK.y) < 0.02) drum.root.position.y += overSill(p.x - PARK.x) * CELL;
+      drum.setRoll(roll);
+    },
+    tow: (d) => go.travel(d),
+    rolling: () => roll.moving,
+    tail: () => roll.showTail(0.8),
+    sealed: () => sealed(has, now),
+    fresh: () => rig.busy || clock - drifted < 0.4,
+    bump(dir, k = 1) {
+      const c = drum.root.position;
+      sfx.knock4(0.9 * k, 170);
+      sfx.clunk(0.35 * k);
+      jolt(rig, 0.007 * k, 0.2);
+      dust.puff([-1, 1].map((z) => V(c.x + dir * 0.32 * CELL, TOP + 0.02, c.z + z * CELL)), V(dir, 0, 0), k);
+      void tween(0.42, (q) => (drum.body.rotation.x = dir * 0.02 * k * Math.sin(q * Math.PI * 3) * (1 - q) * (1 - q)), ease.linear).then(() => (drum.body.rotation.x = 0));
+    },
+    async go(id, dur = 1) {
+      aim();
+      if (rig.current.id !== id) return void (await over(id, dur));
+      if (id === 'wei4') return; // 车尾：镜头一直跟着车
+      // 已经在这儿：车转过、推过，镜头跟过去
+      const v = rig.current, t0 = rig.target.clone(), t1 = v.target.clone();
+      if (rig.busy) return;
+      await Promise.all([
+        swing(v.yaw, dur),
+        tween(dur, (k) => {
+          if (rig.current === v && !rig.busy) rig.target.lerpVectors(t0, t1, k);
+        }, ease.inOutSine),
+      ]);
+    },
+    async peek(id, f, dur = 0.8) {
+      // 镜头正在走：等它走完
+      for (let i = 0; i < 40 && rig.busy; i++) await wait(0.05);
+      const back = rig.current.id as View4;
+      keep = true; // 刚说的那句话跟着去、跟着回
+      peeks++;
+      await env.go(id, dur);
+      peeked = env.at();
+      await f();
+      // 一眼里头又带一眼：到最后一处看完，直接回起头的地方
+      if (--peeks) return;
+      // 看到一半人自己按了退后：听他的，不再拽回去
+      if (env.at() === peeked && peeked !== back) await env.go(back, Math.max(dur, 0.8));
+      keep = false;
+    },
+    // 建场的时候镜头还没有落到哪个机位上
+    at: () => (rig.current as { id: string } | undefined)?.id ?? 'yard4',
+    boom: async (from) => (from === 'hand' ? cab.hop() : has(L4_FLAG.zhu) ? undefined : env.act(cab.out)),
+    haul: { car: {}, cart: {} },
+    afar: [],
+    check() {
+      if (busy.on || !active() || notYet(has, now)) return false;
+      // 早就挂上了，最后一样才修好：车一紧，门和箱子合上
+      if (has(L4_FLAG.gua)) {
+        if (go.tight) return false;
+        void env.act(go.tighten);
+        return true;
       }
-    }, ease.linear);
-    sfx.clunk(0.8);
-    if (ok) {
-      s = readState(SOLVED);
-      await finale();
-      return;
-    }
-    // 没修好：手对不上承口，车顺着辙滑回棚里
-    const why = fault(slotsOf(s));
-    mark();
-    const look: Pose = { t: yard.tip.clone().add(new THREE.Vector3(-0.1, -0.12, -0.5)), yaw: YAW, pitch: 0.26, dist: 2.9 };
-    await tween(1.3, (k) => filmTo(look, k), ease.inOutSine);
-    sfx.deny();
-    hud.say('手没有对上铜口。' + why, 5.5);
-    await wait(3.6);
-    s = returned(s);
-    save();
-    mark();
-    sfx.stone(1.4);
-    await tween(4.6, (u) => {
-      const k = ease.inOutSine(u);
-      const d = ROUTE_LEN * (1 - k);
-      travel(d);
-      filmTo(follow(d), sm(0, 0.25, u));
-    }, ease.linear);
-    settleSoft();
-    mark();
-    const y = rig.views.get('yard4')!;
-    await Promise.all([
-      tween(1.2, (k) => filmTo({ t: y.target, yaw: y.yaw, pitch: y.pitch, dist: y.dist }, k), ease.inOutSine),
-      (async () => {
-        await tween(0.3, (k) => drum.setBar(1 - k), ease.out);
-        await tween(1.5, (k) => setDrum(...spur(1 - k)), ease.linear);
-      })(),
-    ]);
-    rig.override = null;
-    rig.snap('yard4');
-    inv.refresh(L4_ITEM.xie);
-    hud.say('车退回了棚里。齿轮还得改。', 4.5);
-    input.locked = false;
-    busy = false;
-  }
-  const settleSoft = () => {
-    setTheta(0);
-    setLift(0);
-    sunOn = DISC;
+      if (!canHitch(has, now) || turning.called) return false;
+      void env.act(turning.dock);
+      return true;
+    },
+    get docked() {
+      return turning.docked;
+    },
   };
 
   // =====================================================================
-  //  结局：手落进承口，晨光照过来
+  //  机位：两辆车当成一组，绕得了一整圈；点哪儿凑近哪儿，近处之间也走得通
   // =====================================================================
-  let finSun = false;
-  async function finale(): Promise<void> {
-    if (ctx.lensOn) hud.onLens?.();
-    state.batch(() => {
-      state.set(L4_FLAG.finale);
-      state.set(L4_FLAG.ren);
-      state.set(L4_SAVE.state, { ...s, gear: { ...s.gear } });
-      state.items = state.items.filter((i) => L4_KEEP.includes(i));
-    });
-    inv.held = null;
-    inv.refresh();
-    await wait(0.3);
-    rig.override = null;
-    // 1. 平看木人、引臂、承口
-    await rig.go('fin4', 1.5);
-    await wait(0.2);
-    const up = yard.socket.userData.up as number;
-    await tween(0.7, (k) => (yard.socket.position.y = up - 0.32 * k), ease.in);
-    sfx.latch();
-    void tween(0.9, (k) => (yard.socketFlash.intensity = 6 * (1 - k) * (1 - k)), ease.out);
-    hud.say('「嗒」，木人的手落进了铜口。', 3);
-    await wait(1.4);
-    // 2. 屋里暗下去，窗光收成一束，落在承口上；圭梁上一线晨光往窗那头爬
-    finSun = true;
-    const sunFrom = st.sun.target.position.clone();
-    const ang0 = st.sun.angle;
-    const m = room.mood;
-    const m0 = { key: m.key, fill: m.fill, hemi: m.hemi, env: m.env };
-    const gm = yard.beamGlow.material as THREE.MeshBasicMaterial;
-    sfx.bell(659.3, 0.1, 0.4, 3);
-    aimShaft(yard.tip, st.sun.position);
-    shaft.visible = true;
-    void wait(3.2).then(() => rig.go('fin4b', 2.4));
-    void tween(4.2, (k) => {
+  // 每个机位的下沿都留出两行字幕的地方：车底、轮子、木楔不压在字幕底下
+  const HOME = { target: toWorld(-3.5, -10.15, 0.63), yaw: YAW, pitch: 0.3, dist: 4.55 };
+  const home = rig.add({
+    id: 'yard4', parent: null, target: HOME.target.clone(), yaw: HOME.yaw, pitch: HOME.pitch, dist: HOME.dist,
+    yawRange: Infinity, pitchMin: 0.05, pitchMax: 1.1, distMin: 2.4, distMax: 6.4,
+  });
+  /** 挂在指南车上的机位：frame 里的一点，看过去的方向随车转 */
+  const near = (id: View4, label: string, yaw: number, pitch: number, dist: number, o: { yawRange?: number; pitchMin?: number; pitchMax?: number } = {}) =>
+    rig.add({ id, parent: 'yard4', target: new THREE.Vector3(), yaw, pitch, dist, yawRange: o.yawRange ?? 0.6, pitchMin: o.pitchMin ?? 0, pitchMax: o.pitchMax ?? 0.8, distMin: dist * 0.5, distMax: dist * 1.3, label });
+  const views = {
+    men4: near('men4', '指南车的车厢', 0, 0.4, 1.95),
+    lun4: near('lun4', '指南车的右轮', 0, 0.2, 2.1),
+    ren4: near('ren4', '木人', 0, 0.12, 1.15),
+    gu4: near('gu4', '鼓', 0.12, 0.25, 3.2),
+    jing4: near('jing4', '鼓车的锤井', 0.0, 0.2, 2.42),
+    wei4: near('wei4', '鼓车的车尾', -0.95, 0.18, 1.7, { yawRange: 0.3 }),
+    // 从高一点的地方看下去：鼓车上的铜环、车尾的铜钩绕的那一圈、地上的圆环、轮前的木楔都在画面里
+    gou4: near('gou4', '两辆车当中', 0, 0.5, 2.7, { pitchMin: 0.1, pitchMax: 0.95 }),
+    zhu4: near('zhu4', '底箱', 0, 0.34, 1.08),
+  };
+  // 竖屏装不下横着的两辆车：退远；近处几个机位也退远一些
+  const WIDE: Record<string, number> = { men4: 1.25, lun4: 1.3, ren4: 1.2, gu4: 1.75, jing4: 1.3, wei4: 1.3, gou4: 1.6, fin4: 1.4, fin4w: 1.14, yuan4: 1.35, yuan4b: 1.35 };
+  let portrait: boolean | null = null;
+  /** 车尾：推车的时候圆盘、横木、小门都在画面里；门开了、车辖还没拿，就凑近门里看 */
+  const TAIL = { at: [-0.95, 1.05, 0.2], yaw: -0.95, pitch: 0.18, dist: 1.7 }, BOX = { at: [-0.7, 0.94, -0.2], yaw: -1.32, pitch: 0.34, dist: 1.12 };
+  const inBox = () => drum.tail.rotation.y > 1 && !has(got('xia4'));
+  let boxed: boolean | null = null;
+  const tailShot = () => {
+    const c = drum.root.position, v = views.wei4, o = inBox(), p = o ? BOX : TAIL;
+    v.target.set(c.x + p.at[0] * CELL, TOP + p.at[1] * CELL, c.z + p.at[2] * CELL);
+    if (o !== boxed || rig.current !== v) Object.assign(v, { yaw: p.yaw, pitch: p.pitch, dist: p.dist * (portrait ? WIDE.wei4 : 1) });
+    if (o === boxed) return;
+    boxed = o;
+    if (rig.current !== v || rig.busy) return;
+    // 就在这儿看着门开：慢慢推近，不跳
+    const t = rig.target.clone();
+    rig.recenter();
+    rig.target.copy(t);
+  };
+  const aim = () => {
+    car.root.updateMatrixWorld(true);
+    drum.root.updateMatrixWorld(true);
+    const at = (v: { target: THREE.Vector3 }, p: THREE.Vector3) => v.target.copy(p);
+    at(views.men4, car.flat.localToWorld(V(0, 0.98, -1.0)));
+    // 车尾朝着鼓车时，正后头是鼓车：往空着的那边让开，顺着打开的门扇看进去
+    const e = Math.atan2(Math.sin(turn - HALF), Math.cos(turn - HALF));
+    views.men4.yaw = -turn + (e > 0.02 ? -0.7 : 0.74) * THREE.MathUtils.smoothstep(1.15 - Math.abs(e), 0, 0.6);
+    at(views.lun4, car.flat.localToWorld(V(1.1, 0.8, 0.3)));
+    views.lun4.yaw = 0.78 - turn;
+    at(views.zhu4, car.flat.localToWorld(V(-0.12, 0.56, -1.3)));
+    views.zhu4.yaw = views.men4.yaw + (e > 0.02 ? -0.25 : 0.25);
+    at(views.ren4, car.cuffHit.getWorldPosition(V(0, 0, 0)));
+    const arm = car.figure.localToWorld(V(0, 0, 1)).sub(car.figure.localToWorld(V(0, 0, 0)));
+    views.ren4.yaw = Math.atan2(arm.x, arm.z) + 0.72;
+    // 鼓车推到哪，看它的机位就跟到哪
+    const c = drum.root.position;
+    // 鼓和铜碗要同框：看两辆车当中，离得开就退远一点
+    const gap = (toWorld(DISC[0], 0).x - c.x) / CELL;
+    at(views.gu4, V(c.x + (gap / 2 - 0.3) * CELL, TOP + 1.92 * CELL, c.z + 0.5 * CELL));
+    views.gu4.dist = 3.2 * (portrait ? WIDE.gu4 : 1) * Math.min(1.3, Math.max(1, gap / 3.6));
+    at(views.jing4, V(c.x + 0.1 * CELL, TOP + 1.3 * CELL, c.z + 0.6 * CELL));
+    tailShot();
+    at(views.gou4, V((c.x + 1.6 * CELL + toWorld(DISC[0] - 1.3, 0).x) / 2, TOP + 0.82 * CELL, c.z + 0.2 * CELL));
+  };
+  rig.add({ id: 'fin4', parent: null, target: yard.tip.clone().add(new THREE.Vector3(-0.02, 0.02, -0.28)), yaw: -HALF + 0.35, pitch: 0.16, dist: 1.75, yawRange: 0.5, pitchMin: 0.05, pitchMax: 0.8, distMin: 1, distMax: 3 });
+  // 收尾的全景：两辆车停在另一扇窗下，来时的石辙弯弯绕绕留在旁边，辙那头是它们出发的石栏
+  rig.add({ id: 'fin4w', parent: null, target: toWorld(4.25, 8, 1.3), yaw: -HALF - 0.93, pitch: 0.06, dist: 5.8, yawRange: 0.9, pitchMin: 0.02, pitchMax: 1.2, distMin: 3.5, distMax: 6.6 });
+  // 开场的头一眼：顺着石辙看到那一头的石梁和空着的铜口，再回到眼前两辆坏车
+  rig.add({ id: 'yuan4', parent: null, target: toWorld(1.6, -0.6, 1.25), yaw: -0.6, pitch: 0.16, dist: 6 });
+  rig.add({ id: 'yuan4b', parent: null, target: toWorld(1.6, -0.6, 1.25), yaw: -0.6, pitch: 0.16, dist: 5.85 }); // 灯亮起来，在那儿停一口气，字幕出来了再走
+
+  const wideBase = new Map<string, { dist: number; distMax: number }>();
+  const fit = () => {
+    const p = window.innerWidth / window.innerHeight < 0.85;
+    if (p === portrait) return;
+    portrait = p;
+    home.dist = p ? 7.4 : HOME.dist;
+    // 竖屏左右窄，歪着那辆连靠着的轮子要整个装下：看的中心往它那边让一点
+    home.target.copy(HOME.target).add(V(p ? 0.24 : 0, 0, 0));
+    home.distMax = p ? 9 : 6.4;
+    for (const [id, k] of Object.entries(WIDE)) {
+      const v = rig.views.get(id);
+      if (!v) continue;
+      if (!wideBase.has(id)) wideBase.set(id, { dist: v.dist, distMax: v.distMax ?? v.dist * 1.15 });
+      const b = wideBase.get(id)!;
+      v.dist = p ? b.dist * k : b.dist;
+      v.distMax = p ? b.distMax * k : b.distMax;
+    }
+  };
+  fit();
+  window.addEventListener('resize', () => {
+    fit();
+    rig.refit(rig.current);
+  });
+
+  // =====================================================================
+  //  各处机关
+  // =====================================================================
+  env.setDrum({ ...PARK, x: PARK.x + now.s }, now.s);
+  const wedge = setupWedge(env, { drum: () => crank.unchock() });
+  const cab = setupCab(env, (a) => nudge(a));
+  setupWheel(env, wedge);
+  const roll = setupRoll(env, (d) => (d ? crank.chock() : false));
+  const crank = setupCrank(env, () => ({ roll, wedge, drive: () => go.drive() }));
+  // ---- 指南车的车身：点哪一面，凑近哪一面
+  const rear = facing(env, car.body, V(0, 1.2, -1.1), V(0, 0, -1), 0.3);
+  const tapBody = (d: DragCtx) => {
+    const p = car.body.worldToLocal(d.point.clone());
+    if (p.y > FIG_Y - 0.3 && env.at() !== 'ren4') return void env.go('ren4');
+    // 两辆车当中看过去，车尾是侧着的：点车尾那一头，也是去看车厢
+    if (p.z < -0.6 && (rear() || env.at() === 'gou4')) return void cab.open();
+    if (env.at() === 'lun4') return turning.tap();
+    void env.go('lun4');
+  };
+  const turning = setupTurn(env, { tapBody, tapBox: (d) => cab.tapBox(d), nudge: (a) => nudge(a) });
+  const go = setupGo(env, {
+    bar: () => pole.k,
+    room, st,
+    near: () => (Math.abs(now.s) < 1e-6 ? Promise.resolve() : roll.to(0)),
+    shut: async () => {
+      await Promise.all([cab.shut(), tween(0.7, (k) => drum.setTail(1 - k), ease.inOut)]);
+    },
+    pullWedge: () => wedge.pull(),
+    setLift: (k) => crank.setLift(k),
+    beam: (k) => {
       shaftMat.opacity = 0.12 * k;
-      st.sun.target.position.lerpVectors(sunFrom, yard.tip, k);
-      st.sun.angle = ang0 + (0.035 - ang0) * k;
-      st.sun.intensity = SUN_I + (18 - SUN_I) * k;
-      m.key = m0.key * (1 - 0.6 * k);
-      m.fill = m0.fill * (1 - 0.6 * k);
-      m.hemi = m0.hemi * (1 - 0.55 * k);
-      m.env = m0.env * (1 - 0.5 * k);
       kick.i = KICK_I * (1 - 0.65 * k);
-      room.applyMood();
-    }, ease.inOutSine);
-    await wait(4.0);
-    await tween(2.8, (k) => {
-      yard.beamGlow.scale.y = Math.max(0.001, k);
-      gm.opacity = 0.75;
-    }, ease.inOutSine);
-    await wait(0.8);
-    // 3. 全景：梁侧刻字显出来，鼓敲八下
-    await rig.go('fin4w', 2.6);
-    void tween(2.8, (k) => ((yard.inscription.material as THREE.MeshBasicMaterial).opacity = k * 0.95), ease.inOutSine);
-    hud.say('抽掉轮下的木楔，车就上路。古人把动身叫「发轫」。', 5);
-    for (let i = 0; i < 8; i++) {
-      drum.beat();
-      await wait(0.2);
-      sfx.drum(0.5);
-      await wait(0.26);
+    },
+    finSun: () => {
+      finSun = true;
+      aimShaft(yard.tip, st.sun.position);
+      shaft.visible = true;
+    },
+  });
+  /** 装好一样，又没说接下来往哪儿看：还差着的那一处自己应一声，不说破 */
+  const nudge = (after: 'chi' | 'shou') => {
+    if (!active() || (!notYet(has, now) && (has(L4_FLAG.gua) || canHitch(has, now)))) return; // 镜头自己会过去
+    sfx.knock4(0.45, 380);
+    if (after === 'shou' && !steady(slotsOf(has, now))) {
+      void tween(0.6, (k) => car.train.nudge(0.06 * Math.sin(k * Math.PI * 3) * (1 - k)), ease.linear);
+      return hud.say('脚底下的车厢里，齿轮「咯」地响了一声。', 4.5);
     }
-    sfx.bell(1318.5, 0.18, 0, 4);
-    await wait(2.2);
-    hud.setChrome(false);
-    sfx.finale();
-    busy = false;
-    const pick = await closing(ctx, 4, '留在台前');
-    input.locked = false;
-    hud.setEnded(nextChapter(ctx, 5));
-    if (pick === 'next') ctx.startL5?.();
-  }
+    if (after === 'chi' && has(got('xia4')) && !has(fixed('xia4'))) return hud.say('车外头，卸下来的那只轮子「咯」地响了一声。', 4.5);
+    if (after === 'chi' && has(got('shou4')) && !has(fixed('shou4'))) {
+      const y = car.figure.rotation.y;
+      void tween(0.8, (k) => (car.figure.rotation.y = y + 0.05 * Math.sin(k * Math.PI * 4) * (1 - k)), ease.linear);
+      return hud.say('车顶上，木人的空袖口轻轻晃了一下。', 4.5);
+    }
+    if (has(fixed('shou4')) && (after === 'shou' || now.lift >= 1) && !has(L4_FLAG.gua)) {
+      pole.beckon();
+      return hud.say('鼓车前头，那根牵杆在卡子里颤了一下。', 4.5);
+    }
+    drum.thump(0.5);
+    crank.sway();
+    hud.say('鼓车那边「咯」地轻响了一声，铜锤在绳子上晃了晃。', 4.5);
+  };
+  const pole = setupPole(env, { hitch: () => go.hitch(), unhook: () => go.unhook() });
+  wedge.settle();
+  if (has(L4_FLAG.gua)) {
+    drum.setBar(1);
+    go.travel(0);
+    turn = HALF;
+  } else if (Math.abs(wrap(now.turn - HALF)) < 1e-6 && canHitch(has, now)) turning.settle(); // 吸正了还没挂：接着等人放牵杆
+  else env.setTurn(now.turn);
+  aim();
 
+  // 总览：离开时是什么角度，退后就回到什么角度，东西还在原来的地方。
+  // rig.go 回到「自由环绕」的机位时会留着近处的朝向，所以回来的这一路先当它是有朝向的，到了再放开
+  const left = { yaw: YAW, pitch: HOME.pitch, dist: home.dist };
+  let homing = false;
+  const homed = () => {
+    if (!homing || rig.busy) return;
+    homing = false;
+    Object.assign(home, { yaw: HOME.yaw, pitch: HOME.pitch, dist: portrait ? 7.4 : HOME.dist, yawRange: Infinity });
+  };
+  rig.onChange.push((v, prev) => {
+    if (prev === home && v !== home) Object.assign(left, { yaw: rig.yaw, pitch: rig.pitch, dist: rig.dist });
+    if (v !== home || !prev || !(prev.id in views)) return;
+    homing = true;
+    Object.assign(home, left, { yawRange: 99 });
+  });
+
+  /** 近处走近处：看得见旁边那一处就点得过去 */
+  const zone = (parent: THREE.Object3D, size: [number, number, number], at: [number, number, number], to: View4, froms: View4[], ok: () => boolean = () => true) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    m.position.set(...at);
+    parent.add(m);
+    for (const f of froms) input.addZone(m, `${to}`, f, () => env.idle() && ok());
+  };
+  rig.onChange.push((v) => {
+    if (v.id !== 'yard4' && v.id in views && !keep) hud.hush?.();
+  });
+  zone(car.flat, [0.9, 2.1, 2.3], [1.15, 1.0, 0.4], 'lun4', ['yard4', 'men4', 'ren4', 'gu4'], () => !env.sealed());
+  zone(car.body, [1.2, 1.2, 0.5], [0, 1.3, -1.05], 'men4', ['lun4', 'ren4', 'gu4'], () => !env.sealed() && has(L4_FLAG.men));
+  zone(car.figure, [0.7, 1.5, 0.7], [0, 0.6, 0.1], 'ren4', ['men4', 'lun4', 'gu4']);
+  zone(drum.body, [1.7, 1.3, 2.2], [0, 3.35, 0.1], 'gu4', ['men4', 'lun4', 'ren4']);
+  zone(drum.body, [1.7, 2.6, 2.2], [0, 1.3, 0], 'jing4', ['men4', 'lun4', 'ren4']);
+  // 看鼓车车尾的时候，后头指南车的轮子、车辕不跟它抢
+  car.root.traverse((o) => {
+    const ia = o.userData.ia as Interactable | undefined;
+    if (!ia) return;
+    const ok = ia.enabled;
+    ia.enabled = () => env.at() !== 'wei4' && (ok?.() ?? true);
+  });
   // =====================================================================
   //  每帧
   // =====================================================================
+  let finSun = false;
   const shown = () => started() || has('l3_finale');
-  let clock = 0;
+  let calm = 0;
+  const fades = [1, 1];
   const hot = new THREE.Color();
+  /** 镜头到主角的连线从石栏、门楼中间穿过去：淡掉 */
+  const veil = (dt: number) => {
+    const cam = stage.camera.position, t = rig.target;
+    const cross = (a: number, b: number, at: number) => ((a - at) * (b - at) < 0 ? (at - a) / (b - a) : -1);
+    const nz = toWorld(0, -3.85).z, ex = toWorld(1.35, 0).x;
+    const kn = cross(cam.z, t.z, nz), ke = cross(cam.x, t.x, ex);
+    const xn = cam.x + (t.x - cam.x) * kn, ze = cam.z + (t.z - cam.z) * ke;
+    const hideN = kn >= 0 && xn > toWorld(-9.5, 0).x && xn < toWorld(3, 0).x;
+    const hideE = ke >= 0 && ze > toWorld(0, -3.2).z && ze < toWorld(0, -19.5).z;
+    [hideN, hideE].forEach((h, i) => (fades[i] += ((h ? 0 : 1) - fades[i]) * (1 - Math.exp(-dt * 6))));
+    yard.fade(fades[0] > 0.995 ? 1 : fades[0], fades[1] > 0.995 ? 1 : fades[1]);
+  };
   stage.onUpdate((dt: number) => {
     const on = shown();
     st.couch.visible = yard.root.visible = car.root.visible = drum.root.visible = on;
     for (const c of candles) c.visible = on && !has('l6_start');
+    if (on) drum.update(dt);
     const lit = started() && !has('l5_start') && !has('l6_start');
     if (!lit) return;
     clock += dt;
-    drum.update(dt);
-    wind(dt);
+    if (rig.busy && (busy.on || peeks)) drifted = clock;
+    dust.update(dt);
+    homed();
+    // 看车尾的时候，镜头一路跟着鼓车
+    // 人正推着车：镜头站住，让抓着的那一点贴着手走；松了手再跟过去
+    if (rig.current === views.wei4 && !rig.busy && !roll.held) {
+      tailShot();
+      rig.target.lerp(views.wei4.target, 1 - Math.exp(-dt / 0.22));
+    }
+    roll.update(dt);
+    crank.update(dt);
+    turning.update(dt);
+    cab.update(dt);
+    pole.update(dt);
+    // 车尾早就对着，最后一件才修好：缓一口气，镜头过去把它吸正
+    calm = busy.on || rig.busy || input.dragging || !turning.still ? 0 : calm + dt;
+    if (calm > 0.7) env.check();
+    veil(dt);
     // 主光跟着镜头走
     const cp = stage.camera.position;
     const far = Math.max(1, (cp.distanceTo(rig.target) + 3) / 6.6);
     kickOff.copy(kick.at).applyQuaternion(stage.camera.quaternion);
     kicker.position.copy(cp).add(kickOff);
     kicker.distance = 9 * far;
-    nearK += ((rig.current.id === 'cabin4' ? cabinK : 0) - nearK) * Math.min(1, dt * 4);
+    const inside = ({ men4: 0.85, zhu4: 0.7, jing4: 0.4, gu4: 0.35, wei4: 0.3, ren4: 0.5 } as Record<string, number>)[rig.current.id] ?? 0;
+    nearK += (inside - nearK) * Math.min(1, dt * 4);
     kicker.intensity = kick.i * Math.pow(far, 0.4) * (1 - 0.72 * nearK);
-    // 车尾那盏灯平时留一点：斜着擦过门扇，雕花和框才分得出层次
-    cabinLamp.intensity = finSun ? 0 : CABIN_I * Math.max(cabinK, 0.42);
+    // 两盏小灯跟着看的人走：看哪一处，哪一处亮
+    car.root.updateMatrixWorld();
+    const lampAt = rig.current.id;
+    cabinLamp.intensity = finSun ? 0 : follow(cabinLamp, CAB_AT[lampAt] ?? CAB_AT.yard4, car.root, dt);
+    wellLamp.intensity = has(L4_FLAG.finale) ? 0.12 : follow(wellLamp, WELL_AT[lampAt] ?? WELL_AT.yard4, null, dt);
     // 窗光：跟着车
     if (!finSun) {
-      const p = toWorld(sunOn[0], sunOn[1] - 1.6, 0);
-      st.sun.target.position.lerp(p, 1 - Math.exp(-dt * 3));
-      st.sun.angle = Math.atan(3.3 / st.sun.position.distanceTo(st.sun.target.position));
+      const [x, y] = go.away ? go.sunOn : [DISC[0] - 1.6, DISC[1]];
+      st.sun.target.position.lerp(toWorld(x, y - 1.6, 0), 1 - Math.exp(-dt * 3));
+      st.sun.angle = Math.atan(3.7 / st.sun.position.distanceTo(st.sun.target.position));
+      // 凑近看车厢，窗光让一让，铜件不至于晃眼
+      if (!busy.on) st.sun.intensity += (SUN_I * (rig.current.id === 'men4' || rig.current.id === 'zhu4' ? 0.42 : rig.current.id === 'gu4' ? 0.7 : 1) - st.sun.intensity) * Math.min(1, dt * 4);
     }
-    yard.sunbeam.opacity = finSun ? Math.max(0, yard.sunbeam.opacity - dt * 0.2) : 0.1 + 0.45 * won;
+    yard.sunbeam.opacity = finSun ? Math.max(0, yard.sunbeam.opacity - dt * 0.2) : 0.1 + 0.45 * turning.won;
     st.air(finSun ? 0 : 1 - 0.6 * nearK, clock);
-    // 能抓的地方缓缓地亮：木楔、没转过车时的把手、上好劲以后的木楔
-    const pulse = 0.5 + 0.5 * Math.sin(clock * 2.6);
-    const idle = active() && !busy;
-    const g = !idle || s.hitched ? 0 : grabHover ? 0.3 : s.wedge !== 'car' && !s.left && !s.right ? 0.04 + 0.12 * pulse : 0;
+    // 手停在车辕上时亮一点；只差抽楔的时候，木楔缓缓地亮
+    const g = env.idle() && turning.hover ? 0.3 : 0;
     for (const m of car.grips) ((m as THREE.Mesh).material as THREE.MeshStandardMaterial).emissive.copy(hot.setRGB(0.6 * g, 0.24 * g, 0.07 * g));
-    const w = idle && s.wound && s.hitched ? 0.12 + 0.2 * pulse : 0.03;
-    for (const k of ['car', 'drum'] as const) (wedges[k].userData.mat as THREE.MeshStandardMaterial).emissive.setRGB(0.6 * w, 0.32 * w, 0.12 * w);
-    wellLamp.intensity = has(L4_FLAG.finale) ? 0.12 : 0.4;
+    wedge.glow(env.idle() && env.sealed() ? 0.35 + 0.5 * (0.5 + 0.5 * Math.sin(clock * 2.6)) : 0);
   });
 
   // =====================================================================
@@ -1010,28 +631,35 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     stage.grade.uniforms.uVignette.value = 0.8;
     stage.grade.uniforms.uLensMask.value = 1;
   };
+  /** 物品栏按记录重摆：只留镜子和这一关眼下在手里的 */
   const carry = () => {
-    save();
+    state.items = ['lens', ...holding()].filter((i) => i !== 'lens' || state.items.includes('lens'));
+    state.save();
     inv.drop();
     inv.refresh();
   };
 
-  ctx.startL4 = passage(ctx, 4, 'yard4', () => {
+  ctx.startL4 = passage(ctx, 4, 'yuan4', () => {
     ctx.l3?.dormant();
     begin();
+    env.save();
     carry();
   }, () => {
     sfx.pluck(880, 0.1, 0.2);
-    hud.say('窗下停着师父的指南车。照说车怎么转，车上木人的手都该指着窗。', 7);
+    void rig.go('yuan4b', 0.8, false).then(() => rig.go('yard4', 2.6, false)).then(() => wait(1.4)).then(() => {
+      if (rig.current.id === 'yard4' && !rig.busy && !env.busy.on && !has(L4_FLAG.men) && !has(L4_FLAG.zhu) && !hud.noteOpen) hud.say('一辆少了只轮子，歪着；一辆的木偶举着空拳头。', 5);
+    });
   });
 
   const handedOff = has('l5_start') || has('l6_start');
   if (has(L4_FLAG.finale)) {
     // 通关以后读档：车停在窗下，手在承口里
-    travel(ROUTE_LEN);
+    go.travel(ROUTE_LEN);
     drum.setBar(1);
-    wedges.car.visible = wedges.drum.visible = false;
-    setLift(0);
+    drum.setTail(0);
+    wedge.root.visible = false;
+    crank.setLift(0);
+    cab.settle();
     yard.socket.position.y = (yard.socket.userData.up as number) - 0.32;
     yard.beamGlow.scale.y = 1;
     (yard.beamGlow.material as THREE.MeshBasicMaterial).opacity = 0.75;
@@ -1044,7 +672,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     aimShaft(yard.tip, st.sun.position);
     shaft.visible = true;
     shaftMat.opacity = 0.12;
-  } else st.aim(toWorld(DISC[0], DISC[1] - 1.6), 3.3);
+  } else st.aim(toWorld(DISC[0] - 1.6, DISC[1] - 1.6), 3.7);
   if (started() && !handedOff) {
     begin();
     if (!has(L4_FLAG.finale)) carry();
@@ -1056,7 +684,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
     hud.setEnded(nextChapter(ctx, 5));
   }
   // 验收用的把手（只在开发版）
-  if (import.meta.env.DEV) (window as unknown as { __l4: unknown }).__l4 = { car, yard, drum, st, kicker, kick, get s() { return s; } };
+  if (import.meta.env.DEV) (window as unknown as { __l4: unknown }).__l4 = { car, yard, drum, st, kicker, kick, env, roll };
   ctx.l4 = {
     dormant() {
       stage.grade.uniforms.uLensMask.value = 0;
@@ -1067,6 +695,7 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       shaft.visible = false;
       yard.beamGlow.visible = false;
       yard.sunbeam.opacity = 0;
+      yard.fade(1, 1);
     },
     // 第八关夜里关掉本关结局留下的那道金光。只由第八关在 l8_start 以后调；本关的玩法、读档、结局都不走它
     night8() {
@@ -1081,4 +710,13 @@ export function buildLevel4(ctx: Ctx, room: Room): void {
       kicker.intensity = 0;
     },
   };
+  ctx.relics[4] = relic4(env, {
+    go,
+    lamp: (k) => {
+      kicker.visible = k > 0.01;
+      kicker.position.copy(toWorld(-1.2, 12.2, 2.4));
+      kicker.distance = 9;
+      kicker.intensity = 36 * k;
+    },
+  });
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { add, ball, CAST, clamp01, Clay, cross, dot, egg, type Field, mix, type P3, Rods, SKIN, smax, smin, step, sub, unit } from './clay';
 
 /**
@@ -8,6 +9,8 @@ import { add, ball, CAST, clamp01, Clay, cross, dot, egg, type Field, mix, type 
  *
  * 局部坐标：+X 朝外（仪器的对角线方向），+Y 朝上，原点在十字水趺顶面的正中。
  * 尾巴绕着云座盘一圈，身子拧着上去，头顶住地平环的底面，一只前爪从外面扣住环沿，另一只托着珠。
+ *
+ * 四条里有两条不一样：一条闭着嘴（同一只头，下颌能合上）；一条不托珠，那只前爪握着一根两头带爪的铜轴（four2.ts）。
  */
 
 // ---------- 云座 ----------
@@ -119,15 +122,39 @@ function ribs(at: number[]): { rib(k: number): Rib; len: number } {
 // ---------- 塑一条龙 ----------
 
 /** 头的原点和大小：头顶正好顶住地平环的底面 */
-const HEAD: P3 = [2.14, 2.62, 0];
-const HS = 1.36;
-/** 托着的珠 */
-const PEARL: P3 = [2.5, 1.66, 0.4];
+export const HEAD: P3 = [2.14, 2.62, 0];
+export const HS = 1.36;
+/** 托着的珠（珠子自己另做，这里只塑爪） */
+export const PEARL: P3 = [2.5, 1.66, 0.4];
+export const PEARL_R = 0.092;
+/** 第四条龙握着的那根铜轴，轴心在哪儿 */
+export const LEVER: P3 = [1.9, 1.6, 0.5];
+
+/** 每个点归哪一块：身子、头、四肢 */
+const BODY = 0;
+const HEADS = 1;
+const LIMB = 2;
+
+/** 下颌绕着腮后这一点张合 */
+const JAW: P3 = [HEAD[0] - 0.04 * HS, 0, 0];
+/** 低头时，颈子从这一点往上弯 */
+const NECK: P3 = [2.1, 2.08, 0];
+
+/** 下颌：嘴缝以下、腮以前的都算，嘴角一带慢慢过渡。上唇边垂下来的须不算 */
+function jawWeight(x: number, y: number, z: number, headY: number): number {
+  const X = (x - HEAD[0]) / HS;
+  const Y = (y - headY) / HS;
+  const Z = Math.abs(z) / HS;
+  if (X < -0.06 || Z > 0.125 || (Z > 0.1 && X > 0.12)) return 0;
+  const seam = -0.088 - 0.055 * clamp01((X - 0.02) / 0.3);
+  return step(-0.03, 0.09, X) * step(seam + 0.012, seam - 0.012, Y);
+}
 
 /** coarse：格子放大几倍。1 是凑近看的，远机位用粗的——一个像素里塞好几个三角面，既费显卡又会闪 */
-function sculpt(ringY: number, coarse = 1): Clay {
+function sculpt(ringY: number, coarse = 1): { body: Clay; hold: Clay; lever: Clay } {
   const far = coarse > 1;
-  const clay = new Clay();
+  const body = new Clay();
+  let clay = body;
   const headAt: P3 = [HEAD[0], ringY - 0.152 * HS, HEAD[2]];
 
   // 身子
@@ -253,6 +280,7 @@ function sculpt(ringY: number, coarse = 1): Clay {
   };
 
   // ---------- 头 ----------
+  body.part = HEADS;
   const neck = trunk(0.84, 1);
   const face = new Rods()
     // 一道隆起的吻背、两颊
@@ -374,6 +402,7 @@ function sculpt(ringY: number, coarse = 1): Clay {
   lock([inHead(0.03, -0.12, 0), inHead(0.16, -0.135, 0), inHead(0.29, -0.125, 0), inHead(0.36, -0.09, 0), inHead(0.355, -0.055, 0)], 0.03, [0.2, 1, 0], { n: 12, thick: 0.3, gild: 0.25, fat: 3 });
 
   // ---------- 四肢 ----------
+  body.part = LIMB;
   interface Toe { path: [P3, P3, P3, P3]; claw: P3; via?: P3 }
   const limb = (bones: [P3, number][], palm: { c: P3; r: number }, toes: Toe[], host: Field, blaze: P3) => {
     const wrist = bones[bones.length - 1][0];
@@ -505,6 +534,8 @@ function sculpt(ringY: number, coarse = 1): Clay {
     );
   }
   // 托珠的前肢
+  const hold = (clay = new Clay());
+  clay.part = LIMB;
   {
     const wrist: P3 = [2.36, 1.52, 0.42];
     const ax = unit(sub(PEARL, wrist));
@@ -530,8 +561,36 @@ function sculpt(ringY: number, coarse = 1): Clay {
       trunk(0.64, 0.9),
       [-0.7, -0.3, 0.55],
     );
-    bead(PEARL, 0.092, 0.95, 0.75);
   }
+  // 握着铜轴的前肢：肘往外撑，掌从底下托住轴，四指一指两边翻上来扣着
+  const lever = (clay = new Clay());
+  clay.part = LIMB;
+  {
+    const [vx, vy, vz] = LEVER;
+    const palm: P3 = [vx + 0.03, vy - 0.13, vz];
+    const R = 0.098;
+    const on = (a: number, dz: number, r = R): P3 => [vx + Math.sin(a) * r, vy - Math.cos(a) * r, vz + dz];
+    const toes: Toe[] = [[-1, -0.075], [-1, 0.0], [-1, 0.075], [1, -0.05], [1, 0.05]].map(([s, dz]) => ({
+      path: [on(s * 0.5, dz * 0.8, R + 0.012), on(s * 1.1, dz, R + 0.022), on(s * 1.75, dz, R + 0.018), on(s * 2.15, dz, R + 0.008)],
+      via: on(s * 2.5, dz, R + 0.014),
+      claw: on(s * 3.0, dz, R - 0.004),
+    }));
+    limb(
+      [
+        [[2.08, 1.84, 0.2], 0.155],
+        [[2.15, 1.7, 0.35], 0.118],
+        [[2.24, 1.5, 0.48], 0.066],
+        [[2.16, 1.43, 0.49], 0.078],
+        [[2.06, 1.42, 0.5], 0.058],
+        [[1.98, 1.44, 0.5], 0.046],
+      ],
+      { c: palm, r: 0.046 },
+      toes,
+      trunk(0.64, 0.9),
+      [0.5, -0.5, 0.4],
+    );
+  }
+  clay = body;
   // 两条后肢：胯在身子拐弯处，膝往外撑，爪踩进云头里
   for (const [hip, thigh, knee, shin, ankle, foot, fwd] of [
     [[1.19, 0.86, -0.12], [1.34, 0.9, -0.3], [1.56, 0.84, -0.44], [1.56, 0.68, -0.36], [1.48, 0.47, -0.22], [1.45, 0.3, -0.13], [0.95, 0, -0.12]],
@@ -581,36 +640,141 @@ function sculpt(ringY: number, coarse = 1): Clay {
 
   // 云座：下面一截埋在案面里，仪器歪着的时候也不离地
   clay.carve(cloud, [0.62, -0.58, -0.6], [2.02, 0.3, 0.6], (far ? 0.042 : 0.0225), { keep: (_, y) => y > -0.43, reach: 0.055, dull: 0.84 });
-  return clay;
+  return { body, hold, lever };
+}
+
+/** 四条龙的眼珠：平时是铸上去的金珠，亮起来（终章、信物）才显出这一层。turn 是低头的角度 */
+export function buildEyes(ringY: number, d: Dragons): { set(k: number): void; bow(a: number): void } {
+  const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.62, 0.22).multiplyScalar(1.7), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const headY = ringY - 0.152 * HS;
+  const geo = mergeGeometries([1, -1].map((s) => new THREE.SphereGeometry(0.029 * HS, 14, 10).translate(HEAD[0] + 0.088 * HS, headY + 0.054 * HS, 0.102 * HS * s)))!;
+  geo.translate(-NECK[0], -NECK[1], 0);
+  const eyes = d.all.map((g) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(NECK[0], NECK[1], 0);
+    m.visible = false;
+    m.userData.fx = true;
+    m.raycast = () => {};
+    g.add(m);
+    return m;
+  });
+  return {
+    set(k) {
+      mat.opacity = k;
+      for (const m of eyes) m.visible = k > 0.01;
+    },
+    bow: (a) => (eyes[FOURTH].rotation.z = -a),
+  };
 }
 
 /** 镜头离仪器正中多远换成粗的一档：水趺、璇玑、三环三处近景用细的，浑仪全景和终章用粗的 */
 const FAR = 10.4;
 
+/** 会弯的两处：下颌合上多少、头低下多少（弧度）。顶点着色器里绕着关节转，投影也跟着 */
+export interface Bend {
+  jaw(a: number): void;
+  bow(a: number): void;
+}
+
+/** 跟着 aBend 弯。headY 是头的原点多高 */
+function supple(headY: number): { bend: Bend; on: <T extends THREE.Material>(m: T, key: string) => T } {
+  const uJaw = { value: 0 };
+  const uBow = { value: 0 };
+  const hinge = (p: P3, y: number) => `vec2(${p[0].toFixed(4)}, ${y.toFixed(4)})`;
+  const turn = (v: string, about: string, a: string) => `{ float an = ${a}; float cs = cos(an), sn = sin(an); vec2 q = ${v}.xy - ${about}; ${v}.xy = ${about} + vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y); }`;
+  const J = hinge(JAW, headY - 0.085 * HS);
+  const N = hinge(NECK, NECK[1]);
+  return {
+    bend: { jaw: (a) => (uJaw.value = a), bow: (a) => (uBow.value = a) },
+    on(m, key) {
+      const before = m.onBeforeCompile;
+      const k0 = m.customProgramCacheKey();
+      m.onBeforeCompile = (sh, r) => {
+        before.call(m, sh, r);
+        Object.assign(sh.uniforms, { uJaw, uBow });
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute vec2 aBend; uniform float uJaw, uBow;')
+          .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${turn('objectNormal', 'vec2(0.0)', 'uJaw * aBend.x')}\n${turn('objectNormal', 'vec2(0.0)', '-uBow * aBend.y')}`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${turn('transformed', J, 'uJaw * aBend.x')}\n${turn('transformed', N, '-uBow * aBend.y')}`);
+      };
+      m.customProgramCacheKey = () => `${k0}|${key}`;
+      return m;
+    },
+  };
+}
+
+/** 四条龙各是哪一种：0、1 在南边，托着火珠；2 在东北，闭着嘴，托的是青珠；3 在西北，握着那根铜轴 */
+export const SHUT = 2;
+export const FOURTH = 3;
+
+export interface Dragons {
+  all: THREE.Group[];
+  /** 闭嘴的那条、第四条：各自的下颌和脖子 */
+  bend: [Bend, Bend];
+}
+
 /**
- * 塑好四条龙。相邻两条左右相反，细、粗两档各两份网，四条共用。
+ * 塑好四条龙。相邻两条左右相反，细、粗两档，样子相同的共用一份网。
  * ringY：地平环底面离十字水趺顶面多高。
  */
-export function castDragons(ringY: number, skin: THREE.MeshStandardMaterial, cast: THREE.MeshStandardMaterial): THREE.Group[] {
+export function castDragons(ringY: number, skin: THREE.MeshStandardMaterial, cast: THREE.MeshStandardMaterial): Dragons {
+  const headY = ringY - 0.152 * HS;
+  const weigh = (x: number, y: number, z: number, part: number): [number, number] => {
+    const bow = part === HEADS ? step(NECK[1] + 0.02, NECK[1] + 0.34, y) : part === BODY ? step(NECK[1] + 0.02, NECK[1] + 0.34, y) : 0;
+    return [part === HEADS ? jawWeight(x, y, z, headY) : 0, bow];
+  };
   const grade = [1, 1.9].map((coarse) => {
-    const clay = sculpt(ringY, coarse);
-    return [false, true].map((m) => [clay.geometry(SKIN, m), clay.geometry(CAST, m)] as const);
+    const { body, hold, lever } = sculpt(ringY, coarse);
+    const plain = new Clay().join(body).join(hold);
+    const four = body.join(lever);
+    const set = (c: Clay, m: boolean, soft: boolean) => [c.geometry(SKIN, m, soft ? weigh : undefined), c.geometry(CAST, m, soft ? weigh : undefined)] as const;
+    return [set(plain, false, false), set(plain, true, false), set(plain, false, true), set(four, true, true)];
   });
-  return [0, 1, 2, 3].map((i) => {
+  const soft = [supple(headY), supple(headY)];
+  const all = [0, 1, 2, 3].map((i) => {
     const g = new THREE.Group();
     g.name = 'dragon' + i;
     g.rotation.y = -(Math.PI / 4 + (i * Math.PI) / 2);
+    const s = i === SHUT ? soft[0] : i === FOURTH ? soft[1] : null;
+    const wear = s ? [s.on(cloneSkin(skin), `龙${i}`), s.on(cloneSkin(cast), `龙${i}`)] : [skin, cast];
+    const depth = s?.on(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), '弯');
     const lod = new THREE.LOD();
     grade.forEach((set, k) => {
-      const [a, b] = set[i % 2];
       const level = new THREE.Group();
-      for (const m of [new THREE.Mesh(a, skin), new THREE.Mesh(b, cast)]) {
+      set[i].forEach((geo, j) => {
+        const m = new THREE.Mesh(geo, wear[j]);
         m.castShadow = m.receiveShadow = true;
+        if (depth) m.customDepthMaterial = depth;
         level.add(m);
-      }
+      });
       lod.addLevel(level, k * FAR, 0.04);
     });
     g.add(lod);
     return g;
   });
+  // 只动了着色器里的数，投影那边不知道：挪一丝，让它重画
+  const bend = soft.map((s, i): Bend => {
+    const lod = all[i ? FOURTH : SHUT].children[0];
+    const nudge = (f: (a: number) => void) => (a: number) => {
+      f(a);
+      lod.position.y = lod.position.y ? 0 : 1e-6;
+    };
+    return { jaw: nudge(s.bend.jaw), bow: nudge(s.bend.bow) };
+  }) as [Bend, Bend];
+  return { all, bend };
+}
+
+/** 贴图是后到的（useL2Tex），克隆出来的那份也要跟着换：到了再抄一遍 */
+function cloneSkin(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const c = m.clone();
+  c.onBeforeCompile = m.onBeforeCompile;
+  c.customProgramCacheKey = m.customProgramCacheKey;
+  c.onBeforeRender = () => {
+    if (c.map === m.map && c.bumpMap === m.bumpMap) return;
+    c.map = m.map;
+    c.bumpMap = m.bumpMap;
+    c.bumpScale = m.bumpScale;
+    c.needsUpdate = true;
+  };
+  return c;
 }
